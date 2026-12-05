@@ -33,7 +33,8 @@
   - 负责全部代码研发、重构、规则编译、全量单元/集成测试（`uv run pytest -v`）、知识库完整性审计（`scripts/audit_knowledge_base.py`）、离线 POC-1/POC-2 基准回归，以及通过 GitHub Feature Branch + Pull Request 提交审核。
   - **严格无实盘密钥、不启 Telegram Bot 轮询、不连本机 PG16**：[src/core/config.py](src/core/config.py) 默认 `data_dir=Path("data")`、`tg_session_name=Path("data/tg_readonly_session")`，确保 Linux/macOS/Windows 跨平台零硬编码盘符，不会在 Linux 误建 `E:` 目录。
 - **本机实盘运行环境（Windows 11 + E 盘原生 PG16）**：
-  - 负责 PR 合并后执行 `git pull && uv sync --frozen` 拉取最新代码，依托本机 `.env`（显式覆写 `DATA_DIR=E:\WORK\PriceAction\data` 与全部实盘 API/DB/Bot 密钥）常驻运行 `uv run python -m src.main`，承载 Alpaca SIP 行情同步、11 频道电报监控、Telegram Bot 实盘交互、F08 持仓结构失效监控与 F09 周日双轨 MFE/MAE 复盘。
+  - 推荐直接运行 [scripts/start_auto_bot.bat](scripts/start_auto_bot.bat)（底层调用 [scripts/auto_run_windows.ps1](scripts/auto_run_windows.ps1)）：本机仅需启动一次，每 60 秒自动检查 `origin/main`；云端合入新 PR 后自动安全停机 → 保护性暂存本地 `/watchlist` 改动 → `git pull --ff-only` → 按需 `uv sync --frozen` → 重新拉起新版 `src.main`（完全免手动拉取重启）。
+  - 依托本机 `.env`（显式覆写 `DATA_DIR=E:\WORK\PriceAction\data` 与全部实盘 API/DB/Bot 密钥）承载 Alpaca SIP 行情同步、11 频道电报监控、Telegram Bot 实盘交互、F08 持仓结构失效监控与 F09 周日双轨 MFE/MAE 复盘。
   - 本机与云端严禁同时启动同一个 `TG_BOT_TOKEN` 轮询实例（避免 Telegram `409 Conflict`）。
 
 ### 2.2 本机实盘环境与密钥现状
