@@ -5,6 +5,9 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import numpy as np
 
 from src.core.clock import SimulatedClock
 from src.core.event_bus import InProcessEventBus
@@ -13,6 +16,9 @@ from src.delivery.commands import AdminCommandRouter
 from src.delivery.outbox_dispatcher import MuteController
 from src.macro.models import MacroStateBoard
 from src.macro.score_chart import (
+    _build_gap_broken_series,
+    _downsample_preserving_extrema,
+    _find_true_gaps,
     build_macro_chart_caption,
     extract_score_points,
     parse_macro_chart_window,
@@ -185,3 +191,113 @@ async def test_macro_chart_command_renders_png_and_aliases(tmp_path: Path) -> No
     assert single_out.exists() and single_out.stat().st_size > 5_000
     cap_single = build_macro_chart_caption(dense_pts[:1], tz_name="Asia/Tokyo")
     assert "1 个快照" in cap_single
+
+
+def test_downsample_and_gap_break_preserve_offline_gap_and_cliff(tmp_path: Path) -> None:
+    """Replicate 18h offline gap + 2-min cliff: 72h downsampled & 24h raw must preserve exact shape."""
+    tz = ZoneInfo("Asia/Tokyo")
+    start_utc = datetime(2026, 12, 2, 16, 0, tzinfo=UTC)  # 12-03 01:00 JST
+    boards: list[MacroStateBoard] = []
+
+    # 500 continuous snapshots every 6 minutes (~50h active) -> ends 12-05 02:54 JST
+    for k in range(500):
+        ts = start_utc + timedelta(minutes=6 * k)
+        boards.append(
+            _make_scored_board(
+                ts,
+                total=3.0 + (k % 14) * 0.1,
+                market=4.2,
+                fed=-4.7,
+                events=8.0,
+                bias="RISK_ON",
+            )
+        )
+
+    pre_gap_ts = boards[-1].updated_at_utc
+    # 18-hour offline gap (bot stopped overnight / daytime)
+    restart_pre_cliff_ts = pre_gap_ts + timedelta(hours=18)
+    boards.append(
+        _make_scored_board(
+            restart_pre_cliff_ts,
+            total=3.0,
+            market=4.2,
+            fed=-4.7,
+            events=8.0,
+            bias="RISK_ON",
+        )
+    )
+    # 2 minutes later: sharp sync cliff (+3.0 -> -6.8)
+    cliff_ts = restart_pre_cliff_ts + timedelta(minutes=2)
+    boards.append(
+        _make_scored_board(
+            cliff_ts,
+            total=-6.8,
+            market=-5.0,
+            fed=-4.7,
+            events=-10.0,
+            bias="RISK_OFF",
+        )
+    )
+    # 40 subsequent snapshots every 6 minutes around -6.8
+    for k in range(1, 41):
+        ts = cliff_ts + timedelta(minutes=6 * k)
+        boards.append(
+            _make_scored_board(
+                ts,
+                total=-6.8 - (k % 2) * 0.1,
+                market=-5.0,
+                fed=-4.7,
+                events=-10.0,
+                bias="RISK_OFF",
+            )
+        )
+
+    pts = extract_score_points(boards)
+    true_gaps = _find_true_gaps(pts, gap_hours=2.0)
+    assert true_gaps == {(pre_gap_ts, restart_pre_cliff_ts)}
+
+    sampled = _downsample_preserving_extrema(pts, max_points=180, gap_hours=2.0, jump_threshold=0.8)
+    sampled_ts = {p.updated_at_utc for p in sampled}
+    assert pre_gap_ts in sampled_ts
+    assert restart_pre_cliff_ts in sampled_ts
+    assert cliff_ts in sampled_ts
+
+    _, totals, _, _, _, gaps, isolated = _build_gap_broken_series(sampled, tz=tz, true_gaps=true_gaps)
+    assert len(gaps) == 1
+    assert int(np.sum(np.isnan(totals))) == 1
+    assert isolated == []
+
+    # Render both 72h (downsampled) and 24h (raw) charts cleanly
+    out_72h = render_macro_score_trend_chart(pts, tmp_path / "gap_72h.png", tz_name="Asia/Tokyo", window_label="近 72 小时")
+    assert out_72h.exists() and out_72h.stat().st_size > 15_000
+
+    cutoff_24h = pts[-1].updated_at_utc - timedelta(hours=24)
+    pts_24h = [p for p in pts if p.updated_at_utc >= cutoff_24h]
+    out_24h = render_macro_score_trend_chart(pts_24h, tmp_path / "gap_24h.png", tz_name="Asia/Tokyo", window_label="近 24 小时")
+    assert out_24h.exists() and out_24h.stat().st_size > 15_000
+
+
+def test_30d_continuous_downsampling_does_not_create_false_gaps() -> None:
+    """Continuous 30d history downsampled to ~4h spacing must NOT trigger false NaN gap breaks."""
+    tz = ZoneInfo("Asia/Tokyo")
+    t0 = datetime(2026, 11, 5, 0, 0, tzinfo=UTC)
+    boards = [
+        _make_scored_board(
+            t0 + timedelta(minutes=30 * k),
+            total=float(np.sin(k / 60.0) * 5.0),
+            market=2.0,
+            fed=-3.0,
+            events=1.0,
+        )
+        for k in range(30 * 48)  # 1440 continuous points (every 30 min)
+    ]
+    pts = extract_score_points(boards)
+    true_gaps = _find_true_gaps(pts, gap_hours=2.0)
+    assert true_gaps == set()
+
+    sampled = _downsample_preserving_extrema(pts, max_points=180, gap_hours=2.0)
+    _, totals, _, _, _, gaps, isolated = _build_gap_broken_series(sampled, tz=tz, true_gaps=true_gaps)
+    assert gaps == []
+    assert int(np.sum(np.isnan(totals))) == 0
+    assert isolated == []
+
