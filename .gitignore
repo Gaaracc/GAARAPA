@@ -1,0 +1,32 @@
+# Python & virtual environments
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.cache/
+
+# Secrets & local runtime state (NEVER commit)
+.env
+.env.local
+*.session
+*.session-journal
+
+# Local data, caches, charts, logs & backups (stored on E: drive)
+data/
+outputs/
+*.parquet
+*.db
+*.db-wal
+*.db-shm
+*.log
+*.jsonl
+
+# OS / IDE artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.obsidian/

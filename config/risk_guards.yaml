@@ -1,0 +1,17 @@
+# V2.2.1 全局风控与 Al Brooks 硬校验阈值配置（DD-F10 §3.2）
+
+min_swing_net_rr: 2.0
+allow_scalp: false
+min_sl_atr: 0.3
+max_sl_atr: 3.8
+spike_max_sl_atr: 5.5
+max_entry_offset_atr: 2.2
+earnings_block_days_before: 3
+earnings_block_days_after: 1
+macro_window_minutes_before: 30
+macro_window_minutes_after: 15
+max_pa_attempts: 2
+signal_dedup_overlap_threshold: 0.70
+scan_cooldown_minutes_1h: 60
+outbox_lease_seconds: 45
+outbox_max_retries_at_least_once: 3

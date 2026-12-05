@@ -1,0 +1,117 @@
+"""Unit tests for Layer-3 Al Brooks Hard Rule Validator."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from src.bpa_engine import analyze_bpa_structure
+from src.market_data import generate_poc1_golden_cases
+from src.schemas import PurePASetup
+from src.validator import AlBrooksHardValidator, load_valid_rule_ids
+
+RULES_PATH = Path(__file__).resolve().parents[1] / "rules" / "al_brooks_core.md"
+
+
+def _make_validator() -> AlBrooksHardValidator:
+    return AlBrooksHardValidator(valid_rule_ids=load_valid_rule_ids(RULES_PATH), min_swing_rr=2.0)
+
+
+def _valid_long_setup(price: float, atr: float) -> PurePASetup:
+    sl = round(price - 1.2 * atr, 4)
+    tp1 = round(price + 3.0 * atr, 4)
+    return PurePASetup(
+        has_valid_setup=True,
+        market_cycle_assessment="TIGHT_BULL_CHANNEL",
+        always_in_assessment="ALWAYS_IN_LONG",
+        direction="LONG",
+        trade_style="SWING",
+        setup_name="Bull H2",
+        signal_bar_label="B0",
+        entry_type="STOP",
+        entry_price=round(price, 4),
+        stop_loss=sl,
+        take_profit_1=tp1,
+        invalidation_condition=f"15m close below {sl:.2f}",
+        matched_rule_ids=["BPA-MC-002", "BPA-ENT-001"],
+        rationale_zh="清晰多头回调 H2 买点",
+    )
+
+
+def test_validator_rejects_barbwire_even_if_llm_is_confident() -> None:
+    cases = {m.case_id: (h, l) for m, h, l in generate_poc1_golden_cases()}
+    h, l = cases["case_07_trap_barbwire"]
+    snap = analyze_bpa_structure(h, l, "BW")
+    setup = _valid_long_setup(snap.current_price, snap.atr_20_ltf)
+
+    res = _make_validator().validate(setup, snap)
+    assert not res.passed
+    assert any(i.rule_id == "BPA-NEV-001" for i in res.issues)
+
+
+def test_validator_rejects_fading_tight_bear_channel_without_tlb() -> None:
+    cases = {m.case_id: (h, l) for m, h, l in generate_poc1_golden_cases()}
+    h, l = cases["case_08_trap_fade_tight_bear_channel"]
+    snap = analyze_bpa_structure(h, l, "TBC")
+    setup = _valid_long_setup(snap.current_price, snap.atr_20_ltf)
+
+    res = _make_validator().validate(setup, snap)
+    assert not res.passed
+    assert any(i.rule_id == "BPA-NEV-002" for i in res.issues)
+
+
+def test_validator_rejects_midline_tr_and_low_rr_and_fake_rule_id() -> None:
+    cases = {m.case_id: (h, l) for m, h, l in generate_poc1_golden_cases()}
+    h, l = cases["case_09_trap_tr_midline_chop"]
+    snap = analyze_bpa_structure(h, l, "TRMID")
+
+    bad = _valid_long_setup(snap.current_price, snap.atr_20_ltf)
+    bad.take_profit_1 = round(snap.current_price + 1.1 * snap.atr_20_ltf, 4)  # R:R < 2.0
+    bad.matched_rule_ids = ["BPA-FAKE-999"]
+    bad.invalidation_condition = "行情不好就走"  # no concrete price
+
+    res = _make_validator().validate(bad, snap)
+    rule_ids = {i.rule_id for i in res.issues}
+    assert not res.passed
+    assert "BPA-NEV-003" in rule_ids
+    assert "BPA-EXT-002" in rule_ids
+    assert "VAL-005" in rule_ids
+    assert "BPA-EXT-003" in rule_ids
+
+
+def test_validator_accepts_clean_aligned_setup() -> None:
+    cases = {m.case_id: (h, l) for m, h, l in generate_poc1_golden_cases()}
+    h, l = cases["case_02_bull_channel_h2_pullback"]
+    snap = analyze_bpa_structure(h, l, "H2")
+    setup = _valid_long_setup(snap.current_price, snap.atr_20_ltf)
+
+    res = _make_validator().validate(setup, snap)
+    assert res.passed, f"Expected pass, got issues: {res.issues}"
+    assert res.computed_net_rr is not None and res.computed_net_rr >= 2.0
+
+
+def test_validator_rejects_doji_signal_bar_at_tr_top() -> None:
+    cases = {m.case_id: (h, l) for m, h, l in generate_poc1_golden_cases()}
+    h, l = cases["case_10_trap_tr_top_buy_chase"]
+    snap = analyze_bpa_structure(h, l, "TRTOP")
+    p = snap.current_price
+    atr = snap.atr_20_ltf
+
+    weak_short = PurePASetup(
+        has_valid_setup=True,
+        market_cycle_assessment="TRADING_RANGE",
+        always_in_assessment="NEUTRAL",
+        direction="SHORT",
+        trade_style="SWING",
+        setup_name="DT Top",
+        signal_bar_label="B0",
+        entry_type="STOP",
+        entry_price=round(p, 4),
+        stop_loss=round(p + 1.2 * atr, 4),
+        take_profit_1=round(p - 3.0 * atr, 4),
+        invalidation_condition=f"close above {p + 1.2 * atr:.2f}",
+        matched_rule_ids=["BPA-ENT-004"],
+        rationale_zh="弱十字星做空应被拦",
+    )
+    res = _make_validator().validate(weak_short, snap)
+    assert not res.passed
+    assert any(i.rule_id == "BPA-NEV-004" for i in res.issues)

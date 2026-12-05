@@ -1,0 +1,47 @@
+# V2.2.1 Production Docker Compose (App + PostgreSQL 16 + Persistent Volumes)
+# Windows 本机同样支持原生 E:\PostgreSQL\16 方案 A，本编排用于一键迁移海外 Linux VPS 或容器化部署。
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: pa_bot_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: pa_app
+      POSTGRES_PASSWORD: ${PG_APP_PASSWORD:-change_me_strong_pw}
+      POSTGRES_DB: trading_pa
+      TZ: UTC
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - ./data/pgdata:/var/lib/postgresql/data
+      - ./scripts/init_pg_roles.sql:/docker-entrypoint-initdb.d/01_init_roles.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pa_app -d trading_pa"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  pa_bot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: pa_bot_app
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      APP_ENV: docker
+      DATABASE_URL: postgresql+asyncpg://pa_app:${PG_APP_PASSWORD:-change_me_strong_pw}@postgres:5432/trading_pa
+      DATABASE_RO_URL: postgresql+asyncpg://pa_readonly:${PG_RO_PASSWORD:-change_me_ro_pw}@postgres:5432/trading_pa
+      DATA_DIR: /app/data
+      TZ: UTC
+    volumes:
+      - ./config:/app/config:ro
+      - ./knowledge:/app/knowledge:ro
+      - ./rules:/app/rules:ro
+      - ./data:/app/data
+    stop_grace_period: 20s
+    command: ["uv", "run", "python", "-m", "src.main"]

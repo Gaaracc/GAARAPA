@@ -1,0 +1,2997 @@
+# `knowledge/manifest.yaml` — 无损原子知识卡片与视觉案例路由索引
+# 本索引严格按 `pa-note-distiller` 规程逐章增量维护，供 `pa-knowledge-router` 0-Token 确定性检索。
+
+schema_version: "1.0"
+source_document: "Price Action 笔记.pdf"
+total_chapters: 26
+completed_chapters: 26
+covered_pages: "3-227"
+
+chapters_progress:
+  - chapter: "08A-08D"
+    title: "Candles, Setups, and Signal Bars"
+    pages: "3-8"
+    status: "APPROVED"
+    card_ids: ["CARD-08-01", "CARD-08-02", "CARD-08-03", "CARD-08-04"]
+    visual_case_ids:
+      - "CASE-p003-fig1"
+      - "CASE-p004-fig1"
+      - "CASE-p005-fig1"
+      - "CASE-p005-fig2"
+      - "CASE-p006-fig1"
+      - "CASE-p006-fig2"
+      - "CASE-p007-fig1"
+      - "CASE-p007-fig2"
+  - chapter: "09A-09C"
+    title: "Pull Back & Bar Counting"
+    pages: "9-12"
+    status: "APPROVED"
+    card_ids: ["CARD-09-01", "CARD-09-02", "CARD-09-03"]
+    visual_case_ids:
+      - "CASE-p009-fig1"
+      - "CASE-p009-fig2"
+      - "CASE-p010-fig1"
+      - "CASE-p011-fig1"
+  - chapter: "10A-10B"
+    title: "Buying and Selling Pressure"
+    pages: "13"
+    status: "APPROVED"
+    card_ids: ["CARD-10-01"]
+    visual_case_ids:
+      - "CASE-p013-fig1"
+      - "CASE-p013-fig2"
+  - chapter: "11A-11B"
+    title: "Gaps"
+    pages: "14-21"
+    status: "APPROVED"
+    card_ids: ["CARD-11-01", "CARD-11-02", "CARD-11-03", "CARD-11-04"]
+    visual_case_ids:
+      - "CASE-p014-fig1"
+      - "CASE-p015-fig1"
+      - "CASE-p015-fig2"
+      - "CASE-p016-fig1"
+      - "CASE-p016-fig2"
+      - "CASE-p017-fig1"
+      - "CASE-p020-fig1"
+      - "CASE-p020-fig2"
+      - "CASE-p021-fig1"
+  - chapter: "12A-12C"
+    title: "Market Cycle"
+    pages: "22-26"
+    status: "APPROVED"
+    card_ids: ["CARD-12-01", "CARD-12-02", "CARD-12-03"]
+    visual_case_ids:
+      - "CASE-p022-fig1"
+      - "CASE-p022-fig2"
+      - "CASE-p025-fig1"
+      - "CASE-p026-fig1"
+  - chapter: "13A-13C"
+    title: "Always In"
+    pages: "27-30"
+    status: "APPROVED"
+    card_ids: ["CARD-13-01", "CARD-13-02", "CARD-13-03"]
+    visual_case_ids:
+      - "CASE-p028-fig1"
+      - "CASE-p028-fig2"
+      - "CASE-p028-fig3"
+      - "CASE-p029-fig1"
+      - "CASE-p029-fig2"
+  - chapter: "14A-14"
+    title: "Trend"
+    pages: "31-36"
+    status: "APPROVED"
+    card_ids: ["CARD-14-01", "CARD-14-02", "CARD-14-03", "CARD-14-04"]
+    visual_case_ids:
+      - "CASE-p031-fig1"
+      - "CASE-p032-fig1"
+      - "CASE-p032-fig2"
+      - "CASE-p034-fig1"
+      - "CASE-p036-fig1"
+      - "CASE-p036-fig2"
+  - chapter: "15A-15H"
+    title: "Breakouts"
+    pages: "37-44"
+    status: "APPROVED"
+    card_ids: ["CARD-15-01", "CARD-15-02", "CARD-15-03", "CARD-15-04"]
+    visual_case_ids:
+      - "CASE-p037-fig1"
+      - "CASE-p037-fig2"
+      - "CASE-p037-fig3"
+      - "CASE-p037-fig4"
+      - "CASE-p038-fig1"
+      - "CASE-p039-fig1"
+      - "CASE-p040-fig1"
+      - "CASE-p042-fig1"
+      - "CASE-p043-fig1"
+      - "CASE-p043-fig2"
+  - chapter: "16A-16F"
+    title: "Channels"
+    pages: "45-56"
+    status: "PENDING_REVIEW"
+    card_ids: ["CARD-16-01", "CARD-16-02", "CARD-16-03", "CARD-16-04", "CARD-16-05"]
+    visual_case_ids:
+      - "CASE-p047-fig1"
+      - "CASE-p048-fig1"
+      - "CASE-p049-fig1"
+      - "CASE-p050-fig1"
+      - "CASE-p050-fig2"
+      - "CASE-p051-fig1"
+      - "CASE-p051-fig2"
+      - "CASE-p052-fig1"
+      - "CASE-p052-fig2"
+      - "CASE-p053-fig1"
+      - "CASE-p054-fig1"
+      - "CASE-p054-fig2"
+      - "CASE-p055-fig1"
+      - "CASE-p056-fig1"
+      - "CASE-p056-fig2"
+  - chapter: "17A-17D"
+    title: "Tight Channel & Micro Channel"
+    pages: "57"
+    status: "PENDING_REVIEW"
+    card_ids: ["CARD-17-01", "CARD-17-02"]
+    visual_case_ids:
+      - "CASE-p057-fig1"
+  - chapter: "18A-18F"
+    title: "Trading Ranges"
+    pages: "58"
+    status: "PENDING_REVIEW"
+    card_ids: ["CARD-18-01", "CARD-18-02"]
+    visual_case_ids:
+      - "CASE-p058-fig1"
+  - chapter: "19A-19E"
+    title: "Support and Resistance"
+    pages: "59-64"
+    status: "PENDING_REVIEW"
+    card_ids: ["CARD-19-01", "CARD-19-02", "CARD-19-03", "CARD-19-04"]
+    visual_case_ids:
+      - "CASE-p059-fig1"
+      - "CASE-p061-fig1"
+  - chapter: "21A-21D"
+    title: "Reversals"
+    pages: "65-78"
+    status: "PENDING_REVIEW"
+    card_ids: ["CARD-21-01", "CARD-21-02", "CARD-21-03", "CARD-21-04", "CARD-21-05", "CARD-21-06"]
+    visual_case_ids:
+      - "CASE-p065-fig1"
+      - "CASE-p065-fig2"
+      - "CASE-p066-fig1"
+      - "CASE-p067-fig1"
+      - "CASE-p067-fig2"
+      - "CASE-p069-fig1"
+      - "CASE-p074-fig1"
+      - "CASE-p075-fig1"
+      - "CASE-p075-fig2"
+      - "CASE-p076-fig1"
+      - "CASE-p076-fig2"
+      - "CASE-p078-fig1"
+  - chapter: "22A-22D"
+    title: "Major Trend Reversal"
+    pages: "79-103"
+    status: "PENDING_REVIEW"
+    card_ids: ["CARD-22-01", "CARD-22-02", "CARD-22-03", "CARD-22-04", "CARD-22-05", "CARD-22-06", "CARD-22-07", "CARD-22-08", "CARD-22-09", "CARD-22-10"]
+    visual_case_ids:
+      - "CASE-p079-fig1"
+      - "CASE-p080-fig1"
+      - "CASE-p082-fig1"
+      - "CASE-p084-fig1"
+      - "CASE-p084-fig2"
+      - "CASE-p085-fig1"
+      - "CASE-p086-fig1"
+      - "CASE-p086-fig2"
+      - "CASE-p087-fig1"
+      - "CASE-p087-fig2"
+      - "CASE-p088-fig1"
+      - "CASE-p088-fig2"
+      - "CASE-p090-fig1"
+      - "CASE-p092-fig1"
+      - "CASE-p093-fig1"
+      - "CASE-p094-fig1"
+      - "CASE-p095-fig1"
+      - "CASE-p095-fig2"
+      - "CASE-p096-fig1"
+      - "CASE-p098-fig1"
+      - "CASE-p100-fig1"
+      - "CASE-p100-fig2"
+      - "CASE-p101-fig1"
+      - "CASE-p102-fig1"
+      - "CASE-p103-fig1"
+      - "CASE-p103-fig2"
+  - chapter: "23A-23B"
+    title: "Final Flags"
+    pages: "104-106"
+    status: "PENDING_REVIEW"
+    card_ids: ["CARD-23-01", "CARD-23-02"]
+    visual_case_ids:
+      - "CASE-p104-fig1"
+      - "CASE-p105-fig1"
+  - chapter: "24A-24E"
+    title: "Wedges"
+    pages: "107-111"
+    status: "PENDING_REVIEW"
+    card_ids: ["CARD-24-01", "CARD-24-02", "CARD-24-03"]
+    visual_case_ids:
+      - "CASE-p107-fig1"
+      - "CASE-p107-fig2"
+      - "CASE-p108-fig1"
+      - "CASE-p110-fig1"
+      - "CASE-p110-fig2"
+      - "CASE-p111-fig1"
+  - chapter: "25A-25B"
+    title: "Double Tops Double Bottoms"
+    pages: "112-118"
+    status: "PENDING_REVIEW"
+    card_ids: ["CARD-25-01", "CARD-25-02", "CARD-25-03", "CARD-25-04"]
+    visual_case_ids:
+      - "CASE-p113-fig1"
+      - "CASE-p114-fig1"
+      - "CASE-p115-fig1"
+      - "CASE-p115-fig2"
+      - "CASE-p116-fig1"
+      - "CASE-p117-fig1"
+      - "CASE-p117-fig2"
+      - "CASE-p118-fig1"
+      - "CASE-p118-fig2"
+  - chapter: "26A-26B"
+    title: "Triangles"
+    pages: "119-122"
+    status: "PENDING_REVIEW"
+    card_ids: ["CARD-26-01", "CARD-26-02", "CARD-26-03"]
+    visual_case_ids:
+      - "CASE-p119-fig1"
+      - "CASE-p120-fig1"
+      - "CASE-p121-fig1"
+      - "CASE-p121-fig2"
+      - "CASE-p121-fig3"
+  - chapter: "27A-27B"
+    title: "Head and Shoulders"
+    pages: "123-128"
+    status: "PENDING_REVIEW"
+    card_ids: ["CARD-27-01", "CARD-27-02", "CARD-27-03", "CARD-27-04"]
+    visual_case_ids:
+      - "CASE-p124-fig1"
+      - "CASE-p125-fig1"
+      - "CASE-p126-fig1"
+      - "CASE-p127-fig1"
+      - "CASE-p128-fig1"
+  - chapter: "29A-29E"
+    title: "Climaxes"
+    pages: "129-140"
+    status: "PENDING_REVIEW"
+    card_ids: ["CARD-29-01", "CARD-29-02", "CARD-29-03", "CARD-29-04", "CARD-29-05"]
+    visual_case_ids:
+      - "CASE-p132-fig1"
+      - "CASE-p133-fig1"
+      - "CASE-p134-fig1"
+      - "CASE-p135-fig1"
+      - "CASE-p135-fig2"
+      - "CASE-p135-fig3"
+      - "CASE-p139-fig1"
+      - "CASE-p140-fig1"
+  - chapter: "38A-38D"
+    title: "Trading MTR Tops"
+    pages: "141-150"
+    status: "PENDING_REVIEW"
+    card_ids: ["CARD-38-01", "CARD-38-02", "CARD-38-03", "CARD-38-04", "CARD-38-05"]
+    visual_case_ids:
+      - "CASE-p142-fig1"
+      - "CASE-p143-fig1"
+      - "CASE-p146-fig1"
+      - "CASE-p147-fig1"
+      - "CASE-p148-fig1"
+      - "CASE-p149-fig1"
+      - "CASE-p150-fig1"
+  - chapter: "41A-41D"
+    title: "Trading Breakouts"
+    pages: "151-152"
+    status: "PENDING_REVIEW"
+    card_ids: ["CARD-41-01", "CARD-41-02"]
+    visual_case_ids:
+      - "CASE-p152-fig1"
+  - chapter: "43A-43D"
+    title: "Trading Tight Bull Channels"
+    pages: "153-173"
+    status: "PENDING_REVIEW"
+    card_ids: ["CARD-43-01", "CARD-43-02", "CARD-43-03", "CARD-43-04", "CARD-43-05", "CARD-43-06", "CARD-43-07", "CARD-43-08"]
+    visual_case_ids:
+      - "CASE-p153-fig1"
+      - "CASE-p155-fig1"
+      - "CASE-p156-fig1"
+      - "CASE-p159-fig1"
+      - "CASE-p161-fig1"
+      - "CASE-p164-fig1"
+      - "CASE-p164-fig2"
+      - "CASE-p165-fig1"
+      - "CASE-p165-fig2"
+      - "CASE-p168-fig1"
+      - "CASE-p173-fig1"
+  - chapter: "46A-46E"
+    title: "Trading Broad Bear Channel"
+    pages: "174-198"
+    status: "PENDING_REVIEW"
+    card_ids: ["CARD-46-01", "CARD-46-02", "CARD-46-03", "CARD-46-04", "CARD-46-05", "CARD-46-06", "CARD-46-07", "CARD-46-08", "CARD-46-09"]
+    visual_case_ids:
+      - "CASE-p175-fig1"
+      - "CASE-p175-fig2"
+      - "CASE-p177-fig1"
+      - "CASE-p178-fig1"
+      - "CASE-p181-fig1"
+      - "CASE-p184-fig1"
+      - "CASE-p185-fig1"
+      - "CASE-p186-fig1"
+      - "CASE-p189-fig1"
+      - "CASE-p190-fig1"
+      - "CASE-p192-fig1"
+      - "CASE-p193-fig1"
+      - "CASE-p193-fig2"
+      - "CASE-p196-fig1"
+      - "CASE-p198-fig1"
+  - chapter: "47A-47D"
+    title: "Trading in Trading Ranges"
+    pages: "199-206"
+    status: "PENDING_REVIEW"
+    card_ids: ["CARD-47-01", "CARD-47-02", "CARD-47-03", "CARD-47-04"]
+    visual_case_ids:
+      - "CASE-p200-fig1"
+      - "CASE-p204-fig1"
+  - chapter: "48A-48K"
+    title: "Trading the Open / Middle / End"
+    pages: "207-227"
+    status: "PENDING_REVIEW"
+    card_ids: ["CARD-48-01", "CARD-48-02", "CARD-48-03", "CARD-48-04", "CARD-48-05", "CARD-48-06", "CARD-48-07", "CARD-48-08"]
+    visual_case_ids:
+      - "CASE-p208-fig1"
+      - "CASE-p208-fig2"
+      - "CASE-p209-fig1"
+      - "CASE-p210-fig1"
+      - "CASE-p210-fig2"
+      - "CASE-p211-fig1"
+      - "CASE-p212-fig1"
+      - "CASE-p212-fig2"
+      - "CASE-p213-fig1"
+      - "CASE-p213-fig2"
+      - "CASE-p214-fig1"
+      - "CASE-p214-fig2"
+      - "CASE-p214-fig3"
+      - "CASE-p215-fig1"
+      - "CASE-p215-fig2"
+      - "CASE-p215-fig3"
+      - "CASE-p219-fig1"
+      - "CASE-p219-fig2"
+      - "CASE-p222-fig1"
+      - "CASE-p222-fig2"
+      - "CASE-p223-fig1"
+      - "CASE-p223-fig2"
+      - "CASE-p223-fig3"
+      - "CASE-p224-fig1"
+      - "CASE-p224-fig2"
+      - "CASE-p224-fig3"
+      - "CASE-p225-fig1"
+      - "CASE-p225-fig2"
+      - "CASE-p225-fig3"
+      - "CASE-p226-fig1"
+      - "CASE-p226-fig2"
+      - "CASE-p226-fig3"
+      - "CASE-p227-fig1"
+      - "CASE-p227-fig2"
+
+cards:
+  - card_id: "CARD-08-01"
+    file: "knowledge/cards/CARD-08-01_bar_roles_and_strong_signal_bars.md"
+    chapter: "08A-08D"
+    title: "K 线角色分类与强做多/做空信号 K 及跟随柱（FT）标准"
+    source_pages: [3, 4]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN"]
+    trigger_cycles: ["SPIKE_BULL", "SPIKE_BEAR", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["DOUBLE_TOP", "DOUBLE_BOTTOM", "WEDGE_BOTTOM", "WEDGE_TOP", "BULL_FLAG", "BEAR_FLAG"]
+    trigger_flags: ["EVAL_SIGNAL_BAR", "EVAL_FOLLOW_THROUGH"]
+    pair_with_traps: ["CARD-08-04", "CARD-08-03"]
+    visual_cases: ["CASE-p003-fig1", "CASE-p004-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-08-02"
+    file: "knowledge/cards/CARD-08-02_reversal_bars_and_multi_bar_reversal.md"
+    chapter: "08A-08D"
+    title: "买入/卖出反转 K 最低标准与多 K 反转（Multi-Bar Reversal）"
+    source_pages: [5, 6, 7]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN"]
+    trigger_cycles: ["TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["DOUBLE_BOTTOM", "DOUBLE_TOP", "TRADING_RANGE_FAILED_BO_BEAR", "TRADING_RANGE_FAILED_BO_BULL", "BULL_FLAG", "BEAR_FLAG"]
+    trigger_flags: ["EVAL_SIGNAL_BAR", "PULLBACK_IN_TREND", "NEAR_TR_EXTREME"]
+    pair_with_traps: ["CARD-08-04", "CARD-08-03"]
+    visual_cases: ["CASE-p005-fig1", "CASE-p005-fig2", "CASE-p006-fig1", "CASE-p007-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-08-03"
+    file: "knowledge/cards/CARD-08-03_micro_patterns_ttr_ob_ii_ioi_iii_ff.md"
+    chapter: "08A-08D"
+    title: "微结构 K 线组合（OB / IB / ii / ioi / iii）、TTR 空间陷阱与 Final Flag 预警"
+    source_pages: [6, 7]
+    role: "DISCRIMINATOR"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["OUTSIDE_BAR", "INSIDE_BAR", "II_PATTERN", "IOI_PATTERN", "III_PATTERN", "TIGHT_TRADING_RANGE", "FINAL_FLAG"]
+    trigger_flags: ["MICRO_COMBO_DETECTED", "TTR_DETECTED", "TREND_BARS_GE_20"]
+    pair_with_traps: ["CARD-08-04"]
+    visual_cases: ["CASE-p006-fig2", "CASE-p007-fig2"]
+    code_checkable: true
+
+  - card_id: "CARD-08-04"
+    file: "knowledge/cards/CARD-08-04_context_vs_signal_three_nos_and_2nd_entry.md"
+    chapter: "08A-08D"
+    title: "背景大于信号 K、三不原则、80-20 惯性误区与第二入场点（2nd Signal）"
+    source_pages: [8]
+    role: "TRAP_WARNING"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN"]
+    trigger_cycles: ["SPIKE_BULL", "SPIKE_BEAR", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["DOUBLE_TOP", "DOUBLE_BOTTOM", "III_PATTERN", "TRADING_RANGE_FAILED_BO_BULL", "TRADING_RANGE_FAILED_BO_BEAR"]
+    trigger_flags: ["PRE_ENTRY_TRAP_CHECK", "WEAK_TREND", "COUNTERTREND_ATTEMPT"]
+    pair_with_traps: []
+    visual_cases: []
+    code_checkable: true
+
+  - card_id: "CARD-09-01"
+    file: "knowledge/cards/CARD-09-01_pullback_implied_pb_deep_pb_and_50pct.md"
+    chapter: "09A-09C"
+    title: "标准回调、隐藏回调（Implied PB）、深度回调与 50% PB 入场策略"
+    source_pages: [9, 10]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN"]
+    trigger_cycles: ["SPIKE_BULL", "SPIKE_BEAR", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL"]
+    trigger_patterns: ["BULL_FLAG", "BEAR_FLAG", "DOUBLE_BOTTOM", "DOUBLE_TOP"]
+    trigger_flags: ["PULLBACK_IN_TREND", "IMPLIED_PB", "PB_50_PCT", "DEEP_PULLBACK"]
+    pair_with_traps: ["CARD-09-03", "CARD-08-04"]
+    visual_cases: ["CASE-p009-fig1", "CASE-p009-fig2"]
+    code_checkable: true
+
+  - card_id: "CARD-09-02"
+    file: "knowledge/cards/CARD-09-02_bar_counting_h1_h2_h3_dt_db_mtf_and_exit_psychology.md"
+    chapter: "09A-09C"
+    title: "数 K 线三视角（H1–H3 / L1–L3）、DT/DB 等价映射、高低周期与逆势退出心理"
+    source_pages: [10, 11, 12]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN"]
+    trigger_cycles: ["TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["DOUBLE_BOTTOM", "DOUBLE_TOP", "WEDGE_BOTTOM", "WEDGE_TOP", "BULL_FLAG", "BEAR_FLAG", "MTR_BEAR", "MTR_BULL"]
+    trigger_flags: ["BAR_COUNT_H1_H2_H3", "BAR_COUNT_L1_L2_L3", "PB_50_PCT", "MTF_ALIGNMENT"]
+    pair_with_traps: ["CARD-09-03", "CARD-08-04"]
+    visual_cases: ["CASE-p010-fig1", "CASE-p011-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-09-03"
+    file: "knowledge/cards/CARD-09-03_endless_pullback_20bar_threshold_and_tr_shift.md"
+    chapter: "09A-09C"
+    title: "无尽的回调（Endless Pullback · ≥20 根法则）与回调演变为震荡区间陷阱"
+    source_pages: [9, 11]
+    role: "TRAP_WARNING"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["BULL_FLAG", "BEAR_FLAG", "ENDLESS_PULLBACK"]
+    trigger_flags: ["PULLBACK_GE_20", "TIGHT_CHANNEL_DEGRADATION", "PRE_ENTRY_TRAP_CHECK"]
+    pair_with_traps: []
+    visual_cases: []
+    code_checkable: true
+
+  - card_id: "CARD-10-01"
+    file: "knowledge/cards/CARD-10-01_buying_selling_pressure_and_negative_gap_in_tr.md"
+    chapter: "10A-10B"
+    title: "买卖压力判别、负面缺口（Negative Gap）与 TR 中预判多空突破方向"
+    source_pages: [13]
+    role: "DISCRIMINATOR"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TRADING_RANGE", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "SPIKE_BULL", "SPIKE_BEAR"]
+    trigger_patterns: ["BREAKOUT_BULL", "BREAKOUT_BEAR", "TRADING_RANGE_FAILED_BO_BULL", "TRADING_RANGE_FAILED_BO_BEAR"]
+    trigger_flags: ["TR_PRESSURE_IMBALANCE", "BUILDING_BUY_PRESSURE", "BUILDING_SELL_PRESSURE", "NEGATIVE_GAP"]
+    pair_with_traps: ["CARD-08-04", "CARD-09-03"]
+    visual_cases: ["CASE-p013-fig2", "CASE-p013-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-11-01"
+    file: "knowledge/cards/CARD-11-01_gap_definitions_three_types_and_mm.md"
+    chapter: "11A-11B"
+    title: "缺口广义定义、传统跳空、三类缺口判别与 MM 量度测量细则"
+    source_pages: [14, 15]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["SPIKE_BULL", "SPIKE_BEAR", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["BREAKOUT_BULL", "BREAKOUT_BEAR", "MEASURING_GAP", "BREAKAWAY_GAP", "GAP_UP", "GAP_DOWN"]
+    trigger_flags: ["OPEN_GAP", "TREND_GAP_UNFILLED", "NEAR_MM_TARGET", "TR_GAP_IGNORE"]
+    pair_with_traps: ["CARD-11-03", "CARD-08-04"]
+    visual_cases: ["CASE-p014-fig1", "CASE-p015-fig1", "CASE-p015-fig2"]
+    code_checkable: true
+
+  - card_id: "CARD-11-02"
+    file: "knowledge/cards/CARD-11-02_moving_average_gap_bar_mag.md"
+    chapter: "11A-11B"
+    title: "均线缺口 K 线（Moving Average Gap Bar / MAG）双向量化法则与 MTR 前置预警"
+    source_pages: [16]
+    role: "DISCRIMINATOR"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["MAG_20", "DOUBLE_TOP", "DOUBLE_BOTTOM", "WEDGE_TOP", "WEDGE_BOTTOM", "MTR_BEAR", "MTR_BULL", "BULL_FLAG", "BEAR_FLAG"]
+    trigger_flags: ["TREND_BARS_GE_20", "EMA_GAP_BAR_DETECTED", "FIRST_EMA_CROSS_AFTER_20"]
+    pair_with_traps: ["CARD-08-04", "CARD-09-03"]
+    visual_cases: ["CASE-p016-fig1", "CASE-p016-fig2"]
+    code_checkable: true
+
+  - card_id: "CARD-11-03"
+    file: "knowledge/cards/CARD-11-03_exhaustion_gap_bull_bear_and_2nd_leg_trap.md"
+    chapter: "11A-11B"
+    title: "竭尽型缺口（Exhaustion Gap · 多空全解）、高潮确认双位与 2nd Leg Trap 陷阱"
+    source_pages: [15, 17, 18, 20]
+    role: "TRAP_WARNING"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["SPIKE_BULL", "SPIKE_BEAR", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["EXHAUSTION_GAP", "BUY_CLIMAX", "SELL_CLIMAX", "SECOND_LEG_TRAP", "WEDGE_BOTTOM", "WEDGE_TOP", "DOUBLE_BOTTOM", "DOUBLE_TOP"]
+    trigger_flags: ["TREND_BARS_GE_15", "TREND_BARS_GE_20", "LARGEST_BODY_IN_20_BARS", "BAD_FOLLOW_THROUGH", "GAP_FILLED_FAST", "NEAR_MM_TARGET", "PRE_ENTRY_TRAP_CHECK"]
+    pair_with_traps: []
+    visual_cases: ["CASE-p015-fig2", "CASE-p017-fig1", "CASE-p020-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-11-04"
+    file: "knowledge/cards/CARD-11-04_micro_gaps_gap_strength_and_continuous_gaps.md"
+    chapter: "11A-11B"
+    title: "微型缺口（Micro Gaps）、未补缺口强度、突破点回测（60% MM）与窄通道连续缺口法则"
+    source_pages: [19, 20, 21]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["SPIKE_BULL", "SPIKE_BEAR", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL"]
+    trigger_patterns: ["MICRO_GAP", "CONTINUOUS_GAPS", "BREAKOUT_PB_GAP", "DOUBLE_BOTTOM", "DOUBLE_TOP", "BEAR_TRAP"]
+    trigger_flags: ["OPEN_GAP", "GAP_UNFILLED", "PULLBACK_ABOVE_BO_HIGH", "CONSECUTIVE_3_TREND_BARS", "SMALL_PULLBACK_TREND"]
+    pair_with_traps: ["CARD-11-03", "CARD-08-04"]
+    visual_cases: ["CASE-p020-fig2", "CASE-p021-fig1", "CASE-p020-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-12-01"
+    file: "knowledge/cards/CARD-12-01_breakout_and_tight_channel_playbook.md"
+    chapter: "12A-12C"
+    title: "市场周期四分类、突破（BO）与窄通道（Tight Channel）顺势波段交易法则"
+    source_pages: [22, 25, 26]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["SPIKE_BULL", "SPIKE_BEAR", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL"]
+    trigger_patterns: ["BREAKOUT_BULL", "BREAKOUT_BEAR", "BULL_FLAG", "BEAR_FLAG", "DOUBLE_BOTTOM", "DOUBLE_TOP"]
+    trigger_flags: ["NO_PULLBACK_SPIKE", "PULLBACK_1_TO_3_BARS", "ALWAYS_IN_LONG", "ALWAYS_IN_SHORT", "WIDE_STOP_REQUIRED"]
+    pair_with_traps: ["CARD-08-04", "CARD-09-03", "CARD-11-03"]
+    visual_cases: ["CASE-p022-fig1", "CASE-p022-fig2"]
+    code_checkable: true
+
+  - card_id: "CARD-12-02"
+    file: "knowledge/cards/CARD-12-02_broad_channel_and_trading_range_playbook.md"
+    chapter: "12A-12C"
+    title: "宽通道（Broad Channel）与震荡区间（TR）回调量化概率及 BLSHS 交易法则"
+    source_pages: [23, 24, 26]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["BULL_FLAG", "BEAR_FLAG", "TRADING_RANGE_FAILED_BO_BULL", "TRADING_RANGE_FAILED_BO_BEAR", "DOUBLE_BOTTOM", "DOUBLE_TOP", "CHANNEL_BOTTOM", "CHANNEL_TOP"]
+    trigger_flags: ["PULLBACK_5_TO_20_BARS", "PB_50_PCT", "PB_TWO_THIRDS", "NEAR_TR_EXTREME", "TR_BARS_GE_20", "TWO_SIDED_PROFITABLE"]
+    pair_with_traps: ["CARD-08-04", "CARD-09-03", "CARD-11-03"]
+    visual_cases: ["CASE-p026-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-12-03"
+    file: "knowledge/cards/CARD-12-03_market_cycle_evolution_80pct_inertia_and_binary_decision.md"
+    chapter: "12A-12C"
+    title: "市场周期演进循环（Trend–TR–Trend）、80% 惯性、突破中隐形 TR（20 根 BOM）与二元决策树"
+    source_pages: [24, 25, 26]
+    role: "DISCRIMINATOR"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["SPIKE_BULL", "SPIKE_BEAR", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["BREAKOUT_MODE", "BULL_FLAG", "BEAR_FLAG", "DOUBLE_TOP", "DOUBLE_BOTTOM", "MTR_BULL", "MTR_BEAR", "MINOR_REVERSAL"]
+    trigger_flags: ["TR_INSIDE_BREAKOUT", "TR_BARS_GE_20", "CHANNEL_TYPE_UNCERTAIN", "EVAL_MTR_VS_MTR_MINOR", "COUNTERTREND_ATTEMPT"]
+    pair_with_traps: ["CARD-08-04", "CARD-09-03"]
+    visual_cases: ["CASE-p025-fig1", "CASE-p026-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-13-01"
+    file: "knowledge/cards/CARD-13-01_always_in_core_forced_entry_and_tr_confusion_rule.md"
+    chapter: "13A-13C"
+    title: "Always In 核心定义、强制入场原则、困惑即 TR 判别律与 Scalp vs Swing 数学期望"
+    source_pages: [27, 30]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["SPIKE_BULL", "SPIKE_BEAR", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["BREAKOUT_BULL", "BREAKOUT_BEAR", "MICRO_CHANNEL_BULL", "MICRO_CHANNEL_BEAR"]
+    trigger_flags: ["ALWAYS_IN_LONG", "ALWAYS_IN_SHORT", "NO_PULLBACK_SPIKE", "HIGHER_LOWS_EVERY_BAR", "TR_CONFUSION_SIGNAL"]
+    pair_with_traps: ["CARD-13-03", "CARD-08-04", "CARD-11-03"]
+    visual_cases: []
+    code_checkable: true
+
+  - card_id: "CARD-13-02"
+    file: "knowledge/cards/CARD-13-02_ail_ais_execution_trailing_stop_and_top_bottom_exit.md"
+    chapter: "13A-13C"
+    title: "AIL（永远做多）与 AIS（永远做空）顺势执行、突破阶梯移损及末端见顶/见底预警"
+    source_pages: [29]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["SPIKE_BULL", "SPIKE_BEAR", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL"]
+    trigger_patterns: ["WEDGE_TOP", "MICRO_DOUBLE_TOP", "BUY_CLIMAX", "FINAL_FLAG", "DOUBLE_BOTTOM", "HEAD_AND_SHOULDERS_TOP", "BULL_FLAG", "BEAR_FLAG"]
+    trigger_flags: ["ALWAYS_IN_LONG", "ALWAYS_IN_SHORT", "NEW_BREAKOUT_MOVE_SL", "LATE_TREND_FF_WARNING", "EVAL_TRAILING_INVALIDATION"]
+    pair_with_traps: ["CARD-13-03", "CARD-11-03", "CARD-09-03"]
+    visual_cases: ["CASE-p029-fig1", "CASE-p029-fig2"]
+    code_checkable: true
+
+  - card_id: "CARD-13-03"
+    file: "knowledge/cards/CARD-13-03_always_in_reversal_traps_bear_flag_and_ft_confirmation.md"
+    chapter: "13A-13C"
+    title: "Always In 反转陷阱、熊旗/牛旗假反转、强反转 FT 确认与反转失败果断离场/反手"
+    source_pages: [27, 28, 30]
+    role: "TRAP_WARNING"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["SPIKE_BULL", "SPIKE_BEAR", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["WEDGE_BEAR_FLAG", "MICRO_DOUBLE_TOP", "MICRO_DOUBLE_BOTTOM", "DOUBLE_TOP", "DOUBLE_BOTTOM", "SECOND_LEG_DOWN", "FAILED_REVERSAL"]
+    trigger_flags: ["COUNTERTREND_ATTEMPT", "EVAL_FOLLOW_THROUGH", "FAILED_REVERSAL_EXIT", "PRE_ENTRY_TRAP_CHECK", "UNBROKEN_MAJOR_SR"]
+    pair_with_traps: []
+    visual_cases: ["CASE-p028-fig1", "CASE-p028-fig2", "CASE-p028-fig3"]
+    code_checkable: true
+
+  - card_id: "CARD-14-01"
+    file: "knowledge/cards/CARD-14-01_trend_definition_major_minor_stops_and_channel_evolution.md"
+    chapter: "14A-14"
+    title: "趋势本质定义（HL/LH）、主次趋势区分、保护性止损阶梯上移与通道演变转势识别"
+    source_pages: [31, 32]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["SPIKE_BULL", "SPIKE_BEAR", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL"]
+    trigger_patterns: ["DOUBLE_BOTTOM", "DOUBLE_TOP", "BREAKOUT_BULL", "BREAKOUT_BEAR", "CHANNEL_BREAKOUT_REVERSAL"]
+    trigger_flags: ["HIGHER_LOWS_INTACT", "LOWER_HIGHS_INTACT", "NEW_SWING_EXTREME_MOVE_SL", "CHANNEL_WIDENING_WEAKNESS"]
+    pair_with_traps: ["CARD-14-03", "CARD-08-04", "CARD-09-03"]
+    visual_cases: ["CASE-p031-fig1", "CASE-p032-fig2", "CASE-p032-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-14-02"
+    file: "knowledge/cards/CARD-14-02_bear_trend_pullbacks_stairs_and_three_trend_stages.md"
+    chapter: "14A-14"
+    title: "下跌趋势反弹做空细则、15 根弱反弹滤网与趋势三阶段（跳空/区间翻倍/宽通道阶梯）"
+    source_pages: [33, 35, 36]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["SPIKE_BULL", "SPIKE_BEAR", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["BEAR_FLAG", "BULL_FLAG", "GAP_TREND", "TRENDING_TR_DAY", "STAIRS_PATTERN", "CHANNEL_TRENDLINE_TEST"]
+    trigger_flags: ["PULLBACK_UP_TO_15_OVERLAP", "FIRST_BAR_EXTREME_20PCT", "GAP_WITH_50PCT_BODY", "TR_DOUBLE_RANGE_60PCT", "PB_BEYOND_BO_POINT_STAIRS"]
+    pair_with_traps: ["CARD-14-03", "CARD-09-03", "CARD-11-03"]
+    visual_cases: ["CASE-p032-fig1", "CASE-p034-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-14-03"
+    file: "knowledge/cards/CARD-14-03_trend_trading_traps_70pct_wedge_fail_and_small_risk_fallacy.md"
+    chapter: "14A-14"
+    title: "强趋势交易陷阱：70% 楔形反转失败、低风险以小博大谬误与空头通道 75% 破位牛旗"
+    source_pages: [33, 34, 35]
+    role: "TRAP_WARNING"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["SPIKE_BULL", "SPIKE_BEAR", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL"]
+    trigger_patterns: ["WEDGE_TOP", "WEDGE_BOTTOM", "FAILED_WEDGE_REVERSAL", "BEAR_CHANNEL_BULL_FLAG", "BULL_CHANNEL_BEAR_FLAG"]
+    trigger_flags: ["COUNTERTREND_ATTEMPT", "SMALL_RISK_LOW_PROB_TRAP", "WEDGE_IN_STRONG_TREND", "OVER_WAITING_FOR_PB", "PRE_ENTRY_TRAP_CHECK"]
+    pair_with_traps: []
+    visual_cases: ["CASE-p034-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-14-04"
+    file: "knowledge/cards/CARD-14-04_tight_channel_mtf_perspective_and_ema20_four_entries.md"
+    chapter: "14A-14"
+    title: "窄通道多周期降维透视（5min vs 15min / 1H vs 1D）与 EMA20 四大顺势入场时机"
+    source_pages: [36]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["SPIKE_BULL", "SPIKE_BEAR", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL"]
+    trigger_patterns: ["BULL_FLAG", "BEAR_FLAG", "EMA20_PULLBACK", "FIRST_EMA_BREAK_BUY", "FIRST_MINOR_LOW_BREAK_BUY"]
+    trigger_flags: ["TREND_BARS_GE_20", "NEAR_EMA20", "MTF_ALIGNMENT", "FIRST_PULLBACK_BELOW_STRONG_BAR", "CHANNEL_VS_BO_UNCERTAIN"]
+    pair_with_traps: ["CARD-14-03", "CARD-09-03", "CARD-11-03"]
+    visual_cases: ["CASE-p036-fig2", "CASE-p036-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-15-01"
+    file: "knowledge/cards/CARD-15-01_breakout_definition_strength_sr_and_failed_bo_comparison.md"
+    chapter: "15A-15H"
+    title: "突破定义、三大 S/R 破位模板、多空强度对比、破位踩踏与均线/趋势线突破关系"
+    source_pages: [37, 38, 39]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["SPIKE_BULL", "SPIKE_BEAR", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["BREAKOUT_BULL", "BREAKOUT_BEAR", "DOUBLE_BOTTOM", "EMA20_BREAKOUT", "TRENDLINE_BREAKOUT", "FAILED_EMA_BREAKOUT", "WEDGE_BOTTOM"]
+    trigger_flags: ["BREAK_MULTIPLE_SR", "STRONG_BODY_EXTREME_CLOSE", "COMPARE_BO_VS_REVERSAL_STRENGTH", "REPEATED_EMA_GAP_LATE_STAGE"]
+    pair_with_traps: ["CARD-15-04", "CARD-08-04", "CARD-11-03"]
+    visual_cases: ["CASE-p037-fig1", "CASE-p037-fig2", "CASE-p037-fig3", "CASE-p037-fig4", "CASE-p038-fig1", "CASE-p039-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-15-02"
+    file: "knowledge/cards/CARD-15-02_breakout_execution_giveup_bar_sizing_and_strong_bear_10to15.md"
+    chapter: "15A-15H"
+    title: "突破实战策略：耐心等待 FT、10–15 根强趋势逆势反杀、放弃 K 线与远止损小仓管理"
+    source_pages: [40, 41, 44]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["SPIKE_BULL", "SPIKE_BEAR", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL"]
+    trigger_patterns: ["GIVE_UP_BAR", "BREAKOUT_BULL", "BREAKOUT_BEAR", "MEASURING_GAP", "BEAR_TRAP", "WEDGE_BOTTOM", "LOWER_HIGH"]
+    trigger_flags: ["WAIT_3_TO_4_BARS_FT", "STRONG_BEAR_10_TO_15_ONE_BULL", "CONSECUTIVE_3_TREND_BARS", "WIDE_STOP_SMALL_SIZE", "SECOND_OR_THIRD_BO_EXHAUSTION"]
+    pair_with_traps: ["CARD-15-04", "CARD-11-03", "CARD-13-03"]
+    visual_cases: ["CASE-p040-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-15-03"
+    file: "knowledge/cards/CARD-15-03_surprise_bar_four_types_60to70pct_and_exhaustion_verification.md"
+    chapter: "15A-15H"
+    title: "惊喜 K 线（Surprise Bar · 60%–70% 延续）、四类突破柱同图辨识与竭尽 10 根验证期"
+    source_pages: [42, 43, 44]
+    role: "DISCRIMINATOR"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["SPIKE_BULL", "SPIKE_BEAR", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["SURPRISE_BAR", "GIVE_UP_BAR", "BREAKOUT_BAR", "EXHAUSTION_BAR", "REVERSAL_BAR", "DOUBLE_BOTTOM", "SECOND_LEG_TRAP"]
+    trigger_flags: ["SURPRISE_BAR_DETECTED", "TREND_BARS_GE_20", "LATE_SESSION_CLIMAX", "TEN_BAR_VERIFICATION_WINDOW", "BREAK_ORIGIN_OF_MOVE"]
+    pair_with_traps: ["CARD-15-04", "CARD-11-03", "CARD-08-04"]
+    visual_cases: ["CASE-p043-fig1", "CASE-p043-fig2"]
+    code_checkable: true
+
+  - card_id: "CARD-15-04"
+    file: "knowledge/cards/CARD-15-04_weak_breakout_lack_of_continuity_and_tr_2nd_leg_trap.md"
+    chapter: "15A-15H"
+    title: "弱突破识别（缺乏连续性 → >50% 深度回调 + ≥10 根盘整）与 TR 突破陷阱"
+    source_pages: [37, 42, 44]
+    role: "TRAP_WARNING"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TRADING_RANGE", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL"]
+    trigger_patterns: ["WEAK_BREAKOUT", "SECOND_LEG_TRAP", "FAILED_BREAKOUT_BULL", "FAILED_BREAKOUT_BEAR", "BEAR_FLAG", "BULL_FLAG"]
+    trigger_flags: ["LACK_OF_CONTINUITY", "LONG_WICKS_ON_BO", "UNBROKEN_MAJOR_SR", "PRE_ENTRY_TRAP_CHECK", "SECOND_OR_THIRD_BO_EXHAUSTION"]
+    pair_with_traps: []
+    visual_cases: ["CASE-p042-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-16-01"
+    file: "knowledge/cards/CARD-16-01_channel_core_70_75pct_rules_and_drawing_principles.md"
+    chapter: "16A-16F"
+    title: "通道 70% / 75% 破位法则、市场占比（90%–95%）、策略切换与动态画线去伪规范"
+    source_pages: [45, 46, 47, 48]
+    role: "DISCRIMINATOR"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["CHANNEL_BREAKOUT_REVERSAL", "DOUBLE_TOP", "DOUBLE_BOTTOM", "WEDGE_TOP", "WEDGE_BOTTOM", "TRIANGLE_BOM"]
+    trigger_flags: ["CHANNEL_BREAKOUT_70PCT_FAIL", "CHANNEL_TO_TR_75PCT", "THREE_REVERSALS_TRIANGLE", "DRAW_CHANNEL_5_TO_10_BARS", "MTF_ALIGNMENT"]
+    pair_with_traps: ["CARD-16-05", "CARD-08-04", "CARD-11-03"]
+    visual_cases: ["CASE-p047-fig1", "CASE-p048-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-16-02"
+    file: "knowledge/cards/CARD-16-02_new_trend_early_birth_wedge_flags_and_lh_to_hl_transition.md"
+    chapter: "16A-16F"
+    title: "新趋势渐进诞生、楔形牛旗双重属性（50% 统计）与跌势末 LH 转涨势首高点"
+    source_pages: [49, 50, 51]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["WEDGE_BULL_FLAG", "WEDGE_BEAR_FLAG", "WEDGE_TOP", "WEDGE_BOTTOM", "FINAL_FLAG", "DOUBLE_TOP", "DOUBLE_BOTTOM", "HIGHER_LOW_REVERSAL"]
+    trigger_flags: ["NEW_TREND_EARLY_BIRTH", "THIRD_PUSH_IN_CHANNEL", "LAST_LH_AS_FIRST_BULL_HIGH", "CHANNEL_FLATTENING_TO_TR"]
+    pair_with_traps: ["CARD-16-05", "CARD-13-03", "CARD-14-03"]
+    visual_cases: ["CASE-p049-fig1", "CASE-p050-fig1", "CASE-p050-fig2", "CASE-p051-fig1", "CASE-p051-fig2"]
+    code_checkable: true
+
+  - card_id: "CARD-16-03"
+    file: "knowledge/cards/CARD-16-03_four_channel_types_tight_broad_bull_bear_and_nesting.md"
+    chapter: "16A-16F"
+    title: "四大通道类型（窄/宽 × 多/空）全特征对比、动态收窄默认窄通道与嵌套模式"
+    source_pages: [52, 53, 54, 55]
+    role: "DISCRIMINATOR"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["NESTED_CHANNEL", "SPIKE_AND_PULLBACK", "TIGHT_CHANNEL_DEGRADATION", "CHANNEL_NARROWING"]
+    trigger_flags: ["CHANNEL_TYPE_UNCERTAIN", "PULLBACK_1_TO_3_BARS", "DEEP_PB_OVER_50PCT", "LONG_WICKS_HIGH_OVERLAP", "MULTI_TIMEFRAME_BO"]
+    pair_with_traps: ["CARD-16-05", "CARD-14-03", "CARD-09-03"]
+    visual_cases: ["CASE-p052-fig1", "CASE-p052-fig2", "CASE-p053-fig1", "CASE-p054-fig1", "CASE-p054-fig2", "CASE-p055-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-16-04"
+    file: "knowledge/cards/CARD-16-04_channel_edge_execution_limit_scale_in_and_giveup_bars.md"
+    chapter: "16A-16F"
+    title: "宽通道限价单分批建仓（Scale In）、通道边缘放弃 K 线顺破与二次反转高胜率入场"
+    source_pages: [55, 56]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL"]
+    trigger_patterns: ["CHANNEL_TOP_FAILED_BO", "CHANNEL_BOTTOM_FAILED_BO", "GIVE_UP_BAR", "WEDGE_BOTTOM", "SECOND_REVERSAL_ENTRY"]
+    trigger_flags: ["STOP_ORDER_PREFERRED", "LIMIT_SCALE_IN_ADVANCED", "BEAR_GIVEUP_CONSECUTIVE_BARS", "GOOD_CHANNEL_EDGE_REVERSAL"]
+    pair_with_traps: ["CARD-16-05", "CARD-11-03", "CARD-13-03"]
+    visual_cases: ["CASE-p056-fig1", "CASE-p056-fig2"]
+    code_checkable: true
+
+  - card_id: "CARD-16-05"
+    file: "knowledge/cards/CARD-16-05_channel_traps_5_bull_bars_2nd_leg_trap_and_20bar_max_climax.md"
+    chapter: "16A-16F"
+    title: "通道内四大高危陷阱：5 连阳禁首次做空、2nd Leg Trap、20 根最大 K 高潮与边缘逆向限价禁忌"
+    source_pages: [49, 51, 56]
+    role: "TRAP_WARNING"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["SECOND_LEG_TRAP", "BUY_CLIMAX", "SELL_CLIMAX", "GIVE_UP_BAR", "DOUBLE_TOP", "DOUBLE_BOTTOM"]
+    trigger_flags: ["FIVE_CONSECUTIVE_STRONG_BARS", "LARGEST_BAR_IN_20_IN_CHANNEL", "COUNTERTREND_ATTEMPT", "PRE_ENTRY_TRAP_CHECK"]
+    pair_with_traps: []
+    visual_cases: ["CASE-p056-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-17-01"
+    file: "knowledge/cards/CARD-17-01_tight_channel_and_micro_channel_rules.md"
+    chapter: "17A-17D"
+    title: "窄通道定量标准（<2x 均K / <2–3x 最小Scalp）与微通道（MC 2–10 根）首破顺势战法"
+    source_pages: [57]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "SPIKE_BULL", "SPIKE_BEAR"]
+    trigger_patterns: ["TIGHT_CHANNEL", "MICRO_CHANNEL_BULL", "MICRO_CHANNEL_BEAR", "PARABOLIC_WEDGE", "SMALL_PULLBACK_TREND"]
+    trigger_flags: ["PB_LT_2X_AVG_BAR", "PB_LT_2_3X_MIN_SCALP", "MC_2_TO_10_BARS", "FIRST_MC_BREAK_BUY_SELL", "MTF_BREAKOUT"]
+    pair_with_traps: ["CARD-17-02", "CARD-16-05", "CARD-14-03"]
+    visual_cases: ["CASE-p057-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-17-02"
+    file: "knowledge/cards/CARD-17-02_tight_trading_range_ttr_definition_and_no_trade_trap.md"
+    chapter: "17A-17D"
+    title: "TTR 窄震荡区间定量识别标准（2–3x 最小获利 / 2–3x 均K）与禁单红线（含限价单禁忌）"
+    source_pages: [57]
+    role: "TRAP_WARNING"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TIGHT_TRADING_RANGE", "TRADING_RANGE"]
+    trigger_patterns: ["TIGHT_TRADING_RANGE", "BARBWIRE_PAUSE"]
+    trigger_flags: ["TTR_HEIGHT_2_3X_AVG_BAR", "TTR_HEIGHT_2_3X_MIN_SCALP", "PROFIT_UNIT_MISMATCH", "PRE_ENTRY_TRAP_CHECK"]
+    pair_with_traps: []
+    visual_cases: ["CASE-p057-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-18-01"
+    file: "knowledge/cards/CARD-18-01_trading_range_20bar_pb_and_channel_75pct_vs_60pct_bo_probabilities.md"
+    chapter: "18A-18F"
+    title: "20 根回调转震荡、通道内破位 75%（5 根反转）vs 震荡区间外突破 60% 概率差与抢购高潮"
+    source_pages: [58]
+    role: "DISCRIMINATOR"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TRADING_RANGE", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL"]
+    trigger_patterns: ["CHANNEL_TOP_FAILED_BO", "BUY_CLIMAX", "MICRO_DOUBLE_TOP", "BREAKOUT_BULL"]
+    trigger_flags: ["PULLBACK_GE_20_BARS", "CHANNEL_BO_FAIL_75PCT_5BARS", "TR_OUTSIDE_BO_60PCT", "LARGE_CHANNEL_OR_TR_CONTEXT"]
+    pair_with_traps: ["CARD-18-02", "CARD-16-05", "CARD-11-03"]
+    visual_cases: ["CASE-p058-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-18-02"
+    file: "knowledge/cards/CARD-18-02_2nd_leg_trap_four_patterns_and_micro_dt_early_exit_postmortem.md"
+    chapter: "18A-18F"
+    title: "2nd Leg Trap 四大常见反转形态与通道顶微型双顶（长上影线下方挂单离场）止损复盘"
+    source_pages: [58]
+    role: "TRAP_WARNING"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TRADING_RANGE", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL"]
+    trigger_patterns: ["SECOND_LEG_TRAP", "CHANNEL_TOP_FAILED_BO", "FAILED_DB_BULL_FLAG", "FAILED_SIDEWAYS_TL_BO", "HH_MTR", "MICRO_DOUBLE_TOP"]
+    trigger_flags: ["PRE_ENTRY_TRAP_CHECK", "MICRO_DT_LONG_UPPER_WICK", "CHANNEL_TOP_FIRST_REVERSAL", "POST_ENTRY_EARLY_EXIT"]
+    pair_with_traps: []
+    visual_cases: ["CASE-p058-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-19-01"
+    file: "knowledge/cards/CARD-19-01_sr_80pct_trend_inertia_and_bull_bear_breakout_mm.md"
+    chapter: "19A-19E"
+    title: "支撑阻力定义、强趋势 80% 惯性破位律、牛/熊市突破（60% MM vs 75% 5 根失败）与通道支撑失效"
+    source_pages: [59, 60]
+    role: "DISCRIMINATOR"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["SPIKE_BULL", "SPIKE_BEAR", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["BREAKOUT_BULL", "BREAKOUT_BEAR", "CHANNEL_TOP_FAILED_BO", "WEDGE_BOTTOM", "SUPPORT_FAILURE", "MEASURED_MOVE"]
+    trigger_flags: ["STRONG_TREND_80PCT_BREAK_SR", "BULL_BO_60PCT_MM", "CHANNEL_BO_75PCT_FAIL_5BARS", "BEAR_BO_NO_BULL_FT", "BLSHS_MODE"]
+    pair_with_traps: ["CARD-19-04", "CARD-18-02", "CARD-16-05"]
+    visual_cases: ["CASE-p059-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-19-02"
+    file: "knowledge/cards/CARD-19-02_tr_80pct_bo_failure_and_common_sr_types_dt_db_breakout_test.md"
+    chapter: "19A-19E"
+    title: "震荡区间 1/3–1/2 剥头皮与 80% 突破失败、五大常见 S/R（均线/趋势线/前高低/双顶双底）与突破回测分批建仓"
+    source_pages: [61, 62]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TRADING_RANGE", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL"]
+    trigger_patterns: ["DOUBLE_TOP", "DOUBLE_BOTTOM", "MICRO_DOUBLE_BOTTOM", "FAILED_HS_BOTTOM", "BREAKOUT_PULLBACK_TEST", "BUY_CLIMAX"]
+    trigger_flags: ["TR_80PCT_BO_FAIL", "TR_TOP_BOTTOM_ONE_THIRD", "TL_BREAK_1_TO_5_BARS", "BREAKOUT_TEST_SCALING_IN", "COMPOSITE_DB_MTR"]
+    pair_with_traps: ["CARD-19-04", "CARD-18-02", "CARD-08-04"]
+    visual_cases: ["CASE-p061-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-19-03"
+    file: "knowledge/cards/CARD-19-03_btc_stc_close_orderflow_and_prior_extreme_sr_formation.md"
+    chapter: "19A-19E"
+    title: "强趋势 BTC（买入收盘）/ STC（卖出收盘）实战、高位收盘转阻力与前低空头平仓转支撑的底层订单流"
+    source_pages: [63, 64]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["SPIKE_BULL", "SPIKE_BEAR", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["BUY_THE_CLOSE", "SELL_THE_CLOSE", "PRIOR_HIGH_RESISTANCE", "PRIOR_LOW_SUPPORT", "BEAR_FLAG", "BULL_FLAG"]
+    trigger_flags: ["NO_OPPOSITE_BAR_BTC_STC", "NEXT_OPEN_BELOW_PRIOR_CLOSE", "FIRST_REVERSAL_MINOR_PB", "SCALE_IN_1_2X_TARGET", "SECOND_SHORT_2_3X_TARGET"]
+    pair_with_traps: ["CARD-19-04", "CARD-11-03", "CARD-15-04"]
+    visual_cases: []
+    code_checkable: true
+
+  - card_id: "CARD-19-04"
+    file: "knowledge/cards/CARD-19-04_sr_traps_climax_hh_bull_trap_and_tr_80pct_bo_trap.md"
+    chapter: "19A-19E"
+    title: "支撑阻力四大经典陷阱：强趋势 80% 硬破抄底摸顶、通道支撑失效接飞刀、TR 80% 突破追单与末期抢购高潮 HH 诱多"
+    source_pages: [59, 60, 61, 63]
+    role: "TRAP_WARNING"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["SPIKE_BULL", "SPIKE_BEAR", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["SUPPORT_FAILURE", "BUY_CLIMAX", "DOUBLE_TOP", "CHANNEL_TOP_FAILED_BO", "PRIOR_HIGH_RESISTANCE"]
+    trigger_flags: ["PRE_ENTRY_TRAP_CHECK", "STRONG_TREND_80PCT_BREAK_SR", "TR_80PCT_BO_FAIL", "LATE_TREND_BIG_BULL_CLIMAX"]
+    pair_with_traps: []
+    visual_cases: ["CASE-p059-fig1", "CASE-p061-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-21-01"
+    file: "knowledge/cards/CARD-21-01_minor_vs_major_reversal_noise_and_10bar_threshold.md"
+    chapter: "21A-21D"
+    title: "次要反转（4–5 根）vs 主要反转（10–15 根）、噪音本质与三类波段反转（熊转牛/牛转熊/TR 突破）"
+    source_pages: [65, 66, 67, 68]
+    role: "DISCRIMINATOR"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["MINOR_REVERSAL", "MAJOR_TREND_REVERSAL", "DOUBLE_BOTTOM", "DOUBLE_TOP", "WEDGE_BOTTOM", "TR_BREAKOUT_BULL", "LH_MTR"]
+    trigger_flags: ["MINOR_4_5_BARS", "MAJOR_GE_10_BARS", "BALANCE_GE_30_BARS", "SECOND_ATTEMPT_ENTRY", "MTR_40PCT_WIN_2TO1_RR", "NEXT_OPEN_ABOVE_PRIOR_CLOSE"]
+    pair_with_traps: ["CARD-21-06", "CARD-14-03", "CARD-16-05"]
+    visual_cases: ["CASE-p065-fig1", "CASE-p065-fig2", "CASE-p066-fig1", "CASE-p067-fig1", "CASE-p067-fig2"]
+    code_checkable: true
+
+  - card_id: "CARD-21-02"
+    file: "knowledge/cards/CARD-21-02_endless_pb_20bar_50_50_and_buying_selling_pressure_nesting.md"
+    chapter: "21A-21D"
+    title: "20 根无止境回调（Endless PB 50/50 平衡）、熊旗假象放弃 K、顶底买卖压阈值与嵌套形态共振"
+    source_pages: [69, 70, 71]
+    role: "DISCRIMINATOR"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL"]
+    trigger_patterns: ["ENDLESS_PULLBACK", "PARABOLIC_WEDGE_TOP", "FAILED_BEAR_FLAG", "GIVE_UP_BAR", "WEDGE_TOP", "WEDGE_BOTTOM", "NESTED_WEDGE"]
+    trigger_flags: ["ENDLESS_PB_20_BARS_50_50", "THREE_HIGH_CLOSE_BULL_GIVEUP", "TWO_THREE_BIG_EXTREME_BARS", "WEAK_2_4_BARS_NOT_REVERSAL", "LAST_GASP_CLIMAX_STARTS_TR", "NESTED_MTF_CONFLUENCE"]
+    pair_with_traps: ["CARD-21-06", "CARD-15-04", "CARD-11-03"]
+    visual_cases: ["CASE-p069-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-21-03"
+    file: "knowledge/cards/CARD-21-03_market_cycle_reversal_40_20_40_stats_and_tbtl_minimum_target.md"
+    chapter: "21A-21D"
+    title: "反转市场周期统计（40% 反向 / 20% 真大反转 / 40% TR）、TBTL（10 根两段）最低目标与破通道铁律"
+    source_pages: [72, 73]
+    role: "DISCRIMINATOR"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["MAJOR_TREND_REVERSAL", "DOUBLE_TOP", "DOUBLE_BOTTOM", "WEDGE_TOP", "WEDGE_BOTTOM", "EXPANDING_TRIANGLE_TOP", "HH_MTR"]
+    trigger_flags: ["POST_TREND_40_20_40_STATS", "MTR_40PCT_SUCCESS_60PCT_BE", "TBTL_MINIMUM_TARGET", "MUST_BREAK_CHANNEL_FIRST", "TR_40PCT_LARGER_TR"]
+    pair_with_traps: ["CARD-21-06", "CARD-19-04", "CARD-18-02"]
+    visual_cases: []
+    code_checkable: true
+
+  - card_id: "CARD-21-04"
+    file: "knowledge/cards/CARD-21-04_bull_bear_mtr_patterns_lh_hl_ll_and_triangle_ff_entries.md"
+    chapter: "21A-21D"
+    title: "趋势反转标准战法（LH MTR / HL MTR / LL MTR）、健康趋势 vs 反转预警与收敛三角形 FF 突破"
+    source_pages: [74, 75, 76]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL"]
+    trigger_patterns: ["LH_MTR", "HL_MTR", "LL_MTR", "DOUBLE_TOP", "DOUBLE_BOTTOM", "MICRO_DOUBLE_TOP", "MICRO_DOUBLE_BOTTOM", "WEDGE_BOTTOM", "TRIANGLE_FF", "BEAR_TRAP"]
+    trigger_flags: ["TL_BREAK_PLUS_SECOND_CONFIRM", "DISTORTED_IMPERFECT_DT_DB", "TRIANGLE_APEX_PULLBACK_EXPECT", "ACCEPT_40PCT_WIN_RATE", "TBTL_MINIMUM_TARGET"]
+    pair_with_traps: ["CARD-21-06", "CARD-16-05", "CARD-19-04"]
+    visual_cases: ["CASE-p074-fig1", "CASE-p075-fig1", "CASE-p075-fig2", "CASE-p076-fig1", "CASE-p076-fig2"]
+    code_checkable: true
+
+  - card_id: "CARD-21-05"
+    file: "knowledge/cards/CARD-21-05_reversal_profit_taking_2mm_and_hh_vs_lh_mtr_bear_targets.md"
+    chapter: "21A-21D"
+    title: "反转获利了结（2MM 至少平半仓 / 阻力识别 / Major HL 移损）与熊市反转 HH MTR（两段）vs LH MTR（一段）目标测算"
+    source_pages: [77, 78]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["HH_MTR", "LH_MTR", "WEDGE_TOP", "FINAL_FLAG", "DOUBLE_TOP_BEAR_FLAG", "NESTED_WEDGE", "MAJOR_HIGHER_LOW"]
+    trigger_flags: ["MIN_TARGET_2X_RISK", "SCALE_OUT_HALF_AT_2MM", "HH_MTR_TWO_LEGS_DOWN", "LH_MTR_ONE_LEG_DOWN", "BEAR_BO_10_20_SIDEWAYS", "BEAR_REVERSAL_SWING_TBTL_2MM"]
+    pair_with_traps: ["CARD-21-06", "CARD-18-02", "CARD-16-05"]
+    visual_cases: ["CASE-p078-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-21-06"
+    file: "knowledge/cards/CARD-21-06_reversal_traps_first_attempt_5bar_trap_and_weak_2_4_bar_bounce.md"
+    chapter: "21A-21D"
+    title: "反转交易四大致命陷阱：首次破线抢跑、4–5 根短回调误判 MTR、2–4 根普通 K 弱反抽与 <2:1 盈亏比做低胜率反转"
+    source_pages: [65, 67, 68, 70, 71, 73]
+    role: "TRAP_WARNING"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["MINOR_REVERSAL", "BEAR_FLAG", "BULL_FLAG", "EXPANDING_TRIANGLE_TOP", "BUY_CLIMAX"]
+    trigger_flags: ["PRE_ENTRY_TRAP_CHECK", "FIRST_TL_BREAK_TRAP", "SHORT_4_5_BAR_PB", "WEAK_2_4_BARS_NOT_REVERSAL", "MTR_RR_UNDER_2"]
+    pair_with_traps: []
+    visual_cases: ["CASE-p065-fig1", "CASE-p067-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-22-01"
+    file: "knowledge/cards/CARD-22-01_mtr_vs_mtr_minor_5_10bar_pressure_and_1_3_test_rule.md"
+    chapter: "22A-22D"
+    title: "MTR（5–10 根买卖压）vs mTR 判别、下跌反转 1/3 回撤测试标准、40%/50–60% 概率与 5 连阴禁阴线上方买入"
+    source_pages: [79, 80, 81, 82]
+    role: "DISCRIMINATOR"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["MAJOR_TREND_REVERSAL", "MINOR_REVERSAL", "LH_MTR", "HL_MTR", "HH_MTR", "WEDGE_TOP", "DOUBLE_BOTTOM"]
+    trigger_flags: ["PRESSURE_5_TO_10_BARS", "RETRACE_ONE_THIRD_TEST", "STRONG_MINOR_40PCT_SWING_50_60_TEST", "NO_BUY_ABOVE_BEAR_AFTER_5_BEARS", "TR_GE_20_BARS_50_50"]
+    pair_with_traps: ["CARD-22-05", "CARD-21-06", "CARD-19-04"]
+    visual_cases: ["CASE-p079-fig1", "CASE-p080-fig1", "CASE-p082-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-22-02"
+    file: "knowledge/cards/CARD-22-02_mtr_40_30_30_distribution_institutional_2_failures_and_math.md"
+    chapter: "22A-22D"
+    title: "MTR vs mTR 精细区分、机构允许失败两次法则、40/30/30 结果分布（三单出一波段）与 MTR 数学公式三条件"
+    source_pages: [83, 84, 85]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL"]
+    trigger_patterns: ["MAJOR_TREND_REVERSAL", "MINOR_REVERSAL", "WEDGE_TOP", "WEDGE_BOTTOM", "HH_MTR", "LH_MTR", "LL_MTR", "MICRO_DOUBLE_TOP", "MICRO_DOUBLE_BOTTOM"]
+    trigger_flags: ["MTR_40_30_30_DISTRIBUTION", "ONE_IN_THREE_SWING_RULE", "INSTITUTIONS_ALLOW_2_FAILURES", "MTR_THREE_CONDITIONS_CHECK", "TARGET_2MM_TO_3MM"]
+    pair_with_traps: ["CARD-22-05", "CARD-21-06", "CARD-18-02"]
+    visual_cases: ["CASE-p084-fig1", "CASE-p084-fig2", "CASE-p085-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-22-03"
+    file: "knowledge/cards/CARD-22-03_mtr_formation_variants_20_30bar_tr_and_exit_reentry.md"
+    chapter: "22A-22D"
+    title: "MTR 演变中的 20–30 根震荡、mTR 剥头皮转 HL MTR 节奏（K30/K50/K67）与退出重入风控（1MM 止损 / 2MM 平半仓）"
+    source_pages: [86, 87, 88, 89]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL"]
+    trigger_patterns: ["LH_MTR", "HL_MTR", "DOUBLE_TOP", "DOUBLE_BOTTOM", "MICRO_DOUBLE_TOP", "WEDGE_BOTTOM", "PARABOLIC_WEDGE", "EMA_GAP_PULLBACK"]
+    trigger_flags: ["TR_20_TO_30_BARS_MTR_CONFIRM", "FIRST_EMA_BREAK_EMA_GAP", "EXIT_BE_ON_FAILURE", "REENTER_WHEN_CONTEXT_HOLDS", "INITIAL_STOP_1MM_TP_HALF_2MM"]
+    pair_with_traps: ["CARD-22-05", "CARD-16-05", "CARD-19-04"]
+    visual_cases: ["CASE-p086-fig1", "CASE-p086-fig2", "CASE-p087-fig1", "CASE-p087-fig2", "CASE-p088-fig1", "CASE-p088-fig2"]
+    code_checkable: true
+
+  - card_id: "CARD-22-04"
+    file: "knowledge/cards/CARD-22-04_mag_moving_average_gap_bar_bull_reversal_playbook.md"
+    chapter: "22A-22D"
+    title: "MAG（Moving Average Gap Bar 均线缺口 K 线）定义、30 根 TR 后最后一腿反抽与 HH MTR / DT / LH 做空战法"
+    source_pages: [89, 90]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BULL_CHANNEL", "TIGHT_BULL_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["MAG_GAP_BAR", "HH_MTR", "DOUBLE_TOP", "LH_MTR", "BUY_CLIMAX"]
+    trigger_flags: ["ENTIRE_BAR_BELOW_EMA", "TR_OVER_30_BARS_50_50", "POST_MAG_FINAL_LEG_TEST", "TARGET_2MM"]
+    pair_with_traps: ["CARD-22-05", "CARD-11-03", "CARD-14-04"]
+    visual_cases: ["CASE-p090-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-22-05"
+    file: "knowledge/cards/CARD-22-05_mtr_part1_traps_5_bear_bars_buy_trap_and_premature_mtr.md"
+    chapter: "22A-22D"
+    title: "MTR 前半章五大高频陷阱：5 连阴后买阴线上方、窄通道急喊 HH MTR、忽略多头 FT 反包与死扛失败 MTR"
+    source_pages: [79, 80, 82, 84, 87, 88, 90]
+    role: "TRAP_WARNING"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["MINOR_REVERSAL", "MAG_GAP_BAR", "LH_MTR", "HH_MTR", "INSIDE_BAR_TRAP"]
+    trigger_flags: ["PRE_ENTRY_TRAP_CHECK", "NO_BUY_ABOVE_BEAR_AFTER_5_BEARS", "TIGHT_CHANNEL_NOT_HH_MTR", "INSTITUTIONS_ALLOW_2_FAILURES", "MAG_CAN_FAIL"]
+    pair_with_traps: []
+    visual_cases: ["CASE-p082-fig1", "CASE-p084-fig1", "CASE-p088-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-22-06"
+    file: "knowledge/cards/CARD-22-06_mtr_two_elements_context_plus_signal_and_1_22_mes_full_dissection.md"
+    chapter: "22A-22D"
+    title: "MTR 双核要素（合理反转背景 + 好信号 K）与 1/22 MES 全天逐 K 拆解（Truncated Wedge + EMA Gap + 60% 2MM）"
+    source_pages: [91, 92, 93]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BULL_CHANNEL", "TIGHT_BULL_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["HH_MTR", "LH_MTR", "LH_DT_MTR", "TRUNCATED_WEDGE_TOP", "MAG_GAP_BAR", "MICRO_DOUBLE_BOTTOM", "HEAD_AND_SHOULDERS_TOP"]
+    trigger_flags: ["MTR_CONTEXT_PLUS_SIGNAL_BAR", "BREAK_INITIAL_AND_NEW_TL", "EMA_GAP_LATE_CLIMAX", "BREAK_K54_60PCT_2MM", "STC_CONSECUTIVE_BEAR_BARS"]
+    pair_with_traps: ["CARD-22-10", "CARD-22-05", "CARD-18-02"]
+    visual_cases: ["CASE-p092-fig1", "CASE-p093-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-22-07"
+    file: "knowledge/cards/CARD-22-07_dt_bear_continuation_50pct_pb_ema_reject_and_2_3_mes_postmortem.md"
+    chapter: "22A-22D"
+    title: "下跌趋势 50% PB + EMA20 拒绝双顶做空（含十字星信号 K）、2/3 MES 情绪逆势做多止损复盘与空头动能 60% 法则"
+    source_pages: [94, 95, 96]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["SPIKE_BEAR", "TIGHT_BEAR_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["DOUBLE_TOP", "LH_DT", "PULLBACK_50PCT_EMA_REJECT", "BEAR_TREND_BAR", "MAG_GAP_BAR", "DOJI_SIGNAL_BAR"]
+    trigger_flags: ["PB_50PCT_PLUS_EMA20_REJECT", "DOJI_VALID_IN_GOOD_CONTEXT", "FAILED_EMA_BREAK_AND_SIGNAL_CLOSE", "BEAR_CONFLUENCE_60PCT_LOWER", "EMOTIONAL_COUNTERTREND_POSTMORTEM"]
+    pair_with_traps: ["CARD-22-10", "CARD-22-05", "CARD-16-05"]
+    visual_cases: ["CASE-p094-fig1", "CASE-p095-fig1", "CASE-p095-fig2", "CASE-p096-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-22-08"
+    file: "knowledge/cards/CARD-22-08_price_vs_time_selling_pressure_bottom_mtr_3_bull_bars_and_bull_ema_gap.md"
+    chapter: "22A-22D"
+    title: "价格型 vs 时间型卖压、底部 MTR（3 连大阳即可确认买压 / 10 根回 EMA）、空转多 EMA Gap 与 LL vs HL 目标段数差"
+    source_pages: [97, 98, 99]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["BOTTOM_MTR", "LL_MTR", "HL_MTR", "DOUBLE_BOTTOM", "MAG_GAP_BAR_BULL", "BEAR_TRAP", "TRENDLINE_BREAKOUT_BULL"]
+    trigger_flags: ["PRICE_BASED_VS_TIME_BASED_PRESSURE", "THREE_CONSECUTIVE_BIG_BULLS_SUFFICIENT", "SECOND_REVERSAL_SWING_ENTRY", "BULL_EMA_GAP_FINAL_BEAR_LEG", "LL_TWO_LEGS_VS_HL_ONE_LEG"]
+    pair_with_traps: ["CARD-22-10", "CARD-22-05", "CARD-21-06"]
+    visual_cases: ["CASE-p098-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-22-09"
+    file: "knowledge/cards/CARD-22-09_head_and_shoulders_nested_patterns_and_ttr_20_30bar_db.md"
+    chapter: "22A-22D"
+    title: "头肩顶（HH+LH MTR）/ 头肩底（LL+HL MTR）、大形态套小头肩嵌套共振、TTR 20–30 根双底与嵌套双顶三推颈线突破"
+    source_pages: [100, 101]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE", "TIGHT_TRADING_RANGE"]
+    trigger_patterns: ["HEAD_AND_SHOULDERS_TOP", "HEAD_AND_SHOULDERS_BOTTOM", "NESTED_HEAD_AND_SHOULDERS", "HL_DB_MTR", "LH_DT_MTR", "NESTED_DOUBLE_TOP"]
+    trigger_flags: ["HS_TOP_HH_PLUS_LH", "HS_BOTTOM_LL_PLUS_HL", "NESTED_HS_CONFLUENCE", "TTR_20_30_BARS_DB", "NECKLINE_BREAK_CONFIRM"]
+    pair_with_traps: ["CARD-22-10", "CARD-21-06", "CARD-17-02"]
+    visual_cases: ["CASE-p100-fig1", "CASE-p100-fig2", "CASE-p101-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-22-10"
+    file: "knowledge/cards/CARD-22-10_failed_mtr_tops_and_bottoms_60pct_failure_fbo_reversal_play.md"
+    chapter: "22A-22D"
+    title: "MTR 顶部/底部 60% 失败陷阱与反手战法：FBO Pre-High 强破右肩买两段、FBO Pre-Low 扫多止损空两段与重启寻底"
+    source_pages: [102, 103]
+    role: "TRAP_WARNING"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE", "SPIKE_BULL", "SPIKE_BEAR"]
+    trigger_patterns: ["FAILED_MTR_TOP", "FAILED_MTR_BOTTOM", "FBO_PRE_HIGH", "FBO_PRE_LOW", "FAILED_HEAD_AND_SHOULDERS", "MICRO_HS_BOTTOM_FAIL"]
+    trigger_flags: ["MTR_60PCT_FAIL_40PCT_RAPID", "STRONG_BAR_BREAKS_RIGHT_SHOULDER", "SHORT_BELOW_TRAPPED_BULL_STOPS", "RESTART_NEW_TL_BREAK", "PRE_ENTRY_TRAP_CHECK"]
+    pair_with_traps: []
+    visual_cases: ["CASE-p102-fig1", "CASE-p103-fig1", "CASE-p103-fig2"]
+    code_checkable: true
+
+  - card_id: "CARD-23-01"
+    file: "knowledge/cards/CARD-23-01_final_flag_magnet_80pct_and_small_ff_ii_doji_climax.md"
+    chapter: "23A-23B"
+    title: "最终旗形（FF >20 根磁吸 80% 回归）、小型 FF（ii 双内包 / 单十字星高潮终结）与竭尽型 vs 测量型缺口"
+    source_pages: [104, 105, 106]
+    role: "DISCRIMINATOR"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["FINAL_FLAG", "TRIANGLE_FF", "II_PATTERN", "SINGLE_DOJI_FF", "EXHAUSTION_GAP", "MEASURING_GAP", "TRUNCATED_WEDGE_TOP", "BUY_CLIMAX"]
+    trigger_flags: ["TREND_GE_20_BARS_FF", "TR_MAGNET_80PCT_FAIL", "SMALL_II_CAN_TRIGGER_MTR", "LATE_BIG_TREND_BAR_BAD_FT_FILL", "MM_ACTS_AS_SR"]
+    pair_with_traps: ["CARD-23-02", "CARD-11-03", "CARD-18-02"]
+    visual_cases: ["CASE-p104-fig1", "CASE-p105-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-23-02"
+    file: "knowledge/cards/CARD-23-02_final_flag_and_20bar_ema_gap_rebound_traps.md"
+    chapter: "23A-23B"
+    title: "最终旗形与超卖反弹四大陷阱：20 根后追竭尽大柱、连出 3–4 实体阳线下方硬空、20 根未触 EMA 首次反抽追反转"
+    source_pages: [104, 105, 106]
+    role: "TRAP_WARNING"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["SPIKE_BULL", "SPIKE_BEAR", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["FINAL_FLAG", "EXHAUSTION_GAP", "BEAR_FLAG", "MINOR_REVERSAL", "MAG_20_EMA_TOUCH"]
+    trigger_flags: ["PRE_ENTRY_TRAP_CHECK", "NO_SHORT_BELOW_3_4_BULL_BARS", "AWAY_FROM_EMA_20_FIRST_TOUCH_FAIL", "LATE_20BAR_EXHAUSTION_CHASE", "TR_80PCT_MAGNET_TRAP"]
+    pair_with_traps: []
+    visual_cases: ["CASE-p104-fig1", "CASE-p105-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-24-01"
+    file: "knowledge/cards/CARD-24-01_wedge_definition_75pct_reversal_and_wedge_top_bottom_playbooks.md"
+    chapter: "24A-24E"
+    title: "楔形广义三推定义、75% 反向破位律（vs 水平三角形 50/50）、楔形顶/底确认重叠法则与强势越轨首回调策略"
+    source_pages: [107, 108, 109]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL"]
+    trigger_patterns: ["WEDGE_TOP", "WEDGE_BOTTOM", "NESTED_WEDGE", "HORIZONTAL_TRIANGLE", "LL_MDB_MTR", "WEDGE_BEAR_FLAG"]
+    trigger_flags: ["WEDGE_75PCT_OPPOSITE_BO", "TRIANGLE_50_50_BO", "SECOND_BOUNCE_OVERLAPS_FIRST_LOW", "STRONG_BOUNCE_BREAKS_OPPOSITE_TL", "TARGET_TBTL_AND_CHANNEL_ORIGIN"]
+    pair_with_traps: ["CARD-24-03", "CARD-14-03", "CARD-16-05"]
+    visual_cases: ["CASE-p107-fig1", "CASE-p107-fig2", "CASE-p108-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-24-02"
+    file: "knowledge/cards/CARD-24-02_small_wedge_flags_and_early_transition_wedge_bull_bear_flags.md"
+    chapter: "24A-24E"
+    title: "小楔形次要波动（牛旗/熊旗）与跨趋势过渡型三推旗形（首推在旧趋势未结束前已启动）实战"
+    source_pages: [109, 110, 111]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["WEDGE_BULL_FLAG", "WEDGE_BEAR_FLAG", "SMALL_WEDGE_FLAG", "EARLY_TRANSITION_WEDGE", "GAP_FILL_TARGET"]
+    trigger_flags: ["SMALL_WEDGE_MINOR_BO", "FIRST_PUSH_BEFORE_TREND_ENDS", "THIRD_PUSH_AT_CHANNEL_RAIL", "BUY_BULL_FLAG_SELL_BEAR_FLAG"]
+    pair_with_traps: ["CARD-24-03", "CARD-16-05", "CARD-21-06"]
+    visual_cases: ["CASE-p110-fig2", "CASE-p111-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-24-03"
+    file: "knowledge/cards/CARD-24-03_bad_wedge_traps_small_pb_trend_and_open_gaps_no_countertrend.md"
+    chapter: "24A-24E"
+    title: "糟糕楔形与强趋势禁忌：Small Pullback Trend 楔形必败、开放不重叠缺口禁逆势与“趋势越强反转 K 须越强”铁律"
+    source_pages: [108, 110]
+    role: "TRAP_WARNING"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["SPIKE_BULL", "SPIKE_BEAR", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL"]
+    trigger_patterns: ["BAD_WEDGE", "SMALL_PULLBACK_TREND", "OPEN_GAP_CONTINUATION", "TIGHT_CHANNEL"]
+    trigger_flags: ["PRE_ENTRY_TRAP_CHECK", "SMALL_PB_TREND_WEDGE_FAILS", "GAPS_STAY_OPEN_NO_OVERLAP", "WEAK_SIGNAL_BAR_IN_STRONG_TREND"]
+    pair_with_traps: []
+    visual_cases: ["CASE-p110-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-25-01"
+    file: "knowledge/cards/CARD-25-01_dt_db_flags_imperfect_structure_and_giveup_reversal_orderflow.md"
+    chapter: "25A-25B"
+    title: "双顶熊旗 / 双底牛旗、不完美对称本质、多空失望与放弃 K 线（K30）及双底坏 FT（K6/K11）订单流反转"
+    source_pages: [112, 113, 114]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL"]
+    trigger_patterns: ["DOUBLE_TOP", "DOUBLE_BOTTOM", "DOUBLE_TOP_BEAR_FLAG", "DOUBLE_BOTTOM_BULL_FLAG", "DT_MTR", "DB_MTR", "GIVE_UP_BAR", "MINOR_REVERSAL"]
+    trigger_flags: ["IMPERFECT_DT_DB_NORMAL", "SECOND_EXTREME_HIGHER_OR_LOWER", "REENTER_AFTER_STOPOUT", "GIVEUP_BAR_EXIT_PLUS_SHORT", "BAD_BEAR_FT_DB_BULL_FLAG"]
+    pair_with_traps: ["CARD-25-04", "CARD-22-10", "CARD-19-04"]
+    visual_cases: ["CASE-p113-fig1", "CASE-p114-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-25-02"
+    file: "knowledge/cards/CARD-25-02_triple_bottom_failed_dt_db_mm_and_major_low_neckline_k69.md"
+    chapter: "25A-25B"
+    title: "三重底本质、失败 DT/DB（FDT/FDB）量度测算、扩张三角形 HH MTR 与关键颈线低点（K69）空头加仓猎杀"
+    source_pages: [115, 116]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE", "TIGHT_TRADING_RANGE"]
+    trigger_patterns: ["TRIPLE_BOTTOM", "FAILED_DOUBLE_TOP", "FAILED_DOUBLE_BOTTOM", "EXPANDING_TRIANGLE_MTR", "HH_DT_MTR", "NECKLINE_BREAKDOWN"]
+    trigger_flags: ["TRIPLE_BOTTOM_TTR_MTR", "MORE_FAILURES_EASIER_OPPOSITE_REVERSAL", "FDT_FDB_PATTERN_HEIGHT_MM", "MAJOR_VS_MINOR_SWING_EXTREME", "SHORT_ADD_BELOW_KEY_WICK_K69"]
+    pair_with_traps: ["CARD-25-04", "CARD-22-10", "CARD-18-02"]
+    visual_cases: ["CASE-p115-fig1", "CASE-p115-fig2", "CASE-p116-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-25-03"
+    file: "knowledge/cards/CARD-25-03_neckline_break_retest_and_opening_db_success_vs_failure_mm.md"
+    chapter: "25A-25B"
+    title: "跌破/突破颈线回测可信度法则、等高 MM 目标、早盘双底成功（2/24 ES）vs 失败（2/20 ES）与 25 章总纲"
+    source_pages: [117, 118]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE", "SPIKE_BULL", "SPIKE_BEAR"]
+    trigger_patterns: ["NECKLINE_BREAKOUT", "NECKLINE_RETEST", "OPENING_DOUBLE_BOTTOM", "FAILED_OPENING_DOUBLE_BOTTOM", "HEAD_AND_SHOULDERS_BOTTOM", "MEASURED_MOVE"]
+    trigger_flags: ["RETEST_BAR_DECIDES_CREDIBILITY", "PATTERN_HEIGHT_MM_TARGET", "OPENING_DB_K2_ENTRY", "OPENING_FDB_K3_K5_SHORT", "NOTHING_100PCT_FAIL_MM"]
+    pair_with_traps: ["CARD-25-04", "CARD-11-03", "CARD-15-04"]
+    visual_cases: ["CASE-p117-fig1", "CASE-p117-fig2", "CASE-p118-fig1", "CASE-p118-fig2"]
+    code_checkable: true
+
+  - card_id: "CARD-25-04"
+    file: "knowledge/cards/CARD-25-04_dt_db_traps_first_pb_premature_reversal_and_failed_pattern_fdt_fdb_trap.md"
+    chapter: "25A-25B"
+    title: "双顶/双底四大核心陷阱：首次回调抢跑、强迫水平对称漏单、无视 FDT/FDB 失败 MM 硬抗与跌破共识颈线（K69）死扛"
+    source_pages: [113, 114, 115, 116, 118]
+    role: "TRAP_WARNING"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL"]
+    trigger_patterns: ["FAILED_DOUBLE_TOP", "FAILED_DOUBLE_BOTTOM", "FAILED_OPENING_DOUBLE_BOTTOM", "MINOR_REVERSAL", "NECKLINE_BREAKDOWN"]
+    trigger_flags: ["PRE_ENTRY_TRAP_CHECK", "FIRST_PB_LOW_PROB_TRAP", "FIGHT_FDT_FDB_MM", "HOLD_BELOW_MAJOR_LOW_NECKLINE", "REQUIRE_PERFECT_SYMMETRY_TRAP"]
+    pair_with_traps: []
+    visual_cases: ["CASE-p115-fig1", "CASE-p115-fig2", "CASE-p116-fig1", "CASE-p118-fig2"]
+    code_checkable: true
+
+  - card_id: "CARD-26-01"
+    file: "knowledge/cards/CARD-26-01_triangle_four_types_50_50_vs_wedge_75pct_and_asc_desc_playbooks.md"
+    chapter: "26A-26B"
+    title: "三角形四类拓扑定义、超 20 根 50/50 平衡律、上升/下降三角形战法与三角形（50/50）vs 楔形（75%）连续谱"
+    source_pages: [119, 120]
+    role: "DISCRIMINATOR"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TRADING_RANGE", "TIGHT_TRADING_RANGE", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL"]
+    trigger_patterns: ["CONTRACTING_TRIANGLE", "EXPANDING_TRIANGLE", "ASCENDING_TRIANGLE", "DESCENDING_TRIANGLE", "FINAL_FLAG", "GIVE_UP_BAR"]
+    trigger_flags: ["TRIANGLE_THREE_PUSHES_SIDEWAYS", "OVER_20_40_BARS_50_50", "FIRST_BREAK_50PCT_REVERSE", "SECOND_BREAKDOWN_MORE_RELIABLE", "HORIZONTAL_VS_WEDGE_75PCT"]
+    pair_with_traps: ["CARD-26-03", "CARD-23-02", "CARD-19-04"]
+    visual_cases: ["CASE-p119-fig1", "CASE-p120-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-26-02"
+    file: "knowledge/cards/CARD-26-02_descending_triangle_3case_discriminator_and_expanding_triangle_mtr.md"
+    chapter: "26A-26B"
+    title: "下降三角形三案例生死鉴别（EMA 支撑 vs 压制 / 卖压不足）与 15–30 根扩张三角形（LL MTR）实战"
+    source_pages: [121, 122]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["DESCENDING_TRIANGLE", "FAILED_DESCENDING_TRIANGLE", "EXPANDING_TRIANGLE", "LL_MTR", "DOUBLE_BOTTOM_BULL_FLAG", "GIVE_UP_BAR"]
+    trigger_flags: ["THIRD_PUSH_TREND_BAR_CHECK", "EMA_SUPPORT_VS_EMA_PINNED_BELOW", "EXPANDING_TRIANGLE_15_30_BARS_MTR", "SECOND_REVERSAL_BULL_BO_BUY"]
+    pair_with_traps: ["CARD-26-03", "CARD-22-10", "CARD-25-04"]
+    visual_cases: ["CASE-p121-fig1", "CASE-p121-fig2", "CASE-p121-fig3"]
+    code_checkable: true
+
+  - card_id: "CARD-26-03"
+    file: "knowledge/cards/CARD-26-03_triangle_80pct_tr_failure_and_context_gt_current_bar_traps.md"
+    chapter: "26A-26B"
+    title: "三角形 80% 突破失败陷阱与最高铁律“左侧市场背景大于当前 K 线”（三大背景纠偏案例）"
+    source_pages: [119, 122]
+    role: "TRAP_WARNING"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TRADING_RANGE", "TIGHT_TRADING_RANGE", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL"]
+    trigger_patterns: ["CONTRACTING_TRIANGLE", "EXPANDING_TRIANGLE", "SECOND_LEG_TRAP", "WEDGE_BULL_FLAG", "DOUBLE_BOTTOM_BULL_FLAG"]
+    trigger_flags: ["PRE_ENTRY_TRAP_CHECK", "TRIANGLE_IS_TR_80PCT_FAIL", "CONTEXT_OVERRIDES_SIGNAL_BAR", "CLOSE_AT_TR_UPPER_RAIL_TRAP", "FAR_FROM_EMA_DOWN_BREAK_TRAP"]
+    pair_with_traps: []
+    visual_cases: ["CASE-p121-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-27-01"
+    file: "knowledge/cards/CARD-27-01_hsb_hst_definitions_conditions_and_mm_playbook.md"
+    chapter: "27A-27B"
+    title: "头肩底（HSB = LL+HL MTR）与头肩顶（HST = HH+LH MTR）成立条件、初始小仓加仓纪律与头部到颈线 MM 目标"
+    source_pages: [123, 124]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["HEAD_AND_SHOULDERS_BOTTOM", "HEAD_AND_SHOULDERS_TOP", "LL_MTR", "HL_MTR", "HH_MTR", "LH_MTR", "DOUBLE_BOTTOM", "NECKLINE_BREAKDOWN"]
+    trigger_flags: ["EVERY_HS_IS_MTR_TR", "HS_40PCT_SWING_60PCT_BE", "SMALL_INITIAL_SIZE_ADD_ON_BO", "HEAD_TO_NECKLINE_MM", "MULTI_CLOSE_BELOW_UP_TL"]
+    pair_with_traps: ["CARD-27-04", "CARD-22-10", "CARD-25-04"]
+    visual_cases: ["CASE-p124-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-27-02"
+    file: "knowledge/cards/CARD-27-02_hst_execution_multiple_trendlines_and_double_right_shoulder.md"
+    chapter: "27A-27B"
+    title: "头肩顶动态多趋势线破位验证、双右肩（三角形）、“未破趋势线仅次要”与底部强反转 K 提前平仓铁律"
+    source_pages: [125, 126]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BULL_CHANNEL", "TIGHT_BULL_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["HEAD_AND_SHOULDERS_TOP", "DOUBLE_RIGHT_SHOULDER", "WEDGE_TOP", "WEDGE_BULL_FLAG", "CHANNEL_TOP_FAILED_BO"]
+    trigger_flags: ["UNLESS_TL_BREAKS_ONLY_MINOR", "MULTIPLE_PROGRESSIVE_TL_BREAKS", "ALL_HS_ARE_TRADING_RANGES", "EARLY_EXIT_ON_BOTTOM_BULL_REVERSAL", "PATIENCE_FOR_TBTL_40PCT"]
+    pair_with_traps: ["CARD-27-04", "CARD-16-05", "CARD-18-02"]
+    visual_cases: ["CASE-p125-fig1", "CASE-p126-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-27-03"
+    file: "knowledge/cards/CARD-27-03_hs_in_tr_right_shoulder_stop_and_11_7_es_k33_k54_dissection.md"
+    chapter: "27A-27B"
+    title: "震荡区间头肩顶右肩止损法则、头肩底突破颈线“多空共振买盘”与 11/7 ES（K33→K54）逐 K 全景拆解"
+    source_pages: [127, 128]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TRADING_RANGE", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL"]
+    trigger_patterns: ["HEAD_AND_SHOULDERS_TOP", "HEAD_AND_SHOULDERS_BOTTOM", "HL_MTR", "DOUBLE_BOTTOM", "NECKLINE_BREAKOUT_RETEST"]
+    trigger_flags: ["STOP_ABOVE_RIGHT_SHOULDER", "BREAK_RIGHT_SHOULDER_MEANS_HL", "TRAPPED_BEARS_COVER_AT_NECKLINE_PB", "RETEST_BREAKOUT_AND_EMA_K53"]
+    pair_with_traps: ["CARD-27-04", "CARD-22-10", "CARD-21-06"]
+    visual_cases: ["CASE-p127-fig1", "CASE-p128-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-27-04"
+    file: "knowledge/cards/CARD-27-04_hs_traps_no_directional_bias_and_early_exit_on_reversal.md"
+    chapter: "27A-27B"
+    title: "头肩形态四大致命陷阱：主观“希望市场往哪走”执念、未破趋势线强行做头肩、首仓过重与忽略底部强反转拒提前离场"
+    source_pages: [123, 125, 126, 127, 128]
+    role: "TRAP_WARNING"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TRADING_RANGE", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL"]
+    trigger_patterns: ["HEAD_AND_SHOULDERS_TOP", "HEAD_AND_SHOULDERS_BOTTOM", "WEDGE_BULL_FLAG", "FAILED_HEAD_AND_SHOULDERS"]
+    trigger_flags: ["PRE_ENTRY_TRAP_CHECK", "NO_WISHFUL_DIRECTION_BIAS", "UNLESS_TL_BREAKS_ONLY_MINOR", "EARLY_EXIT_ON_OPPOSITE_REVERSAL", "HS_40PCT_ONLY"]
+    pair_with_traps: []
+    visual_cases: ["CASE-p125-fig1", "CASE-p126-fig1", "CASE-p127-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-29-01"
+    file: "knowledge/cards/CARD-29-01_climax_definition_50_50_dual_nature_and_post_climax_direction_20_vs_80.md"
+    chapter: "29A-29E"
+    title: "高潮双重属性（50/50）、20% 直接反转 vs 70–80% 横盘 5–10 根、起涨/起跌点目标与买卖真空（75% 回起点）"
+    source_pages: [129, 130, 131]
+    role: "DISCRIMINATOR"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["SPIKE_BULL", "SPIKE_BEAR", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["BUY_CLIMAX", "SELL_CLIMAX", "BUY_VACUUM", "SELL_VACUUM", "EXHAUSTION_GAP", "MEASURING_GAP", "FINAL_FLAG", "HH_MTR"]
+    trigger_flags: ["TREND_GE_20_BARS_CLIMAX", "POST_CLIMAX_20PCT_DIRECT_70_80_TR", "VACUUM_75PCT_FAIL_TO_ORIGIN", "ALL_GAPS_FILLED_BO_FAIL", "FIRST_TARGET_CLIMAX_ORIGIN"]
+    pair_with_traps: ["CARD-29-05", "CARD-11-03", "CARD-18-02"]
+    visual_cases: []
+    code_checkable: true
+
+  - card_id: "CARD-29-02"
+    file: "knowledge/cards/CARD-29-02_buy_sell_vacuum_live_cases_es_3_2_3_16_and_4_30_5_4.md"
+    chapter: "29A-29E"
+    title: "Buy/Sell Vacuum 三大实盘深解：单边尾盘 7 连阳高潮（ES 3/2）、TR 惊喜大阳双杀（ES 3/16）与抛售高潮 75% 回起跌点（4/30–5/4 ES）"
+    source_pages: [132, 133, 134]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE", "SPIKE_BULL", "SPIKE_BEAR"]
+    trigger_patterns: ["BUY_CLIMAX", "BUY_VACUUM", "SELL_CLIMAX", "SELL_VACUUM", "EXHAUSTION_GAP", "WEDGE_BEAR_FLAG", "DOUBLE_BOTTOM_BULL_FLAG"]
+    trigger_flags: ["LATE_SESSION_CLIMAX_EXHAUSTION", "SECOND_REVERSAL_TP_AND_SHORT", "BOTH_SIDES_SELL_AT_TR_TOP", "SELL_CLIMAX_75PCT_ORIGIN_STILL_BEAR_FLAG"]
+    pair_with_traps: ["CARD-29-05", "CARD-16-05", "CARD-19-04"]
+    visual_cases: ["CASE-p132-fig1", "CASE-p133-fig1", "CASE-p134-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-29-03"
+    file: "knowledge/cards/CARD-29-03_v_reversals_30_70_climax_outcome_and_tight_channel_gap_reevaluation.md"
+    chapter: "29A-29E"
+    title: "V 型顶底（新闻驱动稀缺）、高潮反转 30% 真反转 vs 70% 横盘、窄通道高潮化与缺口动态重估（竭尽转测量）"
+    source_pages: [135, 136]
+    role: "DISCRIMINATOR"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["SPIKE_BULL", "SPIKE_BEAR", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["V_TOP", "V_BOTTOM", "CLIMAX_REVERSAL_TR", "TIGHT_CHANNEL_CLIMAX", "EXHAUSTION_GAP", "MEASURING_GAP"]
+    trigger_flags: ["CLIMAX_30PCT_REVERSE_70PCT_TR", "V_REVERSAL_RARE_NEWS", "TIGHT_CHANNEL_LATE_IS_CLIMAX", "UNFILLED_GAP_SWITCH_TO_MEASURING", "LARGEST_BAR_IN_TREND_WARNING"]
+    pair_with_traps: ["CARD-29-05", "CARD-23-02", "CARD-11-03"]
+    visual_cases: ["CASE-p135-fig1", "CASE-p135-fig2", "CASE-p135-fig3"]
+    code_checkable: true
+
+  - card_id: "CARD-29-04"
+    file: "knowledge/cards/CARD-29-04_late_surprise_bar_gift_consecutive_climaxes_and_half_duration_rebound.md"
+    chapter: "29A-29E"
+    title: "末期惊喜 K 线“礼物”四方博弈、连续 3–4 高潮与强多 10 根再入场、半程反弹律及 5/12 & 5/14 ES 实战"
+    source_pages: [137, 138, 139, 140]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["SPIKE_BULL", "SPIKE_BEAR", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["SURPRISE_BAR_CLIMAX", "CONSECUTIVE_CLIMAXES", "SELL_CLIMAX_WEDGE", "BUY_CLIMAX_FF", "EXHAUSTION_GAP"]
+    trigger_flags: ["LATE_SURPRISE_BAR_GIFT_TP", "THREE_FOUR_CLIMAXES_TRIGGER_PB", "STRONG_BULL_WAIT_10_BARS_TBTL", "REBOUND_HALF_TREND_BARS", "CLIMAX_75PCT_OPPOSITE_25PCT_CONT"]
+    pair_with_traps: ["CARD-29-05", "CARD-22-05", "CARD-15-04"]
+    visual_cases: ["CASE-p139-fig1", "CASE-p140-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-29-05"
+    file: "knowledge/cards/CARD-29-05_climax_traps_chasing_25pct_continuation_and_premature_v_reversal_bet.md"
+    chapter: "29A-29E"
+    title: "高潮形态五大致命陷阱：追 25% 延续末期真空柱、赌 20–30% V 型直反、弱空限价摸顶扫损与高潮后把短线当大波段"
+    source_pages: [129, 132, 135, 137, 138, 140]
+    role: "TRAP_WARNING"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["SPIKE_BULL", "SPIKE_BEAR", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["BUY_CLIMAX", "SELL_CLIMAX", "BUY_VACUUM", "SELL_VACUUM", "V_TOP", "V_BOTTOM"]
+    trigger_flags: ["PRE_ENTRY_TRAP_CHECK", "CLIMAX_ONLY_25PCT_CONT", "ONLY_20_30PCT_V_REVERSAL", "WEAK_BEAR_LIMIT_SHORT_TRAP", "SHORT_ONLY_SCALP_AFTER_SELL_CLIMAX"]
+    pair_with_traps: []
+    visual_cases: ["CASE-p132-fig1", "CASE-p133-fig1", "CASE-p135-fig3"]
+    code_checkable: true
+
+  - card_id: "CARD-38-01"
+    file: "knowledge/cards/CARD-38-01_mtr_top_prerequisites_nested_wedge_and_3_2_es_k1_k80.md"
+    chapter: "38A-38D"
+    title: "MTR 顶部交易必要条件（强空/10+ 横盘/2MM/40%）、嵌套楔形与 3/2 ES（K1–K80）逐 K 完整演进实战"
+    source_pages: [141, 142, 143]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BULL_CHANNEL", "TIGHT_BULL_CHANNEL", "TRADING_RANGE", "SPIKE_BULL"]
+    trigger_patterns: ["MTR_TOP", "HH_DT_MTR", "HH_LH_MTR", "NESTED_WEDGE_TOP", "PARABOLIC_WEDGE", "H2_BULL_FLAG_LATE", "BUY_CLIMAX"]
+    trigger_flags: ["STRONG_BEAR_REQUIRED_FOR_MTR", "WEAK_BEAR_NEEDS_10_SIDEWAYS", "MTR_40PCT_REQUIRES_2MM_RR", "NESTED_WEDGE_TWO_LEGS_DOWN", "BEAR_GAP_AND_BREAK_EMA"]
+    pair_with_traps: ["CARD-38-05", "CARD-22-10", "CARD-29-05"]
+    visual_cases: ["CASE-p142-fig1", "CASE-p143-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-38-02"
+    file: "knowledge/cards/CARD-38-02_strong_bull_short_filters_micro_dt_exit_and_sl_tp_discipline.md"
+    chapter: "38A-38D"
+    title: "多头过强时做空门槛（10 根回调 + 第三推 75% 5 根反转）、空单离场（微型双顶多头重买）与初始止损（10 点）止盈铁律"
+    source_pages: [144, 145]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["CHANNEL_TOP_FAILED_BO", "MICRO_DOUBLE_TOP", "LH_MTR", "WEDGE_TOP", "DOUBLE_BOTTOM_BULL_FLAG"]
+    trigger_flags: ["THIRD_PUSH_BO_FAIL_75PCT_5BARS", "BULL_TOO_STRONG_NEEDS_10BAR_PB", "FIRST_LOW_BREAK_LOW_PROB_SHORT", "EXIT_SHORT_ON_GOOD_BULL_FT", "ALWAYS_HAVE_TP_PLAN"]
+    pair_with_traps: ["CARD-38-05", "CARD-16-05", "CARD-18-02"]
+    visual_cases: []
+    code_checkable: true
+
+  - card_id: "CARD-38-03"
+    file: "knowledge/cards/CARD-38-03_wedge_top_half_duration_retest_shakeout_and_failed_gap_up_mtr.md"
+    chapter: "38A-38D"
+    title: "楔形顶反转半程时长律、2MM 限价分批止盈、首次回测洗弱空、二次触损警告与跳空高开失败 MTR（2/18 & 2/25 ES）"
+    source_pages: [146, 147]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BULL_CHANNEL", "TIGHT_BULL_CHANNEL", "TRADING_RANGE", "SPIKE_BULL"]
+    trigger_patterns: ["WEDGE_TOP", "LH_MTR", "MICRO_DOUBLE_BOTTOM", "FAILED_MTR_GAP_UP", "SMALL_PULLBACK_TREND_DAY"]
+    trigger_flags: ["WEDGE_REVERSAL_HALF_DURATION", "LIMIT_PARTIAL_TP_AT_2MM_SR", "FIRST_RETEST_SHAKES_WEAK_BEARS", "SECOND_STOP_TOUCH_ABORT_SHORT", "EXIT_SHORT_ON_MICRO_DB_OR_3RD_HL"]
+    pair_with_traps: ["CARD-38-05", "CARD-24-03", "CARD-22-10"]
+    visual_cases: ["CASE-p146-fig1", "CASE-p147-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-38-04"
+    file: "knowledge/cards/CARD-38-04_gap_up_reversal_ema_bear_flag_fdb_trailing_sl_and_late_dt.md"
+    chapter: "38A-38D"
+    title: "跳空高开反杀（50% 开盘反转）、EMA 20 根熊旗破双底 FDB MM、动态阶梯下移止损与尾盘 EMA Gap 双顶放弃 K（2/11 & 4/8 ES）"
+    source_pages: [148, 149, 150]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["SPIKE_BEAR", "TIGHT_BEAR_CHANNEL", "BROAD_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["GAP_UP_REVERSAL", "DOUBLE_TOP_50PCT_PB", "FAILED_DOUBLE_BOTTOM_FDB", "EMA_GAP_LATE_MTR", "FINAL_BULL_FLAG", "GIVE_UP_BAR"]
+    trigger_flags: ["STRONG_OPEN_50PCT_REVERSAL", "EMA_20BAR_BEAR_FLAG_FDB_MM", "MOVE_SL_TO_MAJOR_LH_AFTER_BO", "SL_INDEPENDENT_OF_ENTRY", "LATE_SESSION_DT_GIVEUP_BAR"]
+    pair_with_traps: ["CARD-38-05", "CARD-14-03", "CARD-13-03"]
+    visual_cases: ["CASE-p148-fig1", "CASE-p149-fig1", "CASE-p150-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-38-05"
+    file: "knowledge/cards/CARD-38-05_mtr_top_traps_narrow_channel_40pct_rr_shakeout_and_open_bias.md"
+    chapter: "38A-38D"
+    title: "顶部 MTR 六大核心陷阱：窄通道首破抢空、40% 胜率缺 2x 赔率、忽视多头重买/微型双底、被首测入场价洗出与误信强势开盘"
+    source_pages: [142, 143, 144, 145, 147, 148, 149]
+    role: "TRAP_WARNING"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL", "SPIKE_BULL", "TRADING_RANGE"]
+    trigger_patterns: ["MTR_TOP", "WEDGE_TOP", "MICRO_DOUBLE_TOP", "MICRO_DOUBLE_BOTTOM", "FAILED_MTR_GAP_UP", "SMALL_PULLBACK_TREND_DAY"]
+    trigger_flags: ["PRE_ENTRY_TRAP_CHECK", "FIRST_LOW_BREAK_LOW_PROB_SHORT", "MTR_40PCT_REQUIRES_2MM_RR", "SECOND_STOP_TOUCH_ABORT_SHORT", "STRONG_OPEN_50PCT_REVERSAL"]
+    pair_with_traps: []
+    visual_cases: ["CASE-p142-fig1", "CASE-p147-fig1", "CASE-p148-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-41-01"
+    file: "knowledge/cards/CARD-41-01_bull_breakout_10pct_window_six_entries_and_3_9_es.md"
+    chapter: "41A-41D"
+    title: "多头突破交易全剧本：10% 黄金突破窗、60% 延续优势、六大建仓方式（一路 BTC/市价/旗形/双底）与 3/9 ES（K10→K24）实战"
+    source_pages: [151, 152]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["SPIKE_BULL", "TIGHT_BULL_CHANNEL"]
+    trigger_patterns: ["BULL_BREAKOUT", "BUY_THE_CLOSE", "MTR_LL_HL_DB", "BULL_FLAG", "DOUBLE_BOTTOM"]
+    trigger_flags: ["TEN_PCT_BREAKOUT_WINDOW", "BULL_BO_60PCT_CONT", "PRICE_RELAY_OPEN_EQ_CLOSE", "PB_LE_1_2_BARS_STRONG_TREND", "SMALLER_SIZE_AFTER_FT"]
+    pair_with_traps: ["CARD-41-02", "CARD-15-04", "CARD-11-03"]
+    visual_cases: ["CASE-p152-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-41-02"
+    file: "knowledge/cards/CARD-41-02_breakout_traps_wide_stop_fear_waiting_pb_and_ft_oversizing.md"
+    chapter: "41A-41D"
+    title: "突破交易四大心理与仓位陷阱：恐惧宽止损踏空 10% 主升、干等大回调错过入场、等 FT 后追高未缩仓与前高盲空"
+    source_pages: [151, 152]
+    role: "TRAP_WARNING"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["SPIKE_BULL", "TIGHT_BULL_CHANNEL"]
+    trigger_patterns: ["BULL_BREAKOUT", "BUY_THE_CLOSE"]
+    trigger_flags: ["PRE_ENTRY_TRAP_CHECK", "FEAR_OF_WIDE_STOP_MISS", "WAITING_FOR_DEEP_PB_MISS", "OVERSIZED_AFTER_FT", "SHORTING_PRIOR_HIGH_IN_STRONG_BO"]
+    pair_with_traps: []
+    visual_cases: ["CASE-p152-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-43-01"
+    file: "knowledge/cards/CARD-43-01_tight_bull_channel_metrics_mtf_filter_and_triangle_bull_flag.md"
+    chapter: "43A-43D"
+    title: "窄多头通道定量定义（1–3 根/<2–3x 均K/50–60%）、只多不空三买法、MTF 降维过滤与周期时长（40–50 根涨 vs 6–15 根跌）及三角形牛旗（2/25 ES）"
+    source_pages: [153, 154, 155]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TIGHT_BULL_CHANNEL", "SPIKE_BULL"]
+    trigger_patterns: ["TIGHT_BULL_CHANNEL", "WEDGE_TOP_BULL_FLAG", "TRIANGLE_BULL_FLAG", "BUY_CLIMAX_END"]
+    trigger_flags: ["PB_1_TO_3_BARS", "PB_LT_2_3X_AVG_BAR", "MTF_TIGHT_CHANNEL_BUY_ONLY", "TIGHT_BULL_40_50_VS_BEAR_6_15", "PB_20_30_BARS_50_50"]
+    pair_with_traps: ["CARD-43-08", "CARD-17-02", "CARD-16-05"]
+    visual_cases: ["CASE-p153-fig1", "CASE-p155-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-43-02"
+    file: "knowledge/cards/CARD-43-02_bear_flag_tight_bull_default_tight_and_buy_when_anxious.md"
+    chapter: "43A-43D"
+    title: "熊市窄多通道=熊旗（2/26 ES 最佳仅 TR）、不确定默认窄通道、双阴止损/破败立买与“焦虑/等待过久即强趋势”心理执行法"
+    source_pages: [156, 157, 158]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TIGHT_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TIGHT_BEAR_CHANNEL", "SPIKE_BULL"]
+    trigger_patterns: ["TIGHT_BULL_CHANNEL_BEAR_FLAG", "DOUBLE_BOTTOM_HL_MTR", "FAILED_BEAR_BO_BUY", "SMALL_PULLBACK_BULL_TREND"]
+    trigger_flags: ["BEAR_TREND_FIRST_TIGHT_BULL_IS_MINOR", "UNCERTAIN_DEFAULT_TIGHT_CHANNEL", "TWO_CONSECUTIVE_BEARS_EXIT_LONG", "BUY_WHEN_ANXIOUS_OR_WAITING_TOO_LONG"]
+    pair_with_traps: ["CARD-43-08", "CARD-13-03", "CARD-16-05"]
+    visual_cases: ["CASE-p156-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-43-03"
+    file: "knowledge/cards/CARD-43-03_first_reversal_70pct_stairs_vs_gap_and_75pct_channel_breakdown.md"
+    chapter: "43A-43D"
+    title: "首反 70% 再测高点（减仓防回撤）、破前 10 K 有效突破与楼梯形态判别、Trend–TR–Reversal 75%/25% 破线演进（4/1 ES）"
+    source_pages: [159, 160, 161]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL", "SPIKE_BULL", "TRADING_RANGE"]
+    trigger_patterns: ["FIRST_REVERSAL_70PCT_RETEST", "BROAD_WEDGE_TOP", "STAIRS_PATTERN", "CHANNEL_TO_TR_BREAKDOWN", "SMALL_PULLBACK_BULL_TREND"]
+    trigger_flags: ["FIRST_DROP_70PCT_RETEST_HIGH", "TRIM_ON_RETEST_PRIOR_HIGH", "CLOSE_ABOVE_PRIOR_10_BARS_BO", "PB_BELOW_BO_POINT_IS_STAIRS", "CHANNEL_75PCT_DOWN_25PCT_UP"]
+    pair_with_traps: ["CARD-43-08", "CARD-16-05", "CARD-38-05"]
+    visual_cases: ["CASE-p159-fig1", "CASE-p161-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-43-04"
+    file: "knowledge/cards/CARD-43-04_breakout_vs_channel_behavior_and_bear_scaling_in_litmus_test.md"
+    chapter: "43A-43D"
+    title: "突破新高 1–3 根回落（突破阶段 vs 通道阶段行为切换）、空头能否盈利测试与 Scaling In 压制判强弱及止损反手数学"
+    source_pages: [162, 163]
+    role: "DISCRIMINATOR"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL", "SPIKE_BULL"]
+    trigger_patterns: ["NEW_HIGH_PULLBACK_1_3_BARS", "BULL_DISAPPOINTMENT", "BEAR_SCALING_IN_TEST", "FAILED_BEAR_BO_REVERSAL_LONG"]
+    trigger_flags: ["BREAKOUT_VS_CHANNEL_BEHAVIOR_SHIFT", "CAN_BEARS_MAKE_SCALP_PROFIT", "CAN_BEARS_SCALE_IN_HIGHER", "BEAR_STOP_ORDER_FAILS_IN_TIGHT_CHANNEL"]
+    pair_with_traps: ["CARD-43-08", "CARD-16-05", "CARD-14-03"]
+    visual_cases: []
+    code_checkable: true
+
+  - card_id: "CARD-43-05"
+    file: "knowledge/cards/CARD-43-05_tight_bull_entries_market_60pct_five_limits_and_inside_bar.md"
+    chapter: "43A-43D"
+    title: "窄多通道实战买法全景：空头反手多（2/25 K37）、市价买（60% 优势 4/2 & 3/31 ES）与五大限价买法（通道底/收盘下 1–2 点/50%/EMA20/前高内包 K）"
+    source_pages: [164, 165, 166]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TIGHT_BULL_CHANNEL", "SPIKE_BULL"]
+    trigger_patterns: ["TIGHT_BULL_CHANNEL", "FAILED_DT_SHORT_REVERSAL", "GAP_DOWN_REVERSAL_LONG", "EMA20_LIMIT_BUY", "INSIDE_BAR_2ND_LEG_UP"]
+    trigger_flags: ["BUY_PULLBACK_NOT_HIGH_IN_CHANNEL", "MARKET_BUY_60PCT_EDGE", "LIMIT_1_2_PTS_BELOW_CLOSE", "INSIDE_BAR_AT_PRIOR_HIGH_BO_BUY", "EXIT_SHORT_REVERSE_LONG_K37"]
+    pair_with_traps: ["CARD-43-08", "CARD-16-05", "CARD-41-02"]
+    visual_cases: ["CASE-p164-fig1", "CASE-p164-fig2", "CASE-p165-fig1", "CASE-p165-fig2"]
+    code_checkable: true
+
+  - card_id: "CARD-43-06"
+    file: "knowledge/cards/CARD-43-06_late_channel_management_4_1_es_k14_k57_and_1mm_2mm_tp.md"
+    chapter: "43A-43D"
+    title: "窄通道仓位与止损/止盈全矩阵：20 根后避追新高、6–7 根无阳失望撤退、4/1 ES（K14→K57）橙蓝通道转空与 1MM/2MM/BE 分批止盈"
+    source_pages: [167, 168, 169]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["LATE_TREND_20BAR_CLIMAX", "DISAPPOINTMENT_6_7_NO_BULL", "CHANNEL_FLATTENING_BREAKDOWN", "FIRST_EMA_TOUCH_BUY", "SCALING_IN_SHORT_RETEST"]
+    trigger_flags: ["AVOID_BUY_CLOSE_AT_HIGH_AFTER_20", "SIX_SEVEN_BARS_NO_BULL_WEAKNESS", "STOP_INDEPENDENT_OF_ENTRY_MAJOR_LOW", "SWING_AT_LEAST_HALF_1MM_2MM_BE", "FIRST_EMA_TOUCH_K37_BUY"]
+    pair_with_traps: ["CARD-43-08", "CARD-29-05", "CARD-38-05"]
+    visual_cases: ["CASE-p168-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-43-07"
+    file: "knowledge/cards/CARD-43-07_tight_channel_termination_three_wedges_3_bears_and_3_trendlines.md"
+    chapter: "43A-43D"
+    title: "窄通道终结与转 TR 全监测：连续 3 楔形顶、20 根后 H2 超 50% 变 FF、三连增强阴线 Sell Off、三道渐平趋势线（4/1 ES）与 AB=CD 止盈"
+    source_pages: [170, 171, 172, 173]
+    role: "DISCRIMINATOR"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["CONSECUTIVE_3_WEDGE_TOPS", "H2_FINAL_FLAG", "CONSECUTIVE_DOJIS", "THREE_STRENGTHENING_BEARS", "PROGRESSIVE_FLATTENING_TL", "AB_EQ_CD_MM"]
+    trigger_flags: ["H2_AFTER_20BARS_OVER_50PCT_FF", "THREE_CONSECUTIVE_WEDGE_TOPS", "THREE_INCREASING_BEAR_BARS_SELL_OFF", "THIRD_TL_BREAK_REVERSAL_SHORT", "TR_CONVERSION_50_50"]
+    pair_with_traps: ["CARD-43-08", "CARD-23-02", "CARD-29-05"]
+    visual_cases: ["CASE-p173-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-43-08"
+    file: "knowledge/cards/CARD-43-08_tight_bull_channel_traps_countertrend_short_and_late_chase.md"
+    chapter: "43A-43D"
+    title: "窄多头通道六大致命陷阱：在窄通道逆势空楔形/下破单、把熊市首弹窄多当牛市、20 根后新高追收盘、忽视 6–7 根无阳/三连增强阴与全仓不留半数波段"
+    source_pages: [153, 154, 156, 161, 163, 167, 169, 170, 171]
+    role: "TRAP_WARNING"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["TIGHT_BULL_CHANNEL", "WEDGE_TOP_BULL_FLAG", "TIGHT_BULL_CHANNEL_BEAR_FLAG", "LATE_TREND_20BAR_CLIMAX", "THREE_STRENGTHENING_BEARS"]
+    trigger_flags: ["PRE_ENTRY_TRAP_CHECK", "BEAR_STOP_ORDER_FAILS_IN_TIGHT_CHANNEL", "BEAR_TREND_FIRST_TIGHT_BULL_IS_MINOR", "AVOID_BUY_CLOSE_AT_HIGH_AFTER_20", "CHANNEL_75PCT_DOWN_25PCT_UP"]
+    pair_with_traps: []
+    visual_cases: ["CASE-p153-fig1", "CASE-p156-fig1", "CASE-p161-fig1", "CASE-p168-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-46-01"
+    file: "knowledge/cards/CARD-46-01_broad_bear_channel_definition_90pct_tr_and_slope_strategy.md"
+    chapter: "46A-46E"
+    title: "下降宽通道本质（向下倾斜 TR / 90% 在 TR）、Major/Minor LH 定义、窄 vs 宽通道（多头 Scalp vs 空头 Swing）与平缓 BLSHS vs 陡峭波段切换"
+    source_pages: [174, 175, 176]
+    role: "DISCRIMINATOR"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BEAR_CHANNEL", "TIGHT_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["BROAD_BEAR_CHANNEL", "MAJOR_LOWER_HIGH", "MINOR_LOWER_HIGH", "NESTED_TRADING_RANGE", "DEEP_PULLBACK", "SECOND_LEG_TRAP"]
+    trigger_flags: ["BROAD_CHANNEL_90PCT_IN_TR", "BULL_SCALP_ONLY_BEAR_SWING", "FLAT_SLOPE_BLSHS_STEEP_SWING", "HTF_NEEDED_FOR_BROAD_CHANNEL", "WATCH_RECENT_100_BARS"]
+    pair_with_traps: ["CARD-46-09", "CARD-16-05", "CARD-18-02"]
+    visual_cases: ["CASE-p175-fig1", "CASE-p175-fig2"]
+    code_checkable: true
+
+  - card_id: "CARD-46-02"
+    file: "knowledge/cards/CARD-46-02_deep_bounce_major_lh_stairs_failed_wedge_and_60min_upgrade.md"
+    chapter: "46A-46E"
+    title: "宽通道强反弹回测 61.8%/起跌点仍是 Major LH（3/5–3/10 ES）、阶梯形态/双向 MTR、大周期熊旗偏空、失败楔形底变 TR（3/17 ES）与 Major LH 破位定乾坤"
+    source_pages: [177, 178, 179]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BEAR_CHANNEL", "TRADING_RANGE", "TIGHT_BEAR_CHANNEL"]
+    trigger_patterns: ["DEEP_BOUNCE_MAJOR_LH", "STAIRS_PATTERN", "HH_MTR_SHORT", "DB_HL_MTR_LONG", "FAILED_WEDGE_BOTTOM_TR", "MAJOR_LH_BREAKOUT"]
+    trigger_flags: ["FULL_RETRACE_TO_ORIGIN_STILL_LH", "HTF_TR_IS_BEAR_FLAG_DOWN_BIAS", "THREE_PLUS_DAYS_USE_60MIN", "BREAK_MAJOR_LH_ENDS_BEAR_TREND", "BULL_PROFIT_MEANS_BROAD_NOT_SPIKE"]
+    pair_with_traps: ["CARD-46-09", "CARD-19-04", "CARD-22-10"]
+    visual_cases: ["CASE-p177-fig1", "CASE-p178-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-46-03"
+    file: "knowledge/cards/CARD-46-03_minor_lh_short_50pct_entry_60min_mdt_and_80pct_rule.md"
+    chapter: "46A-46E"
+    title: "Minor LH 破位不改空势、日内聚焦近 100–200 K、50%/1/3/破次高反杀加空（3/17 ES）、60min 降维只空 mDT 与 80% 反转失败重绘趋势线"
+    source_pages: [180, 181, 182]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BEAR_CHANNEL", "TIGHT_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["MINOR_LH_BREAKOUT_FAIL", "FIFTY_PCT_ONE_THIRD_SHORT", "MICRO_DOUBLE_TOP_60MIN", "EIGHTY_PCT_REVERSAL_FAIL", "TRENDLINE_REDRAW"]
+    trigger_flags: ["FOCUS_RECENT_100_200_BARS", "SHORT_50PCT_OR_ABOVE_MINOR_LH", "SIXTY_MIN_ALWAYS_IN_SHORT_MDT", "EIGHTY_PCT_RULE_SELL_REVERSAL_ATTEMPTS", "REDRAW_TL_FLATTENING"]
+    pair_with_traps: ["CARD-46-09", "CARD-16-05", "CARD-14-03"]
+    visual_cases: ["CASE-p181-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-46-04"
+    file: "knowledge/cards/CARD-46-04_major_lh_break_bear_trap_300bar_tr_and_two_hh_tr_confirm.md"
+    chapter: "46A-46E"
+    title: "破 Major LH 补空缺口（5–10 K 变 FF + Bear Trap）、300 根宽通道 TR 双向假破（3/16 ES）、顶部大阳做空 & 末期前低平空微双底买（3/19 ES）"
+    source_pages: [183, 184, 185]
+    role: "DISCRIMINATOR"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["MAJOR_LH_BREAK_FF_BEAR_TRAP", "WIDE_TR_300_BARS", "SECOND_LEG_TRAP_IN_CHANNEL", "CHANNEL_TOP_BIG_BULL_SHORT", "MICRO_DOUBLE_BOTTOM_LATE_BEAR", "TWO_CONSECUTIVE_HH_TR"]
+    trigger_flags: ["BREAK_MAJOR_LH_5_10_BARS_FF", "BEAR_TRAP_BACK_TO_BO_POINT", "TWO_CONSECUTIVE_BREAK_PRIOR_HIGH_TR", "LATE_BEAR_COVER_BELOW_PRIOR_LOW", "BIG_BULL_AT_TOP_SHORT_SETUP"]
+    pair_with_traps: ["CARD-46-09", "CARD-18-02", "CARD-29-05"]
+    visual_cases: ["CASE-p184-fig1", "CASE-p185-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-46-05"
+    file: "knowledge/cards/CARD-46-05_mdb_avg_down_be_50pct_bear_flag_and_bear_trap.md"
+    chapter: "46A-46E"
+    title: "跌破前低阶梯加仓保本（3/19 mDB 回补影线缺口）、每 K 更新 60% 概率与 50% 熊旗（60% 二腿空）、TTR 偏空与 Bear Trap（2nd Leg Trap）定义"
+    source_pages: [186, 187, 188]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BEAR_CHANNEL", "TRADING_RANGE", "TIGHT_TRADING_RANGE"]
+    trigger_patterns: ["MICRO_DOUBLE_BOTTOM_GAP_FILL", "FIFTY_PCT_BEAR_FLAG", "THREE_BEAR_BARS_LOW_CLOSE", "TTR_BEAR_BREAKOUT", "SECOND_LEG_TRAP_BEAR_TRAP"]
+    trigger_flags: ["AVG_DOWN_BE_AT_FIRST_ENTRY", "BAR_BY_BAR_60PCT_PROB_UPDATE", "FIFTY_PCT_PB_60PCT_2ND_LEG_DOWN", "TTR_SLIGHTLY_BEAR_BIAS", "BEAR_TRAP_AT_2ND_LOW"]
+    pair_with_traps: ["CARD-46-09", "CARD-18-02", "CARD-17-02"]
+    visual_cases: ["CASE-p186-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-46-06"
+    file: "knowledge/cards/CARD-46-06_two_way_2nd_leg_trap_60pct_no_bull_and_tr_quick_profit.md"
+    chapter: "46A-46E"
+    title: "双向 2nd Leg Trap（真空诱高买低卖 / Bull Trap 40% 快反 vs 60% 二段）、多头买新低加仓（3/10 ES）、60% MTR 不变牛与震荡不贪快钱铁律（3/16 ES）"
+    source_pages: [189, 190, 191, 192]
+    role: "DISCRIMINATOR"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["SECOND_LEG_TRAP_BULL_TRAP", "SECOND_LEG_TRAP_BEAR_TRAP", "BUYING_NEW_LOWS_IN_CHANNEL", "GAP_SWING_SHORT_VS_STAIRS_LONG", "WEDGE_TOP_DT_LH_TR"]
+    trigger_flags: ["MTR_60PCT_NO_BULL_TREND", "BULL_TRAP_40PCT_FAST_60PCT_2ND_LEG", "TR_NO_GREED_QUICK_PROFIT_ONLY", "GAP_EXISTS_BEARS_SWING_BULLS_WAIT", "VACUUM_BUY_HIGH_SELL_LOW_TRAP"]
+    pair_with_traps: ["CARD-46-09", "CARD-18-02", "CARD-29-05"]
+    visual_cases: ["CASE-p189-fig1", "CASE-p190-fig1", "CASE-p192-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-46-07"
+    file: "knowledge/cards/CARD-46-07_stairs_75pct_edge_fail_countertrend_scale_in_and_stop_opt.md"
+    chapter: "46A-46E"
+    title: "阶梯式宽通道（3/10 ES 75% 破轨失败）、资深多头逆势分批建仓三法（固定间隔/50% 回撤/反弹确认）与替代止损单优化策略"
+    source_pages: [193, 194, 195]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["STAIRS_BEAR_CHANNEL", "CHANNEL_EDGE_75PCT_FAIL", "SCALE_IN_LONG_COUNTERTREND", "SECOND_LEG_TRAP_50PCT"]
+    trigger_flags: ["STAIRS_PB_EXCEEDS_BO_POINT", "BROAD_CHANNEL_75PCT_EDGE_BO_FAIL", "COUNTERTREND_LONG_EXPERIENCED_ONLY", "THREE_SCALE_IN_METHODS", "UNLESS_BREAK_ALL_LEFT_BARS_50PCT_TRAP"]
+    pair_with_traps: ["CARD-46-09", "CARD-16-05", "CARD-14-03"]
+    visual_cases: ["CASE-p193-fig1", "CASE-p193-fig2"]
+    code_checkable: true
+
+  - card_id: "CARD-46-08"
+    file: "knowledge/cards/CARD-46-08_broad_bear_50_618_short_zone_mlh_stop_and_hl_db_reversal.md"
+    chapter: "46A-46E"
+    title: "宽通道黄金卖出区（50%–61.8% / 上方 1/3 两段反弹 3/5 ES）、不追新低与 MLH 动态移损、及 TR 中 HL+DB 大反转 vs 75% 5 根大周期破败（3/19 ES）"
+    source_pages: [196, 197, 198]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BEAR_CHANNEL", "TRADING_RANGE", "TIGHT_BEAR_CHANNEL"]
+    trigger_patterns: ["FIFTY_TO_618_SHORT_ZONE", "TWO_LEGGED_BOUNCE_DT_SHORT", "MLH_TRAILING_STOP", "HL_DB_MAJOR_REVERSAL", "BEAR_FLAG_TR_THREE_TYPES"]
+    trigger_flags: ["SHORT_TOP_ONE_THIRD_OR_50_618", "DO_NOT_SHORT_NEW_LOW_COVER_AT_LOW", "MOVE_SL_TO_NEW_MLH_AFTER_BO", "EXIT_SHORT_ON_HH", "BROAD_BEAR_BULL_BO_75PCT_FAIL_5_HTF_BARS"]
+    pair_with_traps: ["CARD-46-09", "CARD-38-05", "CARD-22-10"]
+    visual_cases: ["CASE-p196-fig1", "CASE-p198-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-46-09"
+    file: "knowledge/cards/CARD-46-09_broad_bear_channel_traps_chase_lows_greed_and_bull_trap.md"
+    chapter: "46A-46E"
+    title: "下降宽通道七大致命陷阱：把超 61.8% 暴反当牛市、跌破新低追空加空、震荡区间贪心等前极值、新手逆势重仓摊平、不认 50% 二腿陷阱与破 MLH/HH 死扛空单"
+    source_pages: [177, 184, 188, 189, 190, 191, 192, 195, 197, 198]
+    role: "TRAP_WARNING"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["BROAD_BEAR_CHANNEL", "TRADING_RANGE", "TIGHT_BEAR_CHANNEL"]
+    trigger_patterns: ["DEEP_BOUNCE_MAJOR_LH", "SECOND_LEG_TRAP_BULL_TRAP", "SECOND_LEG_TRAP_BEAR_TRAP", "SCALE_IN_LONG_COUNTERTREND", "HL_DB_MAJOR_REVERSAL"]
+    trigger_flags: ["PRE_ENTRY_TRAP_CHECK", "FULL_RETRACE_TO_ORIGIN_STILL_LH", "DO_NOT_SHORT_NEW_LOW_COVER_AT_LOW", "TR_NO_GREED_QUICK_PROFIT_ONLY", "EXIT_SHORT_ON_HH"]
+    pair_with_traps: []
+    visual_cases: ["CASE-p177-fig1", "CASE-p184-fig1", "CASE-p192-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-47-01"
+    file: "knowledge/cards/CARD-47-01_tr_thirds_no_trade_middle_strong_bo_vs_bull_leg_and_80pct_fail.md"
+    chapter: "47A-47D"
+    title: "震荡区间三分法（下 1/3 买 / 上 1/3 卖 / 中间 1/3 交易禁区）、窄区间限价剥头皮、强突破 vs TR 内 Bull Leg（3/19 ES）与 80% 突破失败"
+    source_pages: [199, 200, 201]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TRADING_RANGE", "TIGHT_TRADING_RANGE"]
+    trigger_patterns: ["TR_ONE_THIRD_ZONES", "NARROW_TR_SCALP", "STRONG_BO_VS_TR_BULL_LEG", "FAILED_BREAKOUT_80PCT", "TWO_LEGGED_MOVE_IN_TR"]
+    trigger_flags: ["MIDDLE_ONE_THIRD_NO_TRADE_ZONE", "BUY_LOWER_THIRD_SELL_UPPER_THIRD", "TR_80PCT_BO_FAIL", "AVOID_SINGLE_DIRECTION_BIAS", "STRONG_BO_CLOSES_ABOVE_PRIOR_HIGH"]
+    pair_with_traps: ["CARD-47-04", "CARD-18-02", "CARD-17-02"]
+    visual_cases: ["CASE-p200-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-47-02"
+    file: "knowledge/cards/CARD-47-02_tr_leg_vs_small_pullback_trend_countertrend_profit_and_gaps.md"
+    chapter: "47A-47D"
+    title: "真趋势 vs 震荡区间腿终极试金石：逆势方宽止损分批加仓能否盈利、楼梯 vs 开放缺口（Small Pullback Trend 区分）与 BLSHS 心理"
+    source_pages: [202, 203]
+    role: "DISCRIMINATOR"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TRADING_RANGE", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL"]
+    trigger_patterns: ["TR_BULL_LEG_VS_SMALL_PB_BULL", "TR_BEAR_LEG_VS_SMALL_PB_BEAR", "STAIRS_TR_LEG", "OPEN_BREAKOUT_GAPS", "BLSHS_PSYCHOLOGY"]
+    trigger_flags: ["CAN_COUNTERTREND_SCALE_IN_PROFIT", "STAIRS_MEANS_TR_LEG", "MULTIPLE_OPEN_GAPS_SMALL_PB_TREND", "TWO_REVERSALS_PROFIT_BELOW_LOW_IS_TR", "BLSHS_CONSENSUS"]
+    pair_with_traps: ["CARD-47-04", "CARD-43-08", "CARD-46-09"]
+    visual_cases: []
+    code_checkable: true
+
+  - card_id: "CARD-47-03"
+    file: "knowledge/cards/CARD-47-03_tr_fbo_2nd_entry_two_stop_abort_spacing_and_open_magnet.md"
+    chapter: "47A-47D"
+    title: "震荡区间 FBO 二入实战（3/19 ES 3min）、两损停手铁律、限价分批间距（4–6 点 / 2–3x = 8–15 点 / 1x 优先）与 50% 尾盘回测开盘价磁吸战法"
+    source_pages: [204, 205, 206]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TRADING_RANGE", "TIGHT_TRADING_RANGE"]
+    trigger_patterns: ["FAILED_BREAKOUT_FBO", "SECOND_ENTRY_REVERSAL_TR", "SCALE_IN_LIMIT_TR", "LATE_DAY_OPEN_PRICE_MAGNET", "NESTED_WEDGE_IN_TR"]
+    trigger_flags: ["TR_80PCT_FBO_EXHAUSTION_GAP", "TWO_CONSECUTIVE_STOPS_ABORT_FBO", "SCALE_IN_SPACING_2_3X_SCALP", "PRIORITIZE_1X_RR_THEN_2MM", "FIFTY_PCT_DAYS_TEST_OPEN_LATE"]
+    pair_with_traps: ["CARD-47-04", "CARD-18-02", "CARD-29-05"]
+    visual_cases: ["CASE-p204-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-47-04"
+    file: "knowledge/cards/CARD-47-04_tr_traps_middle_third_two_stops_and_small_pb_misread.md"
+    chapter: "47A-47D"
+    title: "震荡区间六大致命陷阱：在中间 1/3 交易禁区硬开单、单方向执念追 80% 假突破、底部见大阴恐慌追空、连损两次仍死磕反转与把缺口小回调趋势误当 TR 逆势做"
+    source_pages: [199, 200, 201, 203, 204, 205]
+    role: "TRAP_WARNING"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TRADING_RANGE", "TIGHT_TRADING_RANGE", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL"]
+    trigger_patterns: ["TR_ONE_THIRD_ZONES", "FAILED_BREAKOUT_80PCT", "SECOND_LEG_TRAP_IN_TR", "TR_BULL_LEG_VS_SMALL_PB_BULL"]
+    trigger_flags: ["PRE_ENTRY_TRAP_CHECK", "MIDDLE_ONE_THIRD_NO_TRADE_ZONE", "TR_80PCT_BO_FAIL", "TWO_CONSECUTIVE_STOPS_ABORT_FBO", "MULTIPLE_OPEN_GAPS_SMALL_PB_TREND"]
+    pair_with_traps: []
+    visual_cases: ["CASE-p200-fig1", "CASE-p204-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-48-01"
+    file: "knowledge/cards/CARD-48-01_session_three_parts_open_50pct_reversal_atr_ratio_and_18bar_rule.md"
+    chapter: "48A-48K"
+    title: "日内三段论（早盘 1–2h 黄金期/盘中 TR/尾盘 BO）、开盘 50% 反转与日均波动 25–50% vs 50–100% 法则、前 1/7/12/18 K 极值概率与早盘 BOM（3/5 & 3/6 ES）"
+    source_pages: [207, 208, 209]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["SPIKE_BULL", "SPIKE_BEAR", "TRADING_RANGE", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL"]
+    trigger_patterns: ["OPENING_REVERSAL", "OPENING_BOM", "FIRST_18_BARS_EXTREME", "EARLY_DOUBLE_BOTTOM", "EMA_BELOW_DOUBLE_TOP"]
+    trigger_flags: ["OPEN_1_2H_BEST_SWING", "OPEN_50PCT_REVERSAL_RULE", "INIT_RANGE_50_100PCT_80PCT_TR_DAY", "FIRST_1_7_12_18_EXTREME_PROBS", "BOM_REQUIRES_DT_AND_DB"]
+    pair_with_traps: ["CARD-48-08", "CARD-38-05", "CARD-47-04"]
+    visual_cases: ["CASE-p208-fig1", "CASE-p208-fig2", "CASE-p209-fig1"]
+    code_checkable: true
+
+  - card_id: "CARD-48-02"
+    file: "knowledge/cards/CARD-48-02_yesterday_ochl_magnet_daily_tr_open_return_and_90pct_lower_wick.md"
+    chapter: "48A-48K"
+    title: "早盘微双顶/微双底与前日 OCHL 磁吸（1/2 & 1/5 ES）、日 K 震荡回归开盘价（ES 8HR TR Bar）与 90% 日线下影线早盘回测前高反抽（6/26 ES）"
+    source_pages: [210, 211, 212]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TRADING_RANGE", "SPIKE_BULL", "TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL"]
+    trigger_patterns: ["OPENING_MDT_YSL_MAGNET", "OPENING_MDB_2ND_ENTRY", "DAILY_TR_RETURN_TO_OPEN", "DAILY_LOWER_WICK_OPEN_DIP_BUY"]
+    trigger_flags: ["YESTERDAY_OCHL_MAGNETS", "OPEN_LOW_PROB_HAPPENS_MORE", "DAILY_TR_CLOSE_NEAR_OPEN", "NINETY_PCT_DAILY_LOWER_WICK_OPEN_DIP", "RETEST_YESTERDAY_HIGH_SUPPORT"]
+    pair_with_traps: ["CARD-48-08", "CARD-47-04", "CARD-38-05"]
+    visual_cases: ["CASE-p210-fig1", "CASE-p210-fig2", "CASE-p211-fig1", "CASE-p212-fig1", "CASE-p212-fig2"]
+    code_checkable: true
+
+  - card_id: "CARD-48-03"
+    file: "knowledge/cards/CARD-48-03_daily_bear_open_short_prior_climax_50_75_25_and_gap_and_go.md"
+    chapter: "48A-48K"
+    title: "日 K 连跌早盘假反抽做空（ES 2/21–2/24）、昨尾盘窄通道次日三走势（50% 延续 / 75% 至少 2h TR / 25% 反转）与昨日高潮后跳空反杀（Gap and Go）"
+    source_pages: [213, 214, 215, 216]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TIGHT_BEAR_CHANNEL", "TIGHT_BULL_CHANNEL", "SPIKE_BEAR", "SPIKE_BULL", "TRADING_RANGE"]
+    trigger_patterns: ["DAILY_BEAR_OPEN_UPPER_WICK_SHORT", "LATE_TIGHT_CHANNEL_NEXT_DAY_3_PATHS", "CLIMAX_UP_GAP_AND_GO_BEAR", "GAP_UP_EMA_DOUBLE_BOTTOM"]
+    trigger_flags: ["DAILY_8_10_NO_BULL_BODY_SHORT_BIAS", "NEXT_DAY_50_CONT_75_TR_25_REV", "BIG_GAP_BIG_BEAR_NO_BULL_DAY", "BIG_GAP_CONSECUTIVE_BULLS_NO_BEAR_DAY", "BIG_BULL_DOJI_OR_BEAR_SHORT"]
+    pair_with_traps: ["CARD-48-08", "CARD-29-05", "CARD-38-05"]
+    visual_cases: ["CASE-p213-fig1", "CASE-p213-fig2", "CASE-p214-fig1", "CASE-p214-fig2", "CASE-p214-fig3", "CASE-p215-fig1", "CASE-p215-fig2", "CASE-p215-fig3"]
+    code_checkable: true
+
+  - card_id: "CARD-48-04"
+    file: "knowledge/cards/CARD-48-04_opening_bom_two_types_9_10_bars_and_k18_90pct_breakout.md"
+    chapter: "48A-48K"
+    title: "早盘 TR vs 真趋势辨别、早盘 BOM 两类实战（1/21 & 1/28 ES：10 根 / <50% 日均 / iii / 50% 回调二入）与 K18 90% 极值突破战法"
+    source_pages: [217, 218, 219, 220]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TRADING_RANGE", "SPIKE_BULL", "SPIKE_BEAR", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL"]
+    trigger_patterns: ["OPENING_BOM_TYPE1_BULL", "OPENING_BOM_TYPE2_BEAR", "K18_BREAKOUT_90PCT", "III_PATTERN_OPEN", "DOUBLE_BOTTOM_BULL_FLAG_OPEN"]
+    trigger_flags: ["BOM_IDEAL_9_10_BARS_LT_50PCT_ATR", "K18_90PCT_DAILY_EXTREME", "BOM_DEEP_PB_AFTER_BO", "SMALL_OPEN_RANGE_WAIT_EXPAND", "BOM_MM_RANGE_HEIGHT"]
+    pair_with_traps: ["CARD-48-08", "CARD-47-04", "CARD-15-04"]
+    visual_cases: ["CASE-p219-fig1", "CASE-p219-fig2"]
+    code_checkable: true
+
+  - card_id: "CARD-48-05"
+    file: "knowledge/cards/CARD-48-05_k16_k20_breakout_window_and_failed_yesterday_hl_2nd_reversal.md"
+    chapter: "48A-48K"
+    title: "BOM 深回调再入场、K16–K20 变盘黄金窗（K18 未出势即爆发）与突破昨日高低点失败二次反转（12/31–1/2 & 12/10–12/11 ES）及真假陷阱识别"
+    source_pages: [221, 222]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["TRADING_RANGE", "TIGHT_TRADING_RANGE", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL"]
+    trigger_patterns: ["K16_K20_BREAKOUT_WINDOW", "FAILED_YESTERDAY_HIGH_BO_DT", "FAILED_YESTERDAY_LOW_BO_2ND_REV", "FAILED_REVERSAL_BEAR_BULL_TRAP"]
+    trigger_flags: ["K18_NO_TREND_YET_SOON_START", "K16_K20_HIGH_VOLATILITY_WINDOW", "TTR_LIMIT_BETTER_THAN_STOP", "SECOND_REVERSAL_2_3_OR_10_BARS", "FAILED_REVERSAL_DEEP_PB_CONT"]
+    pair_with_traps: ["CARD-48-08", "CARD-18-02", "CARD-25-04"]
+    visual_cases: ["CASE-p222-fig1", "CASE-p222-fig2"]
+    code_checkable: true
+
+  - card_id: "CARD-48-06"
+    file: "knowledge/cards/CARD-48-06_gap_openings_25_25_50_matrix_and_three_trend_from_open_templates.md"
+    chapter: "48A-48K"
+    title: "跳空开盘（Gap Up / Gap Down）25% 顺势 / 25% 反转 / 50% TR 终极矩阵与三大开盘定势模板（含 3–5 根强 K 否定反向趋势日）"
+    source_pages: [223, 224, 225]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["SPIKE_BULL", "SPIKE_BEAR", "TRADING_RANGE", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL"]
+    trigger_patterns: ["GAP_UP_OPENING", "GAP_DOWN_OPENING", "GAP_UP_BULL_TREND_OPEN", "GAP_UP_REVERSAL_BEAR_OPEN", "GAP_DOWN_BEAR_TREND_OPEN"]
+    trigger_flags: ["BIG_GAP_25_CONT_25_REV_50_TR", "GAP_OPEN_50PCT_REVERSAL", "THREE_TO_FIVE_BEARS_KILLS_BULL_DAY", "TWO_CONSECUTIVE_BULLS_GAP_DOWN_BUY", "EMA_DOUBLE_BOTTOM_OR_BEAR_FLAG"]
+    pair_with_traps: ["CARD-48-08", "CARD-38-05", "CARD-47-04"]
+    visual_cases: ["CASE-p223-fig1", "CASE-p223-fig2", "CASE-p223-fig3", "CASE-p224-fig1", "CASE-p224-fig2", "CASE-p224-fig3", "CASE-p225-fig1", "CASE-p225-fig2", "CASE-p225-fig3"]
+    code_checkable: true
+
+  - card_id: "CARD-48-07"
+    file: "knowledge/cards/CARD-48-07_gap_down_reversal_bull_and_four_gap_ema_flag_playbooks.md"
+    chapter: "48A-48K"
+    title: "跳空低开直反牛日（3–4 阳否定熊日）与四大跳空 EMA 回踩旗形经典战法：DB/楔形底牛旗（2/25 & 12/22 ES）& DT/楔形顶熊旗"
+    source_pages: [226, 227]
+    role: "ENTRY_PLAYBOOK"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["SPIKE_BULL", "SPIKE_BEAR", "BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"]
+    trigger_patterns: ["GAP_DOWN_REVERSAL_BULL_OPEN", "GAP_UP_EMA_DB_BULL_FLAG", "GAP_UP_EMA_WEDGE_BULL_FLAG", "GAP_DOWN_EMA_DT_BEAR_FLAG", "GAP_DOWN_EMA_WEDGE_BEAR_FLAG"]
+    trigger_flags: ["THREE_FOUR_BULLS_KILLS_BEAR_DAY", "FIFTY_PCT_PB_TO_EMA_DB_OR_WEDGE", "STRONG_OPEN_OFTEN_SIDEWAYS_HOURS", "BEST_SHORT_BELOW_BEAR_BO_FT", "CONNECT_1ST_3RD_WEDGE_LOWS"]
+    pair_with_traps: ["CARD-48-08", "CARD-24-03", "CARD-25-04"]
+    visual_cases: ["CASE-p226-fig1", "CASE-p226-fig2", "CASE-p226-fig3", "CASE-p227-fig1", "CASE-p227-fig2"]
+    code_checkable: true
+
+  - card_id: "CARD-48-08"
+    file: "knowledge/cards/CARD-48-08_open_gap_traps_50pct_reversal_overextended_atr_and_epilogue.md"
+    chapter: "48A-48K"
+    title: "早盘/跳空/尾盘六大致命陷阱：把 50% 反转强开当全日单边、无视初始 >50% 波动 80% 变 TR 日、昨尾盘高潮次日追高、BOM 小区间恐慌砍深回撤与硬扛 3–5 根反向强 K"
+    source_pages: [208, 214, 216, 219, 221, 222, 226]
+    role: "TRAP_WARNING"
+    applicable_stages: ["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
+    trigger_cycles: ["SPIKE_BULL", "SPIKE_BEAR", "TRADING_RANGE", "TIGHT_TRADING_RANGE", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL"]
+    trigger_patterns: ["OPENING_REVERSAL", "OPENING_BOM_TYPE2_BEAR", "LATE_TIGHT_CHANNEL_NEXT_DAY_3_PATHS", "FAILED_REVERSAL_BEAR_BULL_TRAP", "GAP_UP_REVERSAL_BEAR_OPEN"]
+    trigger_flags: ["PRE_ENTRY_TRAP_CHECK", "OPEN_50PCT_REVERSAL_RULE", "INIT_RANGE_50_100PCT_80PCT_TR_DAY", "NEXT_DAY_50_CONT_75_TR_25_REV", "THREE_TO_FIVE_BEARS_KILLS_BULL_DAY"]
+    pair_with_traps: []
+    visual_cases: ["CASE-p208-fig2", "CASE-p214-fig2", "CASE-p219-fig2"]
+    code_checkable: true
+
+visual_cases:
+  - case_id: "CASE-p003-fig1"
+    image: "knowledge/cases/CASE-p003-fig1.png"
+    annotation: "knowledge/cases/CASE-p003-fig1.md"
+    page: 3
+    tags: ["STRONG_SELL_SIGNAL_BAR", "DOUBLE_TOP", "CHANNEL_TOP"]
+  - case_id: "CASE-p004-fig1"
+    image: "knowledge/cases/CASE-p004-fig1.png"
+    annotation: "knowledge/cases/CASE-p004-fig1.md"
+    page: 4
+    tags: ["STRONG_BUY_SIGNAL_BAR", "2ND_ENTRY", "PARABOLIC_WEDGE", "SELL_CLIMAX", "DOUBLE_BOTTOM", "GOOD_FT"]
+  - case_id: "CASE-p005-fig1"
+    image: "knowledge/cases/CASE-p005-fig1.png"
+    annotation: "knowledge/cases/CASE-p005-fig1.md"
+    page: 5
+    tags: ["BUY_REVERSAL_BAR_BEAR_BODY", "CLOSE_ABOVE_MIDPOINT", "PULLBACK_BUY"]
+  - case_id: "CASE-p005-fig2"
+    image: "knowledge/cases/CASE-p005-fig2.png"
+    annotation: "knowledge/cases/CASE-p005-fig2.md"
+    page: 5
+    tags: ["BUY_REVERSAL_BAR_NOT_ALL_BULL", "PULLBACK_BUY"]
+  - case_id: "CASE-p006-fig1"
+    image: "knowledge/cases/CASE-p006-fig1.png"
+    annotation: "knowledge/cases/CASE-p006-fig1.md"
+    page: 6
+    tags: ["BEAR_REVERSAL_BAR", "TR_TOP", "2ND_LEG_TRAP", "QQQ_10_13"]
+  - case_id: "CASE-p006-fig2"
+    image: "knowledge/cases/CASE-p006-fig2.png"
+    annotation: "knowledge/cases/CASE-p006-fig2.md"
+    page: 6
+    tags: ["OUTSIDE_BAR_TRAP", "QQQ_10_10"]
+  - case_id: "CASE-p007-fig1"
+    image: "knowledge/cases/CASE-p007-fig1.png"
+    annotation: "knowledge/cases/CASE-p007-fig1.md"
+    page: 7
+    tags: ["2B_REVERSAL", "MULTI_BAR_REVERSAL", "DOUBLE_BOTTOM", "NQ_10_13"]
+  - case_id: "CASE-p007-fig2"
+    image: "knowledge/cases/CASE-p007-fig2.png"
+    annotation: "knowledge/cases/CASE-p007-fig2.md"
+    page: 7
+    tags: ["TIGHT_TRADING_RANGE", "TTR_LOW_ROOM_TRAP", "QQQ_10_14"]
+  - case_id: "CASE-p009-fig1"
+    image: "knowledge/cases/CASE-p009-fig1.png"
+    annotation: "knowledge/cases/CASE-p009-fig1.md"
+    page: 9
+    tags: ["IMPLIED_PULLBACK_BULL", "5MIN_VS_1MIN", "MTF_PULLBACK"]
+  - case_id: "CASE-p009-fig2"
+    image: "knowledge/cases/CASE-p009-fig2.png"
+    annotation: "knowledge/cases/CASE-p009-fig2.md"
+    page: 9
+    tags: ["IMPLIED_PULLBACK_BEAR", "BEAR_DOJI", "5MIN_VS_1MIN", "MTF_PULLBACK"]
+  - case_id: "CASE-p010-fig1"
+    image: "knowledge/cases/CASE-p010-fig1.png"
+    annotation: "knowledge/cases/CASE-p010-fig1.md"
+    page: 10
+    tags: ["BAR_COUNTING_3_VIEWS", "H1_H2_H3", "LEGS_DOWN", "NESTED_PB"]
+  - case_id: "CASE-p011-fig1"
+    image: "knowledge/cases/CASE-p011-fig1.png"
+    annotation: "knowledge/cases/CASE-p011-fig1.md"
+    page: 11
+    tags: ["DOUBLE_TOP_MTR", "LARGE_L2", "QQQ_9_29"]
+  - case_id: "CASE-p013-fig1"
+    image: "knowledge/cases/CASE-p013-fig1.png"
+    annotation: "knowledge/cases/CASE-p013-fig1.md"
+    page: 13
+    tags: ["BUILDING_SELLING_PRESSURE", "CLOSE_BELOW_40_BARS", "BEAR_BO_IN_TR"]
+  - case_id: "CASE-p013-fig2"
+    image: "knowledge/cases/CASE-p013-fig2.png"
+    annotation: "knowledge/cases/CASE-p013-fig2.md"
+    page: 13
+    tags: ["BUILDING_BUYING_PRESSURE", "UNFILLED_GAP", "BULL_BO_IN_TR", "NQ_10_20"]
+  - case_id: "CASE-p014-fig1"
+    image: "knowledge/cases/CASE-p014-fig1.png"
+    annotation: "knowledge/cases/CASE-p014-fig1.md"
+    page: 14
+    tags: ["TRADITIONAL_GAP_UP", "UNFILLED_GAP", "AAPL_10_20"]
+  - case_id: "CASE-p015-fig1"
+    image: "knowledge/cases/CASE-p015-fig1.png"
+    annotation: "knowledge/cases/CASE-p015-fig1.md"
+    page: 15
+    tags: ["BREAKAWAY_GAP_BEAR", "CLOSE_BELOW_TRENDLINE", "BIG_BAR_BIG_GAP"]
+  - case_id: "CASE-p015-fig2"
+    image: "knowledge/cases/CASE-p015-fig2.png"
+    annotation: "knowledge/cases/CASE-p015-fig2.md"
+    page: 15
+    tags: ["MEASURING_GAP", "EXHAUSTION_GAP_3BAR_FILL", "MM_TARGET", "NQ_9_23"]
+  - case_id: "CASE-p016-fig1"
+    image: "knowledge/cases/CASE-p016-fig1.png"
+    annotation: "knowledge/cases/CASE-p016-fig1.md"
+    page: 16
+    tags: ["MAG_20_BULL_TREND", "DT_WEDGE_TOP", "MTR_BEAR", "SPY_10_20"]
+  - case_id: "CASE-p016-fig2"
+    image: "knowledge/cases/CASE-p016-fig2.png"
+    annotation: "knowledge/cases/CASE-p016-fig2.md"
+    page: 16
+    tags: ["MAG_20_BEAR_TREND", "BOTTOM_REVERSAL", "SPY_10_22"]
+  - case_id: "CASE-p017-fig1"
+    image: "knowledge/cases/CASE-p017-fig1.png"
+    annotation: "knowledge/cases/CASE-p017-fig1.md"
+    page: 17
+    tags: ["EXHAUSTION_GAP_BULL", "BAD_FT_BEAR_BAR", "QQQ_10_9"]
+  - case_id: "CASE-p020-fig1"
+    image: "knowledge/cases/CASE-p020-fig1.png"
+    annotation: "knowledge/cases/CASE-p020-fig1.md"
+    page: 20
+    tags: ["EMA_GAP", "WEDGE_BOTTOM", "SELL_CLIMAX_20BAR_MAX", "EXHAUSTION_GAP_FILL", "META_10_22"]
+  - case_id: "CASE-p020-fig2"
+    image: "knowledge/cases/CASE-p020-fig2.png"
+    annotation: "knowledge/cases/CASE-p020-fig2.md"
+    page: 20
+    tags: ["PULLBACK_ABOVE_BO_HIGH", "GAP_UNFILLED", "NQ_10_27"]
+  - case_id: "CASE-p021-fig1"
+    image: "knowledge/cases/CASE-p021-fig1.png"
+    annotation: "knowledge/cases/CASE-p021-fig1.md"
+    page: 21
+    tags: ["BO_PB_GAP_OPEN", "SMALL_PULLBACK_TREND", "AMD_10_22"]
+  - case_id: "CASE-p022-fig1"
+    image: "knowledge/cases/CASE-p022-fig1.png"
+    annotation: "knowledge/cases/CASE-p022-fig1.md"
+    page: 22
+    tags: ["BREAKOUT_SPIKE_BULL", "ALWAYS_IN_LONG", "WIDE_STOP_RISK", "QCOM_10_27"]
+  - case_id: "CASE-p022-fig2"
+    image: "knowledge/cases/CASE-p022-fig2.png"
+    annotation: "knowledge/cases/CASE-p022-fig2.md"
+    page: 22
+    tags: ["TIGHT_BULL_CHANNEL", "PULLBACK_1_TO_3_BARS", "SWING_HOLD"]
+  - case_id: "CASE-p025-fig1"
+    image: "knowledge/cases/CASE-p025-fig1.png"
+    annotation: "knowledge/cases/CASE-p025-fig1.md"
+    page: 25
+    tags: ["TR_INSIDE_BREAKOUT", "BEAR_FLAG_CONTINUATION", "NQ_11_1"]
+  - case_id: "CASE-p026-fig1"
+    image: "knowledge/cases/CASE-p026-fig1.png"
+    annotation: "knowledge/cases/CASE-p026-fig1.md"
+    page: 26
+    tags: ["FULL_DAY_MARKET_CYCLE", "BROAD_CHANNEL", "TRADING_RANGE", "TIGHT_CHANNEL", "BINARY_DECISION", "NQ_11_1"]
+  - case_id: "CASE-p028-fig1"
+    image: "knowledge/cases/CASE-p028-fig1.png"
+    annotation: "knowledge/cases/CASE-p028-fig1.md"
+    page: 28
+    tags: ["WEDGE_BEAR_FLAG", "MICRO_DOUBLE_TOP", "AIS_CONTINUATION", "AMZN_10_28"]
+  - case_id: "CASE-p028-fig2"
+    image: "knowledge/cases/CASE-p028-fig2.png"
+    annotation: "knowledge/cases/CASE-p028-fig2.md"
+    page: 28
+    tags: ["SECOND_LEG_DOWN", "MICRO_DOUBLE_BOTTOM", "H2_ENTRY", "GOOD_FT", "MU_10_31"]
+  - case_id: "CASE-p028-fig3"
+    image: "knowledge/cases/CASE-p028-fig3.png"
+    annotation: "knowledge/cases/CASE-p028-fig3.md"
+    page: 28
+    tags: ["FAILED_BULL_REVERSAL", "BAD_FT_BEAR_BARS", "IMMEDIATE_EXIT", "MSFT_10_31"]
+  - case_id: "CASE-p029-fig1"
+    image: "knowledge/cases/CASE-p029-fig1.png"
+    annotation: "knowledge/cases/CASE-p029-fig1.md"
+    page: 29
+    tags: ["AIL_BREAKOUT", "DOUBLE_TOP", "LARGE_WEDGE_TOP", "MSFT_10_17"]
+  - case_id: "CASE-p029-fig2"
+    image: "knowledge/cases/CASE-p029-fig2.png"
+    annotation: "knowledge/cases/CASE-p029-fig2.md"
+    page: 29
+    tags: ["AIS_TRAILING_STOP", "STEP_DOWN_BREAKOUT", "DB_FINAL_FLAG_WARNING", "NQ_11_6"]
+  - case_id: "CASE-p031-fig1"
+    image: "knowledge/cases/CASE-p031-fig1.png"
+    annotation: "knowledge/cases/CASE-p031-fig1.md"
+    page: 31
+    tags: ["LOWER_HIGHS_BEAR_TREND", "FIVE_STEP_LH", "ES_5MIN"]
+  - case_id: "CASE-p032-fig1"
+    image: "knowledge/cases/CASE-p032-fig1.png"
+    annotation: "knowledge/cases/CASE-p032-fig1.md"
+    page: 32
+    tags: ["NARROW_TO_BROAD_REVERSAL", "HIGHER_LOW_RETEST_START", "NQ_11_7"]
+  - case_id: "CASE-p032-fig2"
+    image: "knowledge/cases/CASE-p032-fig2.png"
+    annotation: "knowledge/cases/CASE-p032-fig2.md"
+    page: 32
+    tags: ["DOUBLE_BOTTOM_BREAKOUT", "RAISE_STOP_MAJOR_LOW", "HOOD_11_7"]
+  - case_id: "CASE-p034-fig1"
+    image: "knowledge/cases/CASE-p034-fig1.png"
+    annotation: "knowledge/cases/CASE-p034-fig1.md"
+    page: 34
+    tags: ["TIGHT_BEAR_CHANNEL_EARLY", "BEAR_CHANNEL_BULL_FLAG_75PCT", "QQQ_11_7"]
+  - case_id: "CASE-p036-fig1"
+    image: "knowledge/cases/CASE-p036-fig1.png"
+    annotation: "knowledge/cases/CASE-p036-fig1.md"
+    page: 36
+    tags: ["MTF_HIGHER_TIMEFRAME_15MIN", "CLEAN_FIRST_PB", "NQ_11_14"]
+  - case_id: "CASE-p036-fig2"
+    image: "knowledge/cases/CASE-p036-fig2.png"
+    annotation: "knowledge/cases/CASE-p036-fig2.md"
+    page: 36
+    tags: ["MTF_LOWER_TIMEFRAME_5MIN", "SHORT_TR_NOISE", "NQ_11_14"]
+  - case_id: "CASE-p037-fig1"
+    image: "knowledge/cases/CASE-p037-fig1.png"
+    annotation: "knowledge/cases/CASE-p037-fig1.md"
+    page: 37
+    tags: ["DOUBLE_BOTTOM_BREAKOUT", "BULL_CONTROL_RESTORED"]
+  - case_id: "CASE-p037-fig2"
+    image: "knowledge/cases/CASE-p037-fig2.png"
+    annotation: "knowledge/cases/CASE-p037-fig2.md"
+    page: 37
+    tags: ["EMA20_BREAKOUT_BULL", "CLOSE_ABOVE_EMA20"]
+  - case_id: "CASE-p037-fig3"
+    image: "knowledge/cases/CASE-p037-fig3.png"
+    annotation: "knowledge/cases/CASE-p037-fig3.md"
+    page: 37
+    tags: ["TRENDLINE_BREAKOUT_BULL", "EMA20_BREAKOUT_BULL"]
+  - case_id: "CASE-p037-fig4"
+    image: "knowledge/cases/CASE-p037-fig4.png"
+    annotation: "knowledge/cases/CASE-p037-fig4.md"
+    page: 37
+    tags: ["FAILED_REVERSAL_STRENGTH_COMPARE", "BULL_DOMINANCE", "NQ_11_14"]
+  - case_id: "CASE-p038-fig1"
+    image: "knowledge/cases/CASE-p038-fig1.png"
+    annotation: "knowledge/cases/CASE-p038-fig1.md"
+    page: 38
+    tags: ["SUPPORT_ZONE_BREAKDOWN", "BULL_STOPS_TRIGGERED", "SELL_OFF", "NQ_11_17"]
+  - case_id: "CASE-p039-fig1"
+    image: "knowledge/cases/CASE-p039-fig1.png"
+    annotation: "knowledge/cases/CASE-p039-fig1.md"
+    page: 39
+    tags: ["REPEATED_FAILED_EMA20_BO", "BEAR_TREND_CONTINUATION", "NQ_11_13"]
+  - case_id: "CASE-p040-fig1"
+    image: "knowledge/cases/CASE-p040-fig1.png"
+    annotation: "knowledge/cases/CASE-p040-fig1.md"
+    page: 40
+    tags: ["DEEP_PB_LOWER_HIGH", "WAIT_FOR_FT", "SHORT_ENTRY", "NQ_11_17"]
+  - case_id: "CASE-p042-fig1"
+    image: "knowledge/cases/CASE-p042-fig1.png"
+    annotation: "knowledge/cases/CASE-p042-fig1.md"
+    page: 42
+    tags: ["WEAK_BREAKOUT", "LACK_OF_CONTINUITY", "DEEP_PB_50PCT", "NQ_12_2"]
+  - case_id: "CASE-p043-fig1"
+    image: "knowledge/cases/CASE-p043-fig1.png"
+    annotation: "knowledge/cases/CASE-p043-fig1.md"
+    page: 43
+    tags: ["FOUR_SURPRISE_BAR_TYPES", "GIVE_UP_BAR", "BO_BAR_MM", "EXHAUSTION_BAR", "REVERSAL_BAR"]
+  - case_id: "CASE-p043-fig2"
+    image: "knowledge/cases/CASE-p043-fig2.png"
+    annotation: "knowledge/cases/CASE-p043-fig2.md"
+    page: 43
+    tags: ["SURPRISE_BAR_BEAR", "CONTINUATION_60_70PCT"]
+  - case_id: "CASE-p047-fig1"
+    image: "knowledge/cases/CASE-p047-fig1.png"
+    annotation: "knowledge/cases/CASE-p047-fig1.md"
+    page: 47
+    tags: ["PARALLEL_CHANNEL_DRAWING", "TWO_POINTS_COPY", "BTCUSD_12_14"]
+  - case_id: "CASE-p048-fig1"
+    image: "knowledge/cases/CASE-p048-fig1.png"
+    annotation: "knowledge/cases/CASE-p048-fig1.md"
+    page: 48
+    tags: ["DELETE_INVALID_LINES", "CHANNEL_REVERSAL_CONFIRM", "BTCUSD_12_14"]
+  - case_id: "CASE-p049-fig1"
+    image: "knowledge/cases/CASE-p049-fig1.png"
+    annotation: "knowledge/cases/CASE-p049-fig1.md"
+    page: 49
+    tags: ["NEW_TREND_EARLY_BIRTH", "HL_AS_NEW_BEAR_START", "ES_12_12"]
+  - case_id: "CASE-p050-fig1"
+    image: "knowledge/cases/CASE-p050-fig1.png"
+    annotation: "knowledge/cases/CASE-p050-fig1.md"
+    page: 50
+    tags: ["WEDGE_BULL_FLAG_LAST_GASP", "NARROW_TO_BROAD_DEGRADATION", "ES_12_11_12"]
+  - case_id: "CASE-p050-fig2"
+    image: "knowledge/cases/CASE-p050-fig2.png"
+    annotation: "knowledge/cases/CASE-p050-fig2.md"
+    page: 50
+    tags: ["LAST_LH_FIRST_BULL_HIGH", "HIGHER_LOW_REVERSAL", "ES_12_12"]
+  - case_id: "CASE-p051-fig1"
+    image: "knowledge/cases/CASE-p051-fig1.png"
+    annotation: "knowledge/cases/CASE-p051-fig1.md"
+    page: 51
+    tags: ["WEDGE_BULL_FLAG_CONTINUATION", "NO_CONSECUTIVE_BEAR_BARS", "GC_12_12"]
+  - case_id: "CASE-p051-fig2"
+    image: "knowledge/cases/CASE-p051-fig2.png"
+    annotation: "knowledge/cases/CASE-p051-fig2.md"
+    page: 51
+    tags: ["DESCENDING_WEDGE_THIRD_PUSH", "TRENDLINE_BREAKOUT_BULL", "META_12_12"]
+  - case_id: "CASE-p052-fig1"
+    image: "knowledge/cases/CASE-p052-fig1.png"
+    annotation: "knowledge/cases/CASE-p052-fig1.md"
+    page: 52
+    tags: ["TIGHT_BULL_CHANNEL", "PULLBACK_1_TO_3_BARS", "SPX_12_3"]
+  - case_id: "CASE-p052-fig2"
+    image: "knowledge/cases/CASE-p052-fig2.png"
+    annotation: "knowledge/cases/CASE-p052-fig2.md"
+    page: 52
+    tags: ["BROAD_BULL_CHANNEL", "DEEP_PB_OVER_50PCT", "SPX_11_18"]
+  - case_id: "CASE-p053-fig1"
+    image: "knowledge/cases/CASE-p053-fig1.png"
+    annotation: "knowledge/cases/CASE-p053-fig1.md"
+    page: 53
+    tags: ["TIGHT_BEAR_CHANNEL", "ONLY_SHORT", "SPX_12_8"]
+  - case_id: "CASE-p054-fig1"
+    image: "knowledge/cases/CASE-p054-fig1.png"
+    annotation: "knowledge/cases/CASE-p054-fig1.md"
+    page: 54
+    tags: ["BROAD_BEAR_CHANNEL", "HIGH_OVERLAP_TWO_WAY", "SPX_9_10"]
+  - case_id: "CASE-p054-fig2"
+    image: "knowledge/cases/CASE-p054-fig2.png"
+    annotation: "knowledge/cases/CASE-p054-fig2.md"
+    page: 54
+    tags: ["CHANNEL_NARROWING_DEFAULT_TIGHT", "UNCERTAIN_CHANNEL_RULE", "QQQ_12_12_16"]
+  - case_id: "CASE-p055-fig1"
+    image: "knowledge/cases/CASE-p055-fig1.png"
+    annotation: "knowledge/cases/CASE-p055-fig1.md"
+    page: 55
+    tags: ["NESTED_SPIKE_PB_CHANNEL_TR", "MARKET_CYCLE_NESTING", "QQQ_12_12_16"]
+  - case_id: "CASE-p056-fig1"
+    image: "knowledge/cases/CASE-p056-fig1.png"
+    annotation: "knowledge/cases/CASE-p056-fig1.md"
+    page: 56
+    tags: ["CHANNEL_TOP_FAILED_BO", "GIVE_UP_BARS_4_BEAR", "ES_12_22"]
+  - case_id: "CASE-p056-fig2"
+    image: "knowledge/cases/CASE-p056-fig2.png"
+    annotation: "knowledge/cases/CASE-p056-fig2.md"
+    page: 56
+    tags: ["CHANNEL_BOTTOM_FAILED_BO", "WEDGE_BOTTOM_BUY", "ES_12_26"]
+  - case_id: "CASE-p057-fig1"
+    image: "knowledge/cases/CASE-p057-fig1.png"
+    annotation: "knowledge/cases/CASE-p057-fig1.md"
+    page: 57
+    tags: ["MICRO_CHANNEL_BEAR_BULL", "SINGLE_TRENDLINE", "TTR_MIDDLE", "FIRST_BREAK_CONTINUATION", "QQQ_5MIN"]
+  - case_id: "CASE-p058-fig1"
+    image: "knowledge/cases/CASE-p058-fig1.png"
+    annotation: "knowledge/cases/CASE-p058-fig1.md"
+    page: 58
+    tags: ["SECOND_LEG_TRAP", "CHANNEL_TOP_75PCT_FAIL", "MICRO_DOUBLE_TOP", "AUTHOR_POSTMORTEM", "ES_1_6"]
+  - case_id: "CASE-p059-fig1"
+    image: "knowledge/cases/CASE-p059-fig1.png"
+    annotation: "knowledge/cases/CASE-p059-fig1.md"
+    page: 59
+    tags: ["BEAR_CHANNEL_TOP_FBO", "SUPPORT_FAILURE", "BLSHS", "GC_1_13"]
+  - case_id: "CASE-p061-fig1"
+    image: "knowledge/cases/CASE-p061-fig1.png"
+    annotation: "knowledge/cases/CASE-p061-fig1.md"
+    page: 61
+    tags: ["BUYING_CLIMAX_LATE", "HH_DOUBLE_TOP", "BULL_TRAP_REVERSAL_BAR", "ES_1_16"]
+  - case_id: "CASE-p065-fig1"
+    image: "knowledge/cases/CASE-p065-fig1.png"
+    annotation: "knowledge/cases/CASE-p065-fig1.md"
+    page: 65
+    tags: ["MINOR_REVERSAL_4_5_BARS", "SMALL_DT_BEAR_FLAG", "MES_1_22"]
+  - case_id: "CASE-p065-fig2"
+    image: "knowledge/cases/CASE-p065-fig2.png"
+    annotation: "knowledge/cases/CASE-p065-fig2.md"
+    page: 65
+    tags: ["MAJOR_REVERSAL_10_15_BARS", "HL_DOUBLE_BOTTOM", "MES_1_21"]
+  - case_id: "CASE-p066-fig1"
+    image: "knowledge/cases/CASE-p066-fig1.png"
+    annotation: "knowledge/cases/CASE-p066-fig1.md"
+    page: 66
+    tags: ["WEDGE_BOTTOM", "20_BAR_TR", "HL_DB_2TO1_RR", "ES_1_14"]
+  - case_id: "CASE-p067-fig1"
+    image: "knowledge/cases/CASE-p067-fig1.png"
+    annotation: "knowledge/cases/CASE-p067-fig1.md"
+    page: 67
+    tags: ["SKIP_FIRST_TL_BREAK", "TEN_BARS_BELOW_TL", "LH_2B_MTR", "ES_1_23"]
+  - case_id: "CASE-p067-fig2"
+    image: "knowledge/cases/CASE-p067-fig2.png"
+    annotation: "knowledge/cases/CASE-p067-fig2.md"
+    page: 67
+    tags: ["TR_BREAKOUT_BULL", "MM_AB_EQ_CD", "THREE_LEGS_UP", "ES_1_14"]
+  - case_id: "CASE-p069-fig1"
+    image: "knowledge/cases/CASE-p069-fig1.png"
+    annotation: "knowledge/cases/CASE-p069-fig1.md"
+    page: 69
+    tags: ["ENDLESS_PULLBACK_20BARS", "PARABOLIC_WEDGE_TOP", "MM_BEAR_BO", "ES_1_7"]
+  - case_id: "CASE-p074-fig1"
+    image: "knowledge/cases/CASE-p074-fig1.png"
+    annotation: "knowledge/cases/CASE-p074-fig1.md"
+    page: 74
+    tags: ["MICRO_WEDGE_TOP", "LH_SECOND_LEG_DOWN", "ES_11_4"]
+  - case_id: "CASE-p075-fig1"
+    image: "knowledge/cases/CASE-p075-fig1.png"
+    annotation: "knowledge/cases/CASE-p075-fig1.md"
+    page: 75
+    tags: ["LH_MTR_BEAR", "TL_BREAK_RETEST_HIGH", "ES_1_22"]
+  - case_id: "CASE-p075-fig2"
+    image: "knowledge/cases/CASE-p075-fig2.png"
+    annotation: "knowledge/cases/CASE-p075-fig2.md"
+    page: 75
+    tags: ["HL_MTR_BULL", "CHANNEL_BREAK_HL", "ES_11_7"]
+  - case_id: "CASE-p076-fig1"
+    image: "knowledge/cases/CASE-p076-fig1.png"
+    annotation: "knowledge/cases/CASE-p076-fig1.md"
+    page: 76
+    tags: ["CONVERGING_TRIANGLE_FF", "WEDGE_BOTTOM_HL_DB", "ES_1_6"]
+  - case_id: "CASE-p076-fig2"
+    image: "knowledge/cases/CASE-p076-fig2.png"
+    annotation: "knowledge/cases/CASE-p076-fig2.md"
+    page: 76
+    tags: ["LL_MTR_WEDGE_BOTTOM", "BEAR_TRAP", "TBTL_TWO_LEGS_UP", "YM_1_16"]
+  - case_id: "CASE-p078-fig1"
+    image: "knowledge/cases/CASE-p078-fig1.png"
+    annotation: "knowledge/cases/CASE-p078-fig1.md"
+    page: 78
+    tags: ["HH_MTR_TWO_LEGS", "LH_MTR_ONE_LEG", "WEDGE_TOP_FF", "NQ_1_7"]
+  - case_id: "CASE-p079-fig1"
+    image: "knowledge/cases/CASE-p079-fig1.png"
+    annotation: "knowledge/cases/CASE-p079-fig1.md"
+    page: 79
+    tags: ["WEDGE_TOP_MTR", "OVER_20BAR_TR_LH", "AIS_BREAKDOWN", "ES_1_26"]
+  - case_id: "CASE-p080-fig1"
+    image: "knowledge/cases/CASE-p080-fig1.png"
+    annotation: "knowledge/cases/CASE-p080-fig1.md"
+    page: 80
+    tags: ["TL_BREAK_BUILD_PRESSURE", "FIVE_TO_TEN_BARS_SELL", "ES_1_27"]
+  - case_id: "CASE-p082-fig1"
+    image: "knowledge/cases/CASE-p082-fig1.png"
+    annotation: "knowledge/cases/CASE-p082-fig1.md"
+    page: 82
+    tags: ["TR_BULL_BO_BAD_FT", "CONSECUTIVE_BEAR_BREAKDOWN", "ES_1_30"]
+  - case_id: "CASE-p084-fig1"
+    image: "knowledge/cases/CASE-p084-fig1.png"
+    annotation: "knowledge/cases/CASE-p084-fig1.md"
+    page: 84
+    tags: ["FAILED_LH_MTR", "INSTITUTIONS_2_FAILURES", "RETEST_PRIOR_HIGH", "MES_1_22_23"]
+  - case_id: "CASE-p084-fig2"
+    image: "knowledge/cases/CASE-p084-fig2.png"
+    annotation: "knowledge/cases/CASE-p084-fig2.md"
+    page: 84
+    tags: ["WEDGE_BOTTOM_LL_MTR", "ONE_IN_THREE_SWING_2MM", "MES_1_30"]
+  - case_id: "CASE-p085-fig1"
+    image: "knowledge/cases/CASE-p085-fig1.png"
+    annotation: "knowledge/cases/CASE-p085-fig1.md"
+    page: 85
+    tags: ["WEDGE_TOP_HH_MTR", "LH_MTR_2ND_ENTRY_3MM", "MES_1_30"]
+  - case_id: "CASE-p086-fig1"
+    image: "knowledge/cases/CASE-p086-fig1.png"
+    annotation: "knowledge/cases/CASE-p086-fig1.md"
+    page: 86
+    tags: ["FIRST_TL_BREAK_OVERLAP", "EMA_GAP_LH_DT", "MES_1_26"]
+  - case_id: "CASE-p086-fig2"
+    image: "knowledge/cases/CASE-p086-fig2.png"
+    annotation: "knowledge/cases/CASE-p086-fig2.md"
+    page: 86
+    tags: ["PRIOR_LOW_BIG_BULL_TEST", "LH_MTR_TR_BREAKDOWN", "MES_1_23"]
+  - case_id: "CASE-p087-fig1"
+    image: "knowledge/cases/CASE-p087-fig1.png"
+    annotation: "knowledge/cases/CASE-p087-fig1.md"
+    page: 87
+    tags: ["PARABOLIC_WEDGE_K30_SCALP", "K50_BLSHS", "K67_K51_HL_MTR", "MES_1_14"]
+  - case_id: "CASE-p087-fig2"
+    image: "knowledge/cases/CASE-p087-fig2.png"
+    annotation: "knowledge/cases/CASE-p087-fig2.md"
+    page: 87
+    tags: ["FIRST_BREAK_MDT_MTR_TRAP", "TR_50_50_MORE_BEARS", "ES_1_23"]
+  - case_id: "CASE-p088-fig1"
+    image: "knowledge/cases/CASE-p088-fig1.png"
+    annotation: "knowledge/cases/CASE-p088-fig1.md"
+    page: 88
+    tags: ["FAILED_LH_INSIDE_BAR_SHORT", "EXIT_BE_SMALL_LOSS", "MES_2_2"]
+  - case_id: "CASE-p088-fig2"
+    image: "knowledge/cases/CASE-p088-fig2.png"
+    annotation: "knowledge/cases/CASE-p088-fig2.md"
+    page: 88
+    tags: ["LTF_DT_PLUS_HTF_LH", "WEDGE_TOP_MTR", "MES_1_5"]
+  - case_id: "CASE-p090-fig1"
+    image: "knowledge/cases/CASE-p090-fig1.png"
+    annotation: "knowledge/cases/CASE-p090-fig1.md"
+    page: 90
+    tags: ["MAG_EMA_GAP_BAR", "OVER_30BAR_TR", "FINAL_LEG_FAIL_HH_MTR", "MES_2_2"]
+  - case_id: "CASE-p092-fig1"
+    image: "knowledge/cases/CASE-p092-fig1.png"
+    annotation: "knowledge/cases/CASE-p092-fig1.md"
+    page: 92
+    tags: ["TRUNCATED_WEDGE_TOP", "K54_EMA_GAP", "K60_LH_MTR_60PCT_2MM", "MES_1_22"]
+  - case_id: "CASE-p093-fig1"
+    image: "knowledge/cases/CASE-p093-fig1.png"
+    annotation: "knowledge/cases/CASE-p093-fig1.md"
+    page: 93
+    tags: ["K60_K61_STC", "K62_BREAK_NEW_TL", "FIVE_POINT_MTR_CONFIRM", "MES_1_22"]
+  - case_id: "CASE-p094-fig1"
+    image: "knowledge/cases/CASE-p094-fig1.png"
+    annotation: "knowledge/cases/CASE-p094-fig1.md"
+    page: 94
+    tags: ["PB_50PCT_EMA20_REJECT", "K19_BEAR_TREND_BAR", "AUTHOR_EMOTIONAL_POSTMORTEM", "MES_2_3"]
+  - case_id: "CASE-p095-fig1"
+    image: "knowledge/cases/CASE-p095-fig1.png"
+    annotation: "knowledge/cases/CASE-p095-fig1.md"
+    page: 95
+    tags: ["K6_CLOSE_RESISTANCE", "K7_K19_LH_DT", "FAILED_EMA_BREAK", "MES_2_3"]
+  - case_id: "CASE-p095-fig2"
+    image: "knowledge/cases/CASE-p095-fig2.png"
+    annotation: "knowledge/cases/CASE-p095-fig2.md"
+    page: 95
+    tags: ["TOP_EMA_GAP_REVERSAL", "MINUS_5MM_SELLOFF", "MES_2_2_2_3"]
+  - case_id: "CASE-p096-fig1"
+    image: "knowledge/cases/CASE-p096-fig1.png"
+    annotation: "knowledge/cases/CASE-p096-fig1.md"
+    page: 96
+    tags: ["BEAR_ACCUMULATION_AT_EMA", "CONSECUTIVE_CLOSES_BELOW_EMA", "MES_1_22"]
+  - case_id: "CASE-p098-fig1"
+    image: "knowledge/cases/CASE-p098-fig1.png"
+    annotation: "knowledge/cases/CASE-p098-fig1.md"
+    page: 98
+    tags: ["BOTTOM_MTR_K57_BO", "TL_POLARITY_FLIP_SUPPORT", "SECOND_REVERSAL_K67", "ES_2_3"]
+  - case_id: "CASE-p100-fig1"
+    image: "knowledge/cases/CASE-p100-fig1.png"
+    annotation: "knowledge/cases/CASE-p100-fig1.md"
+    page: 100
+    tags: ["HEAD_AND_SHOULDERS_TOP", "HH_PLUS_LH_MTR", "RIGHT_SHOULDER_DT", "ES_1_5"]
+  - case_id: "CASE-p100-fig2"
+    image: "knowledge/cases/CASE-p100-fig2.png"
+    annotation: "knowledge/cases/CASE-p100-fig2.md"
+    page: 100
+    tags: ["HEAD_AND_SHOULDERS_BOTTOM", "LL_PLUS_HL_MTR", "EMA_RIGHT_SHOULDER_BULL", "ES_1_22_23"]
+  - case_id: "CASE-p101-fig1"
+    image: "knowledge/cases/CASE-p101-fig1.png"
+    annotation: "knowledge/cases/CASE-p101-fig1.md"
+    page: 101
+    tags: ["NESTED_HEAD_AND_SHOULDERS", "MULTI_DAY_TOP", "ES_1_27_28"]
+  - case_id: "CASE-p102-fig1"
+    image: "knowledge/cases/CASE-p102-fig1.png"
+    annotation: "knowledge/cases/CASE-p102-fig1.md"
+    page: 102
+    tags: ["FAILED_MTR_TOP", "FBO_PRE_HIGH", "STRONG_BREAK_RIGHT_SHOULDER", "NQ_2_4_6"]
+  - case_id: "CASE-p103-fig1"
+    image: "knowledge/cases/CASE-p103-fig1.png"
+    annotation: "knowledge/cases/CASE-p103-fig1.md"
+    page: 103
+    tags: ["FAILED_HL_MTR_FIRST", "DB_MTR_RESTART_CONFIRM", "ES_1_30_2_3"]
+  - case_id: "CASE-p103-fig2"
+    image: "knowledge/cases/CASE-p103-fig2.png"
+    annotation: "knowledge/cases/CASE-p103-fig2.md"
+    page: 103
+    tags: ["FAILED_MICRO_HS_BOTTOM", "BAD_FT_BULL_BEAR_2ND_ENTRY", "ES_1_30_2_3"]
+  - case_id: "CASE-p104-fig1"
+    image: "knowledge/cases/CASE-p104-fig1.png"
+    annotation: "knowledge/cases/CASE-p104-fig1.md"
+    page: 104
+    tags: ["FINAL_FLAG_TR", "OVER_20BAR_CLIMAX", "TRUNCATED_WEDGE_HH_LH_DT", "ES_1_22"]
+  - case_id: "CASE-p105-fig1"
+    image: "knowledge/cases/CASE-p105-fig1.png"
+    annotation: "knowledge/cases/CASE-p105-fig1.md"
+    page: 105
+    tags: ["AWAY_FROM_EMA_20_BARS", "MM_SR_LEVELS", "FIRST_EMA_TOUCH_FAIL", "ES_10_9"]
+  - case_id: "CASE-p107-fig1"
+    image: "knowledge/cases/CASE-p107-fig1.png"
+    annotation: "knowledge/cases/CASE-p107-fig1.md"
+    page: 107
+    tags: ["SMALL_WEDGE_BEAR_FLAG", "DOWNTREND_RESUMPTION", "ES_2_3"]
+  - case_id: "CASE-p107-fig2"
+    image: "knowledge/cases/CASE-p107-fig2.png"
+    annotation: "knowledge/cases/CASE-p107-fig2.md"
+    page: 107
+    tags: ["WEDGE_TOP_CLIMAX", "BREAK_LOWER_TL_SWING", "ES_2_5"]
+  - case_id: "CASE-p108-fig1"
+    image: "knowledge/cases/CASE-p108-fig1.png"
+    annotation: "knowledge/cases/CASE-p108-fig1.md"
+    page: 108
+    tags: ["WEDGE_BOTTOM_OVERLAP_RULE", "LL_MDB_MTR", "TEST_CHANNEL_ORIGIN", "ES_2_26"]
+  - case_id: "CASE-p110-fig1"
+    image: "knowledge/cases/CASE-p110-fig1.png"
+    annotation: "knowledge/cases/CASE-p110-fig1.md"
+    page: 110
+    tags: ["BAD_WEDGE_OPEN_GAPS", "TIGHT_BEAR_CONTINUATION", "ES_2_23"]
+  - case_id: "CASE-p110-fig2"
+    image: "knowledge/cases/CASE-p110-fig2.png"
+    annotation: "knowledge/cases/CASE-p110-fig2.md"
+    page: 110
+    tags: ["EARLY_TRANSITION_WEDGE_BULL_FLAG", "BUY_ABOVE_BULL_BAR", "ES_2_26_2MIN"]
+  - case_id: "CASE-p111-fig1"
+    image: "knowledge/cases/CASE-p111-fig1.png"
+    annotation: "knowledge/cases/CASE-p111-fig1.md"
+    page: 111
+    tags: ["EARLY_TRANSITION_WEDGE_BEAR_FLAG", "THIRD_PUSH_CHANNEL_RESISTANCE", "ES_2_23_24"]
+  - case_id: "CASE-p113-fig1"
+    image: "knowledge/cases/CASE-p113-fig1.png"
+    annotation: "knowledge/cases/CASE-p113-fig1.md"
+    page: 113
+    tags: ["IMPERFECT_DT_K24_K29", "K30_GIVE_UP_BAR", "ES_3_24"]
+  - case_id: "CASE-p114-fig1"
+    image: "knowledge/cases/CASE-p114-fig1.png"
+    annotation: "knowledge/cases/CASE-p114-fig1.md"
+    page: 114
+    tags: ["BAD_BEAR_FT_K6_K11", "HIGHER_LOW_DB_BULL_FLAG", "ES_4_16"]
+  - case_id: "CASE-p115-fig1"
+    image: "knowledge/cases/CASE-p115-fig1.png"
+    annotation: "knowledge/cases/CASE-p115-fig1.md"
+    page: 115
+    tags: ["FAILED_DOUBLE_TOP_FDT", "K24_RETEST_MM_UP", "ES_4_9"]
+  - case_id: "CASE-p115-fig2"
+    image: "knowledge/cases/CASE-p115-fig2.png"
+    annotation: "knowledge/cases/CASE-p115-fig2.md"
+    page: 115
+    tags: ["FAILED_DOUBLE_BOTTOM_FDB", "WEAK_BOUNCE_MM_DOWN", "ES_2_18"]
+  - case_id: "CASE-p116-fig1"
+    image: "knowledge/cases/CASE-p116-fig1.png"
+    annotation: "knowledge/cases/CASE-p116-fig1.md"
+    page: 116
+    tags: ["FBO_HH_DT_MTR", "K69_MAJOR_LOW_NECKLINE_ADD_SHORT", "ES_2_12"]
+  - case_id: "CASE-p117-fig1"
+    image: "knowledge/cases/CASE-p117-fig1.png"
+    annotation: "knowledge/cases/CASE-p117-fig1.md"
+    page: 117
+    tags: ["NECKLINE_BREAK_RETEST_SHORT", "PATTERN_HEIGHT_MM_DOWN", "ES_3_26"]
+  - case_id: "CASE-p117-fig2"
+    image: "knowledge/cases/CASE-p117-fig2.png"
+    annotation: "knowledge/cases/CASE-p117-fig2.md"
+    page: 117
+    tags: ["MINI_HS_DB_NECKLINE_BO", "PATTERN_HEIGHT_MM_UP", "ES_4_9"]
+  - case_id: "CASE-p118-fig1"
+    image: "knowledge/cases/CASE-p118-fig1.png"
+    annotation: "knowledge/cases/CASE-p118-fig1.md"
+    page: 118
+    tags: ["OPENING_DOUBLE_BOTTOM_SUCCESS", "K2_BULL_MM_UP", "ES_2_24"]
+  - case_id: "CASE-p118-fig2"
+    image: "knowledge/cases/CASE-p118-fig2.png"
+    annotation: "knowledge/cases/CASE-p118-fig2.md"
+    page: 118
+    tags: ["OPENING_DOUBLE_BOTTOM_FAIL", "K3_REVERSAL_K5_RETEST_MM_DOWN", "ES_2_20"]
+  - case_id: "CASE-p119-fig1"
+    image: "knowledge/cases/CASE-p119-fig1.png"
+    annotation: "knowledge/cases/CASE-p119-fig1.md"
+    page: 119
+    tags: ["ASCENDING_TRIANGLE_OVER_20BARS", "FALSE_BREAKDOWN_BULL_BO", "NQ_4_22"]
+  - case_id: "CASE-p120-fig1"
+    image: "knowledge/cases/CASE-p120-fig1.png"
+    annotation: "knowledge/cases/CASE-p120-fig1.md"
+    page: 120
+    tags: ["DESCENDING_TRIANGLE_2ND_BREAKDOWN", "FIRST_BREAK_FAIL", "NQ_5_7"]
+  - case_id: "CASE-p121-fig1"
+    image: "knowledge/cases/CASE-p121-fig1.png"
+    annotation: "knowledge/cases/CASE-p121-fig1.md"
+    page: 121
+    tags: ["FAILED_DESCENDING_TRIANGLE", "EMA20_SUPPORT_DB_BULL_FLAG", "ES_4_24"]
+  - case_id: "CASE-p121-fig2"
+    image: "knowledge/cases/CASE-p121-fig2.png"
+    annotation: "knowledge/cases/CASE-p121-fig2.md"
+    page: 121
+    tags: ["SUCCESSFUL_DESCENDING_TRIANGLE", "PINNED_BELOW_EMA20", "ES_1_23"]
+  - case_id: "CASE-p121-fig3"
+    image: "knowledge/cases/CASE-p121-fig3.png"
+    annotation: "knowledge/cases/CASE-p121-fig3.md"
+    page: 121
+    tags: ["CONTRACTING_TRIANGLE_WEAK_SELLING", "ALWAYS_ABOVE_EMA20", "ES_4_13"]
+  - case_id: "CASE-p124-fig1"
+    image: "knowledge/cases/CASE-p124-fig1.png"
+    annotation: "knowledge/cases/CASE-p124-fig1.md"
+    page: 124
+    tags: ["HEAD_AND_SHOULDERS_BOTTOM", "HL_MTR_DB_50PCT", "ES_11_7"]
+  - case_id: "CASE-p125-fig1"
+    image: "knowledge/cases/CASE-p125-fig1.png"
+    annotation: "knowledge/cases/CASE-p125-fig1.md"
+    page: 125
+    tags: ["HEAD_AND_SHOULDERS_TOP", "TL_BREAK_LH_SELLOFF", "ES_1_6_7_10MIN"]
+  - case_id: "CASE-p126-fig1"
+    image: "knowledge/cases/CASE-p126-fig1.png"
+    annotation: "knowledge/cases/CASE-p126-fig1.md"
+    page: 126
+    tags: ["WEDGE_TOP_CHANNEL_FAIL", "MULTIPLE_TL_BREAKS", "ES_1_6_7_10MIN"]
+  - case_id: "CASE-p127-fig1"
+    image: "knowledge/cases/CASE-p127-fig1.png"
+    annotation: "knowledge/cases/CASE-p127-fig1.md"
+    page: 127
+    tags: ["HS_IN_TR_RIGHT_SHOULDER_STOP", "BEAR_SWING", "ES_12_9"]
+  - case_id: "CASE-p128-fig1"
+    image: "knowledge/cases/CASE-p128-fig1.png"
+    annotation: "knowledge/cases/CASE-p128-fig1.md"
+    page: 128
+    tags: ["HSB_K33_K41_K42_K53_K54", "ORIGIN_RESISTANCE_RETEST_EMA", "ES_11_7"]
+  - case_id: "CASE-p132-fig1"
+    image: "knowledge/cases/CASE-p132-fig1.png"
+    annotation: "knowledge/cases/CASE-p132-fig1.md"
+    page: 132
+    tags: ["BUY_VACUUM_7_CONSECUTIVE_BULLS", "LATE_SESSION_CLIMAX_TO_ORIGIN", "ES_3_2"]
+  - case_id: "CASE-p133-fig1"
+    image: "knowledge/cases/CASE-p133-fig1.png"
+    annotation: "knowledge/cases/CASE-p133-fig1.md"
+    page: 133
+    tags: ["TR_SURPRISE_BAR_BUY_VACUUM", "BOTH_SIDES_SELL_REVERSAL", "ES_3_16"]
+  - case_id: "CASE-p134-fig1"
+    image: "knowledge/cases/CASE-p134-fig1.png"
+    annotation: "knowledge/cases/CASE-p134-fig1.md"
+    page: 134
+    tags: ["SELL_VACUUM_EXHAUSTION_GAP", "75PCT_ORIGIN_WEDGE_BEAR_FLAG", "ES_4_30_5_4"]
+  - case_id: "CASE-p135-fig1"
+    image: "knowledge/cases/CASE-p135-fig1.png"
+    annotation: "knowledge/cases/CASE-p135-fig1.md"
+    page: 135
+    tags: ["V_TOP_RARE_NEWS_REVERSAL", "ES_4_21"]
+  - case_id: "CASE-p135-fig2"
+    image: "knowledge/cases/CASE-p135-fig2.png"
+    annotation: "knowledge/cases/CASE-p135-fig2.md"
+    page: 135
+    tags: ["V_BOTTOM_RARE_NEWS_REVERSAL", "HL_WAIT_BO", "ES_4_23"]
+  - case_id: "CASE-p135-fig3"
+    image: "knowledge/cases/CASE-p135-fig3.png"
+    annotation: "knowledge/cases/CASE-p135-fig3.md"
+    page: 135
+    tags: ["SELL_CLIMAX_4_BEARS", "70PCT_SIDEWAYS_TR_TRAP", "ES_4_17"]
+  - case_id: "CASE-p139-fig1"
+    image: "knowledge/cases/CASE-p139-fig1.png"
+    annotation: "knowledge/cases/CASE-p139-fig1.md"
+    page: 139
+    tags: ["CONSECUTIVE_SELL_CLIMAX_K24", "K28_SCALP_TP_AT_K24", "ES_5_12"]
+  - case_id: "CASE-p140-fig1"
+    image: "knowledge/cases/CASE-p140-fig1.png"
+    annotation: "knowledge/cases/CASE-p140-fig1.md"
+    page: 140
+    tags: ["BUY_CLIMAX_K30_FF", "K35_SHORT_MINOR_ABOVE_K12", "ES_5_14"]
+  - case_id: "CASE-p142-fig1"
+    image: "knowledge/cases/CASE-p142-fig1.png"
+    annotation: "knowledge/cases/CASE-p142-fig1.md"
+    page: 142
+    tags: ["MTR_TOP_K1_K80", "HH_DT_MTR_K66_SHORT_2MM", "ES_3_2"]
+  - case_id: "CASE-p143-fig1"
+    image: "knowledge/cases/CASE-p143-fig1.png"
+    annotation: "knowledge/cases/CASE-p143-fig1.md"
+    page: 143
+    tags: ["NESTED_WEDGE_TOP", "HH_LH_MTR_PARABOLIC_CLIMAX", "ES_3_2"]
+  - case_id: "CASE-p146-fig1"
+    image: "knowledge/cases/CASE-p146-fig1.png"
+    annotation: "knowledge/cases/CASE-p146-fig1.md"
+    page: 146
+    tags: ["WEDGE_TOP_3RD_PUSH_FAIL", "LIMIT_TP_2MM_SUPPORT", "ES_2_18"]
+  - case_id: "CASE-p147-fig1"
+    image: "knowledge/cases/CASE-p147-fig1.png"
+    annotation: "knowledge/cases/CASE-p147-fig1.md"
+    page: 147
+    tags: ["FAILED_MTR_GAP_UP", "SMALL_PULLBACK_TREND_BULL_FLAG", "ES_2_25"]
+  - case_id: "CASE-p148-fig1"
+    image: "knowledge/cases/CASE-p148-fig1.png"
+    annotation: "knowledge/cases/CASE-p148-fig1.md"
+    page: 148
+    tags: ["GAP_UP_THEN_REVERSAL", "50PCT_OPEN_REVERSAL_50PCT_PB_SHORT", "ES_2_11"]
+  - case_id: "CASE-p149-fig1"
+    image: "knowledge/cases/CASE-p149-fig1.png"
+    annotation: "knowledge/cases/CASE-p149-fig1.md"
+    page: 149
+    tags: ["EMA_20BAR_BEAR_FLAG", "FAILED_DOUBLE_BOTTOM_FDB_MM", "ES_2_11"]
+  - case_id: "CASE-p150-fig1"
+    image: "knowledge/cases/CASE-p150-fig1.png"
+    annotation: "knowledge/cases/CASE-p150-fig1.md"
+    page: 150
+    tags: ["LATE_SESSION_EMA_GAP_DT", "GIVE_UP_BAR_TWO_LEGS_DOWN", "ES_4_8"]
+  - case_id: "CASE-p152-fig1"
+    image: "knowledge/cases/CASE-p152-fig1.png"
+    annotation: "knowledge/cases/CASE-p152-fig1.md"
+    page: 152
+    tags: ["GAP_DOWN_MTR_LL_HL_DB", "BTC_K10_TO_K24_STRONG_BO", "ES_3_9"]
+  - case_id: "CASE-p153-fig1"
+    image: "knowledge/cases/CASE-p153-fig1.png"
+    annotation: "knowledge/cases/CASE-p153-fig1.md"
+    page: 153
+    tags: ["TIGHT_BULL_CHANNEL", "WEDGE_TOP_BECOMES_BULL_FLAG", "ES_2_25"]
+  - case_id: "CASE-p155-fig1"
+    image: "knowledge/cases/CASE-p155-fig1.png"
+    annotation: "knowledge/cases/CASE-p155-fig1.md"
+    page: 155
+    tags: ["TRIANGLE_BULL_FLAG", "FALSE_BEAR_FLAG_SUPPORT", "ES_2_25"]
+  - case_id: "CASE-p156-fig1"
+    image: "knowledge/cases/CASE-p156-fig1.png"
+    annotation: "knowledge/cases/CASE-p156-fig1.md"
+    page: 156
+    tags: ["TIGHT_BULL_CHANNEL_IN_BEAR_TREND", "MINOR_REVERSAL_TR_ONLY", "ES_2_26"]
+  - case_id: "CASE-p159-fig1"
+    image: "knowledge/cases/CASE-p159-fig1.png"
+    annotation: "knowledge/cases/CASE-p159-fig1.md"
+    page: 159
+    tags: ["BROAD_WEDGE_TOP_LATE_SESSION", "STRONG_BEAR_BREAKDOWN", "ES_4_1"]
+  - case_id: "CASE-p161-fig1"
+    image: "knowledge/cases/CASE-p161-fig1.png"
+    annotation: "knowledge/cases/CASE-p161-fig1.md"
+    page: 161
+    tags: ["CHANNEL_75PCT_BREAKDOWN", "DIRECT_REVERSAL_BELOW_TL", "ES_4_1"]
+  - case_id: "CASE-p164-fig1"
+    image: "knowledge/cases/CASE-p164-fig1.png"
+    annotation: "knowledge/cases/CASE-p164-fig1.md"
+    page: 164
+    tags: ["FAILED_DT_SHORT_K37_BULL_REVERSE", "SMALL_PULLBACK_TREND", "ES_2_25"]
+  - case_id: "CASE-p164-fig2"
+    image: "knowledge/cases/CASE-p164-fig2.png"
+    annotation: "knowledge/cases/CASE-p164-fig2.md"
+    page: 164
+    tags: ["GAP_DOWN_REVERSAL_K7_K8_2ND_ENTRY", "AB_EQ_CD_UP", "ES_4_2"]
+  - case_id: "CASE-p165-fig1"
+    image: "knowledge/cases/CASE-p165-fig1.png"
+    annotation: "knowledge/cases/CASE-p165-fig1.md"
+    page: 165
+    tags: ["TIGHT_CHANNEL_BUY_PULLBACK", "CONSECUTIVE_BULLS_CONFIRM", "ES_4_2"]
+  - case_id: "CASE-p165-fig2"
+    image: "knowledge/cases/CASE-p165-fig2.png"
+    annotation: "knowledge/cases/CASE-p165-fig2.md"
+    page: 165
+    tags: ["PARALLEL_TIGHT_BULL_CHANNEL", "RATIONAL_MARKET_BUY_60PCT", "ES_3_31"]
+  - case_id: "CASE-p168-fig1"
+    image: "knowledge/cases/CASE-p168-fig1.png"
+    annotation: "knowledge/cases/CASE-p168-fig1.md"
+    page: 168
+    tags: ["ORANGE_TO_BLUE_CHANNEL_K14_K57", "FIRST_EMA_K37_SCALE_IN_SHORT_AB_CD", "ES_4_1"]
+  - case_id: "CASE-p173-fig1"
+    image: "knowledge/cases/CASE-p173-fig1.png"
+    annotation: "knowledge/cases/CASE-p173-fig1.md"
+    page: 173
+    tags: ["THREE_FLATTENING_TRENDLINES", "DOUBLE_WEDGE_TOP_AB_CD_GREEN_TP", "ES_4_1"]
+  - case_id: "CASE-p175-fig1"
+    image: "knowledge/cases/CASE-p175-fig1.png"
+    annotation: "knowledge/cases/CASE-p175-fig1.md"
+    page: 175
+    tags: ["BROAD_BEAR_INTRADAY_LH_HL", "90PCT_IN_TR_BIG_SWINGS", "ES_3_16"]
+  - case_id: "CASE-p175-fig2"
+    image: "knowledge/cases/CASE-p175-fig2.png"
+    annotation: "knowledge/cases/CASE-p175-fig2.md"
+    page: 175
+    tags: ["HTF_BROAD_BEAR_CHANNEL_OVERVIEW", "ORANGE_PARALLEL_RAILS"]
+  - case_id: "CASE-p177-fig1"
+    image: "knowledge/cases/CASE-p177-fig1.png"
+    annotation: "knowledge/cases/CASE-p177-fig1.md"
+    page: 177
+    tags: ["DEEP_BOUNCE_ABOVE_618_STILL_MAJOR_LH", "ES_3_5_3_10_15MIN"]
+  - case_id: "CASE-p178-fig1"
+    image: "knowledge/cases/CASE-p178-fig1.png"
+    annotation: "knowledge/cases/CASE-p178-fig1.md"
+    page: 178
+    tags: ["FAILED_WEDGE_BOTTOM", "TRENDING_TR_DAY_BLUE_BOX", "ES_3_17"]
+  - case_id: "CASE-p181-fig1"
+    image: "knowledge/cases/CASE-p181-fig1.png"
+    annotation: "knowledge/cases/CASE-p181-fig1.md"
+    page: 181
+    tags: ["SHORT_50_618_ABOVE_MINOR_LH", "MAJOR_LH_STOP", "ES_3_17"]
+  - case_id: "CASE-p184-fig1"
+    image: "knowledge/cases/CASE-p184-fig1.png"
+    annotation: "knowledge/cases/CASE-p184-fig1.md"
+    page: 184
+    tags: ["WIDE_TR_TWO_WAY_FALSE_BO", "MLH_VS_MINOR_LH_2ND_LEG_TRAP", "ES_3_16"]
+  - case_id: "CASE-p185-fig1"
+    image: "knowledge/cases/CASE-p185-fig1.png"
+    annotation: "knowledge/cases/CASE-p185-fig1.md"
+    page: 185
+    tags: ["LATE_BEAR_COVER_AT_ORIGIN", "MICRO_DOUBLE_BOTTOM_SCALP", "ES_3_19"]
+  - case_id: "CASE-p186-fig1"
+    image: "knowledge/cases/CASE-p186-fig1.png"
+    annotation: "knowledge/cases/CASE-p186-fig1.md"
+    page: 186
+    tags: ["DOJI_NEW_LOW_MDB_GAP_FILL", "AVG_DOWN_BE_EXIT", "ES_3_19"]
+  - case_id: "CASE-p189-fig1"
+    image: "knowledge/cases/CASE-p189-fig1.png"
+    annotation: "knowledge/cases/CASE-p189-fig1.md"
+    page: 189
+    tags: ["GAP_DOWN_TR_TWO_WAY_2ND_LEG_TRAP", "VACUUM_TRAP", "ES_3_19"]
+  - case_id: "CASE-p190-fig1"
+    image: "knowledge/cases/CASE-p190-fig1.png"
+    annotation: "knowledge/cases/CASE-p190-fig1.md"
+    page: 190
+    tags: ["BUYING_NEW_LOWS_SCALE_IN_TO_TOP_RAIL", "60PCT_MTR_NO_BULL", "ES_3_10"]
+  - case_id: "CASE-p192-fig1"
+    image: "knowledge/cases/CASE-p192-fig1.png"
+    annotation: "knowledge/cases/CASE-p192-fig1.md"
+    page: 192
+    tags: ["TR_WEDGE_TOP_DT_LH_2ND_LEG_TRAP", "QUICK_PROFIT_NO_GREED", "ES_3_16"]
+  - case_id: "CASE-p193-fig1"
+    image: "knowledge/cases/CASE-p193-fig1.png"
+    annotation: "knowledge/cases/CASE-p193-fig1.md"
+    page: 193
+    tags: ["STAIRS_BROAD_BEAR_CHANNEL_TOP", "PB_EXCEEDS_BO_POINT", "ES_3_10"]
+  - case_id: "CASE-p193-fig2"
+    image: "knowledge/cases/CASE-p193-fig2.png"
+    annotation: "knowledge/cases/CASE-p193-fig2.md"
+    page: 193
+    tags: ["STAIRS_BROAD_BEAR_75PCT_EDGE_FAIL", "LIMIT_LOW_BUY", "ES_3_10"]
+  - case_id: "CASE-p196-fig1"
+    image: "knowledge/cases/CASE-p196-fig1.png"
+    annotation: "knowledge/cases/CASE-p196-fig1.md"
+    page: 196
+    tags: ["TWO_LEGGED_BOUNCE_50PCT_DT_SHORT", "TOP_ONE_THIRD_ZONE", "ES_3_5"]
+  - case_id: "CASE-p198-fig1"
+    image: "knowledge/cases/CASE-p198-fig1.png"
+    annotation: "knowledge/cases/CASE-p198-fig1.md"
+    page: 198
+    tags: ["HL_DB_MAJOR_REVERSAL", "HH_FORCES_SHORT_EXIT", "ES_3_19"]
+  - case_id: "CASE-p200-fig1"
+    image: "knowledge/cases/CASE-p200-fig1.png"
+    annotation: "knowledge/cases/CASE-p200-fig1.md"
+    page: 200
+    tags: ["TR_BULL_LEG_VS_STRONG_BO", "CLOSE_ABOVE_ORANGE_HIGH", "ES_3_19"]
+  - case_id: "CASE-p204-fig1"
+    image: "knowledge/cases/CASE-p204-fig1.png"
+    annotation: "knowledge/cases/CASE-p204-fig1.md"
+    page: 204
+    tags: ["TR_3MIN_FBO_SECOND_ENTRY", "EDGE_REVERSAL_ORANGE_LINES", "ES_3_19"]
+  - case_id: "CASE-p208-fig1"
+    image: "knowledge/cases/CASE-p208-fig1.png"
+    annotation: "knowledge/cases/CASE-p208-fig1.md"
+    page: 208
+    tags: ["OPEN_RANGE_25_50PCT_TREND_DAY", "BEAR_MM_DOWN", "ES_3_5"]
+  - case_id: "CASE-p208-fig2"
+    image: "knowledge/cases/CASE-p208-fig2.png"
+    annotation: "knowledge/cases/CASE-p208-fig2.md"
+    page: 208
+    tags: ["OPEN_RANGE_50_100PCT_80PCT_TR_DAY", "BLUE_BOX_TR", "ES_3_6"]
+  - case_id: "CASE-p209-fig1"
+    image: "knowledge/cases/CASE-p209-fig1.png"
+    annotation: "knowledge/cases/CASE-p209-fig1.md"
+    page: 209
+    tags: ["OPENING_BOM_DT_AND_DB", "10_BARS_DOWN_BREAKOUT", "ES_3_5"]
+  - case_id: "CASE-p210-fig1"
+    image: "knowledge/cases/CASE-p210-fig1.png"
+    annotation: "knowledge/cases/CASE-p210-fig1.md"
+    page: 210
+    tags: ["OPENING_MDT_YSL_MAGNET", "YESTERDAY_OCHL_RETEST", "ES_1_2"]
+  - case_id: "CASE-p210-fig2"
+    image: "knowledge/cases/CASE-p210-fig2.png"
+    annotation: "knowledge/cases/CASE-p210-fig2.md"
+    page: 210
+    tags: ["OPENING_BOM_NESTED_MDB", "K1_K6_K2_K5_2ND_ENTRY", "ES_1_5"]
+  - case_id: "CASE-p211-fig1"
+    image: "knowledge/cases/CASE-p211-fig1.png"
+    annotation: "knowledge/cases/CASE-p211-fig1.md"
+    page: 211
+    tags: ["DAILY_8HR_TR_BAR_WICKS", "ONE_THIRD_BOUNDARY_REVERSAL", "ES_8HR"]
+  - case_id: "CASE-p212-fig1"
+    image: "knowledge/cases/CASE-p212-fig1.png"
+    annotation: "knowledge/cases/CASE-p212-fig1.md"
+    page: 212
+    tags: ["MULTI_DAY_HIGH_CLOSE_BULL_INERTIA", "ES_8HR"]
+  - case_id: "CASE-p212-fig2"
+    image: "knowledge/cases/CASE-p212-fig2.png"
+    annotation: "knowledge/cases/CASE-p212-fig2.md"
+    page: 212
+    tags: ["90PCT_DAILY_LOWER_WICK_OPEN_DIP", "YESTERDAY_HIGH_SUPPORT_WEDGE_MDB", "ES_6_26"]
+  - case_id: "CASE-p213-fig1"
+    image: "knowledge/cases/CASE-p213-fig1.png"
+    annotation: "knowledge/cases/CASE-p213-fig1.md"
+    page: 213
+    tags: ["DAILY_8_10_NO_BULL_BODY", "BEAR_INERTIA", "ES_8HR_2_2025"]
+  - case_id: "CASE-p213-fig2"
+    image: "knowledge/cases/CASE-p213-fig2.png"
+    annotation: "knowledge/cases/CASE-p213-fig2.md"
+    page: 213
+    tags: ["OPEN_FALSE_BO_YESTERDAY_ORIGIN", "K2_BEAR_SHORT", "ES_2_21_2_24"]
+  - case_id: "CASE-p214-fig1"
+    image: "knowledge/cases/CASE-p214-fig1.png"
+    annotation: "knowledge/cases/CASE-p214-fig1.md"
+    page: 214
+    tags: ["PRIOR_LATE_TIGHT_BULL_50PCT_CONT", "RETEST_PRIOR_CLOSE_SUPPORT"]
+  - case_id: "CASE-p214-fig2"
+    image: "knowledge/cases/CASE-p214-fig2.png"
+    annotation: "knowledge/cases/CASE-p214-fig2.md"
+    page: 214
+    tags: ["PRIOR_LATE_TIGHT_BULL_75PCT_TR", "TWO_HOUR_SIDEWAYS_BOX"]
+  - case_id: "CASE-p214-fig3"
+    image: "knowledge/cases/CASE-p214-fig3.png"
+    annotation: "knowledge/cases/CASE-p214-fig3.md"
+    page: 214
+    tags: ["PRIOR_LATE_TIGHT_BULL_25PCT_REV", "EARLY_CLIMAX_REVERSAL_DOWN"]
+  - case_id: "CASE-p215-fig1"
+    image: "knowledge/cases/CASE-p215-fig1.png"
+    annotation: "knowledge/cases/CASE-p215-fig1.md"
+    page: 215
+    tags: ["PRIOR_LATE_TIGHT_BEAR_50PCT_CONT", "OPEN_BEAR_FOLLOW_THROUGH"]
+  - case_id: "CASE-p215-fig2"
+    image: "knowledge/cases/CASE-p215-fig2.png"
+    annotation: "knowledge/cases/CASE-p215-fig2.md"
+    page: 215
+    tags: ["PRIOR_LATE_TIGHT_BEAR_75PCT_TR", "TWO_HOUR_SIDEWAYS_BOX"]
+  - case_id: "CASE-p215-fig3"
+    image: "knowledge/cases/CASE-p215-fig3.png"
+    annotation: "knowledge/cases/CASE-p215-fig3.md"
+    page: 215
+    tags: ["PRIOR_LATE_TIGHT_BEAR_25PCT_REV", "OPEN_V_REVERSAL_BULL"]
+  - case_id: "CASE-p219-fig1"
+    image: "knowledge/cases/CASE-p219-fig1.png"
+    annotation: "knowledge/cases/CASE-p219-fig1.md"
+    page: 219
+    tags: ["OPENING_BOM_TYPE1_BULL", "K1_K3_MDB_K4_BO_2MM", "ES_1_21"]
+  - case_id: "CASE-p219-fig2"
+    image: "knowledge/cases/CASE-p219-fig2.png"
+    annotation: "knowledge/cases/CASE-p219-fig2.md"
+    page: 219
+    tags: ["OPENING_BOM_TYPE2_BEAR", "DEEP_PB_OVER_50PCT_K8_SHORT", "ES_1_28"]
+  - case_id: "CASE-p222-fig1"
+    image: "knowledge/cases/CASE-p222-fig1.png"
+    annotation: "knowledge/cases/CASE-p222-fig1.md"
+    page: 222
+    tags: ["FAILED_YESTERDAY_HIGH_BO_DT", "2ND_REVERSAL_SHORT", "ES_12_31_1_2"]
+  - case_id: "CASE-p222-fig2"
+    image: "knowledge/cases/CASE-p222-fig2.png"
+    annotation: "knowledge/cases/CASE-p222-fig2.md"
+    page: 222
+    tags: ["FAILED_YESTERDAY_LOW_BO", "2ND_REVERSAL_LONG_EMA_ADD", "ES_12_10_12_11"]
+  - case_id: "CASE-p223-fig1"
+    image: "knowledge/cases/CASE-p223-fig1.png"
+    annotation: "knowledge/cases/CASE-p223-fig1.md"
+    page: 223
+    tags: ["GAP_UP_25PCT_BULL_TREND_DAY", "CONSECUTIVE_BULLS"]
+  - case_id: "CASE-p223-fig2"
+    image: "knowledge/cases/CASE-p223-fig2.png"
+    annotation: "knowledge/cases/CASE-p223-fig2.md"
+    page: 223
+    tags: ["GAP_UP_25PCT_REVERSAL_BEAR_DAY", "CONSECUTIVE_BEARS"]
+  - case_id: "CASE-p223-fig3"
+    image: "knowledge/cases/CASE-p223-fig3.png"
+    annotation: "knowledge/cases/CASE-p223-fig3.md"
+    page: 223
+    tags: ["GAP_UP_50PCT_TR_DAY", "MULTIPLE_REVERSALS"]
+  - case_id: "CASE-p224-fig1"
+    image: "knowledge/cases/CASE-p224-fig1.png"
+    annotation: "knowledge/cases/CASE-p224-fig1.md"
+    page: 224
+    tags: ["GAP_DOWN_25PCT_BEAR_TREND_DAY", "EMA_BEAR_FLAG"]
+  - case_id: "CASE-p224-fig2"
+    image: "knowledge/cases/CASE-p224-fig2.png"
+    annotation: "knowledge/cases/CASE-p224-fig2.md"
+    page: 224
+    tags: ["GAP_DOWN_25PCT_REVERSAL_BULL_DAY", "TWO_CONSECUTIVE_BULLS_BUY"]
+  - case_id: "CASE-p224-fig3"
+    image: "knowledge/cases/CASE-p224-fig3.png"
+    annotation: "knowledge/cases/CASE-p224-fig3.md"
+    page: 224
+    tags: ["GAP_DOWN_50PCT_TR_DAY", "DT_AND_DB_TR"]
+  - case_id: "CASE-p225-fig1"
+    image: "knowledge/cases/CASE-p225-fig1.png"
+    annotation: "knowledge/cases/CASE-p225-fig1.md"
+    page: 225
+    tags: ["GAP_UP_BULL_TREND_FROM_OPEN", "EARLY_BUY_TTR"]
+  - case_id: "CASE-p225-fig2"
+    image: "knowledge/cases/CASE-p225-fig2.png"
+    annotation: "knowledge/cases/CASE-p225-fig2.md"
+    page: 225
+    tags: ["GAP_UP_REVERSAL_DOWN_BEAR_OPEN", "3_5_BEARS_KILLS_BULL_DAY"]
+  - case_id: "CASE-p225-fig3"
+    image: "knowledge/cases/CASE-p225-fig3.png"
+    annotation: "knowledge/cases/CASE-p225-fig3.md"
+    page: 225
+    tags: ["GAP_DOWN_BEAR_TREND_FROM_OPEN", "EMA_REJECT_SHORT"]
+  - case_id: "CASE-p226-fig1"
+    image: "knowledge/cases/CASE-p226-fig1.png"
+    annotation: "knowledge/cases/CASE-p226-fig1.md"
+    page: 226
+    tags: ["GAP_DOWN_REVERSAL_UP_BULL_OPEN", "3_4_BULLS_KILLS_BEAR_DAY"]
+  - case_id: "CASE-p226-fig2"
+    image: "knowledge/cases/CASE-p226-fig2.png"
+    annotation: "knowledge/cases/CASE-p226-fig2.md"
+    page: 226
+    tags: ["GAP_UP_MANY_BEARS_DB_AT_EMA", "50PCT_PB_SUPPORT", "ES_2_25"]
+  - case_id: "CASE-p226-fig3"
+    image: "knowledge/cases/CASE-p226-fig3.png"
+    annotation: "knowledge/cases/CASE-p226-fig3.md"
+    page: 226
+    tags: ["GAP_UP_WEDGE_PB_TO_EMA", "STOP_ORDER_ABOVE_BULL_MM", "ES_12_22"]
+  - case_id: "CASE-p227-fig1"
+    image: "knowledge/cases/CASE-p227-fig1.png"
+    annotation: "knowledge/cases/CASE-p227-fig1.md"
+    page: 227
+    tags: ["GAP_DOWN_DOUBLE_TOP_BEAR_FLAG", "EMA_PRIOR_HIGH_SHORT_BELOW_FT"]
+  - case_id: "CASE-p227-fig2"
+    image: "knowledge/cases/CASE-p227-fig2.png"
+    annotation: "knowledge/cases/CASE-p227-fig2.md"
+    page: 227
+    tags: ["GAP_DOWN_WEDGE_TOP_BEAR_TREND", "50PCT_EMA_RESISTANCE_SHORT"]

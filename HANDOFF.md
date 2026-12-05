@@ -1,0 +1,118 @@
+# HANDOFF.md — 新会话无缝交接记忆包
+
+> 遵循「记忆落盘（Memory on Disk）」原则：在新窗口打开本项目时，Agent 只需阅读本文件与 [PROGRESS.md](PROGRESS.md) 即可 100% 继承先前全部架构决策、实测经验、环境状态、知识库进度与全套设计文档路径，无需重复背景。**全部项目资产、数据库数据与行情缓存均位于 E 盘（`E:\WORK\PriceAction` 与 `E:\PostgreSQL\16`），零外部路径依赖。**
+
+---
+
+## 一、已拍板的核心产品与生产加固基线（V2.2.1 定稿）
+
+1. **目标市场与自选股池（[config/watchlist.yaml](config/watchlist.yaml)）**：
+   - 纯美股正股 + 核心 ETF（共 **18 只** + `^VIX` 基准）：`SPY, QQQ, SMH, NVDA, AMD, AVGO, NBIS, CRWV, AAPL, MSFT, META, AMZN, GOOGL, TSLA, PLTR, ORCL, SPCX`（SpaceX 2026-06 上市）、`ANT`（Anthropic 2026-11-19 上市，极短历史由 `ERR-F03-001` 优雅降级为 `IDLE`）。
+2. **两段式多周期联动（`1W/1D` 扫描 → `1H` 下钻）**：
+   - **Stage 1**：日常在 `1W + 1D` 大周期扫描全池，命中财报静音窗（`STK-NEV-001`）或 `Barbwire/TTR`/TR 中轴直接 0-Token 短路淘汰；
+   - **Stage 2**：仅对 `CANDIDATE_ACTIVE` 标的自动下钻 `1H`，将 `1D` 通道沿、`50% PB`、`1D EMA20`、`MHL/MLH`、缺口、`PDH/PDL` 精准投影到 `UI-IMG-04` `1H` 下钻图，并锁死 `1D` 强单边禁止逆势方向（`CROSS-TF-001`）。
+3. **严格职责边界（人工门禁、不越权）**：
+   - 仅输出**多空双向开仓建议**（含入场参考区、初始结构失效参考位、磁体/MM 参考、卡片与原书页码引用、≥2 条纯技术反证 + 宏观反证 + 四尺度高清标注图）与**入场后 0-Token 结构失效纯预警**（`INV-LONG/SHORT-001~006` 黄/橙/红三级）。
+   - 真实下单、SL 与 TP **100% 由用户自主决定**；Seam 5 `DisabledExecutionGateway` 物理阻断一切实盘下单。
+4. **V2.2.1 生产级架构加固（已与用户确认并落地底座）**：
+   - **数据库**：本机 E 盘原生 **PostgreSQL 16.16**（安装目录 `E:\PostgreSQL\16`，数据目录 `E:\PostgreSQL\16\data`，服务运行在 `127.0.0.1:5432`，数据库 `trading_pa` 强制 UTC，读写账号 `pa_app` + 只读账号 `pa_readonly`），全库 15 张表（`TBL-01` ～ `TBL-15`）已实库建齐并验收通过。
+   - **事务发件箱与差异化投递（`TBL-15: notification_outbox`）**：`UNIQUE(dedup_key)` + `FOR UPDATE SKIP LOCKED` + `45s` 租约回收。遇到未知超时时：`P1/P3`（`AT_MOST_ONCE`）宁停不重发防刷屏；**`P2`（持仓结构失效预警）与 `P4`（关键系统告警）为 `AT_LEAST_ONCE`，超时自动带 `（重发 #n）` 标题前缀重试至多 3 次**（按用户明确要求：P2 风险预警宁可重发绝不漏发）。
+   - **官方免费行情主源**：主源 **`Alpaca SIP`（全市场合并盘口，历史自动按 `now - 16min` 截断取完整 NYSE+NASDAQ OHLCV 与真实成交量 + 实时 `1H` 无缝 IEX 桥接）** → `Polygon`（可选）→ `yfinance`（兜底、`^VIX` 专供与 `F02-P10` 双源 `>0.3%/0.6%` 质检）。财报源 `Finnhub → yfinance`。
+   - **公开电报零封号优先**：公开美股频道优先走免账号 `t.me/s/<channel>` / RSSHub；仅私有频道才启用只读 Telethon。宏观权重在节点 B 严格为 `0%`（洁净室防火墙 `ERR-F05-001`），仅在冻结纯 PA 后进入节点 C 执行风控否决/降仓与反证，并在 `F08` 触发 `INV-*-006` 持仓红警。
+   - **双轨反推 MFE/MAE（`F09`）**：Track A 用真实 `1H` 行情自动反推成交/失效状态（不依赖人工点按钮），Track B 区分 `UNRESPONDED` 与 `SKIPPED` 并支持 `/log` 补录。
+   - **\$0 额外 API 费优先（当前选定方案 A，方案 B 预留备用）**：
+  - **方案 A（当前试运行选定）**：全部确定性模块跑本地 Python，`INFERENCE_MODE=antigravity_native`。后台 `src/main.py` 命中高价值战区时将四尺度高清图 + 路由正反知识卡包落盘 `data/pending_jobs/<run_id>.json` 并推送手机提醒，由用户在 Antigravity 对话中 `$0` 触发原生多模态深度看图裁定。
+  - **方案 B（已登记预留，未来可一键升级）**：若未来需要 24/7 完全无人值守自动多模态看图，可在 `.env` 配置 `INFERENCE_MODE=external_api` + Gemini/Claude/OpenAI Key（配合 `LLM_DAILY_BUDGET_USD` 每日预算硬封顶），并在 `src/main.py` 增加几行视觉客户端工厂路由接入已写好的 `src/llm_vision.py`。
+
+---
+
+## 二、本机运行环境与密钥状态（禁止在回复中回显明文密钥）
+
+- **操作系统 / 工具链**：Windows 11 + PowerShell 5.1（注意：PS 5.1 不支持 `&&`，请用 `;` 或分开执行）+ Python 3.12.8（`uv` 管理虚拟环境，22 个依赖包已装齐）。
+- **本机数据库**：PostgreSQL 16.16 运行于 `127.0.0.1:5432`（标准沙箱内可直接连接本机 PG16；外网 API 需按规范先沙箱后外放）。
+- **`.env` 配置现状**（已加入 `.gitignore`，严禁输出原始密钥）：
+  - ✅ 已配置：`DATABASE_URL`、`DATABASE_RO_URL`、`ALPACA_API_KEY`、`ALPACA_SECRET_KEY`、`GEMINI_API_KEY`、`TG_BOT_TOKEN`（`@F0rCa11MEbot`）、`TG_ADMIN_CHAT_ID`、`APP_TIMEZONE=Asia/Tokyo`（JST, UTC+9）、`DATA_DIR=E:\WORK\PriceAction\data`、**11 个**实测直连公开美股/宏观电报频道（[config/telegram_channels.yaml](config/telegram_channels.yaml)：`@FinanceNewsDaily`, `@fnnew`, `@GlobalFinance_ZH`, `@finguider_official`, `@Conchstreet120`, `@DNSPODT`, `@tnews365`, `@xhqcankao`, `@pelosi3`, `@Gooaye`, `@glassnode`）。
+  - ✅ 自选池已支持 Telegram 内动态 `/watchlist add|remove <SYM>` 持久化写回 [config/watchlist.yaml](config/watchlist.yaml) 并实时补齐 `1W/1D/1H` 行情（已含 `SNDK` 等共 19+ 标的）。
+  - ⏳ 可选增强项：`FINNHUB_API_KEY` / `POLYGON_API_KEY`（目前 `Alpaca SIP` + `yfinance` 财报已可独立运行）。
+
+---
+
+## 三、已完成工程里程碑与实测战绩
+
+### 1. 全套设计书与 26 章无损知识库（100% 完成并通过审计）
+- **V2.2.1 工程规格书（13 册）**：[docs/specs/00_README_SPEC_INDEX.md](docs/specs/00_README_SPEC_INDEX.md)、[01_BUSINESS_FLOW_DESIGN.md](docs/specs/01_BUSINESS_FLOW_DESIGN.md)（11 张泳道图）、[02_EXECUTION_WORK_PLAN.md](docs/specs/02_EXECUTION_WORK_PLAN.md)（Phase 0–5 共 28 项 WBS）及 [docs/specs/detail/](docs/specs/detail/) 10 册编码级设计书。
+- **Al Brooks 全书 26 章无损知识库**：112 张原子卡片（`knowledge/cards/`）+ 210 组原图案例（`knowledge/cases/`）+ [knowledge/manifest.yaml](knowledge/manifest.yaml) + 94 条 `CODE-*` 清单（[knowledge/code_compilation_backlog.md](knowledge/code_compilation_backlog.md)）+ 4 个 SOP Skills（`.agents/skills/`）。
+- **诚实理解度评分**：**`100.0%`**（`85%` 全书 26 章 + `5%` 18 股真实 `Alpaca SIP` 参数校准 + `10%` 10 题未见过真实美股历史盲测，见 [docs/study_journal/README.md](docs/study_journal/README.md) 与 [docs/us_equity_calibration_and_blind10_report.md](docs/us_equity_calibration_and_blind10_report.md)）。
+
+### 2. Phase 0（`W0-01` ～ `W0-04`）& Phase 1（`W1-01` ～ `W1-07`）— 100% 完工验收
+- **底座（`F10`）**：`src/core/{clock,config,logging,events,event_bus,budget,supervisor}.py`、`src/storage/{database,repositories}.py`、`001_init_v221_core_tables.sql`（15 表已实库迁移并通过 `scripts/init_and_verify_db.py` 验收）、`src/execution/base.py`（Seam 5 禁单空壳）。
+- **行情层（`F02`）**：`src/market/{models,calendar,parquet_store,equity_provider,router}.py` + `scripts/sync_us_equities.py`。实盘已将全部 19 标的 × 3 周期共 **57 份**全市场 `Alpaca SIP` 原子 Parquet 落盘至 `E:\WORK\PriceAction\data\candles`（`SPY/QQQ` 双源校验误差 **`0.00%`**），PG16 `TBL-06` 19/19 `HEALTHY`、`TBL-07` 311 条财报记录入库。
+- **PA 引擎与绘图（`F03`）**：升级 `src/schemas.py`、`src/bpa_engine.py`（编译 P0 核心 28+ 条 `CODE-*` 确定性规则，全池 18 股扫描仅 `545 ms` / 单股 `4.41 ms`）、`src/scanner.py`（两段式门禁 + PG16 `uq_analysis_runs_auto_dedup` 防重锁）、`src/chart_renderer.py`（四尺度 150 DPI 渲染，含 `UI-IMG-04` `1H` 叠加 `1D` 锚点图）。
+- **知识路由（`F04`）**：`src/knowledge/{models,router}.py`（0-Token 确定性加权路由、三模式硬隔离、强制防确认偏见陷阱配对、均值 `6.84 ms`）。
+- **洁净室与硬校验（`F05`）**：升级 `src/validator.py`（全量 **20 条**硬校验规则含 `STK-NEV-001/002`、`CROSS-TF-001`、卡片页码验真）与 `src/pipeline.py`（洁净室防火墙 `ERR-F05-001` + SHA256 深度冻结 + `EV-007`）。
+- **自动化回归全绿**：`uv run pytest -v` **`85 / 85 passed`**（零警告）；POC-1 离线黄金基准 **`10 / 10 (100%)`**；POC-2 6 频道真实消息重放 **`GO`**；全书知识库审计 **`FULL_BOOK_AUDIT_PASSED`**；主程序 `--check-only` 实库自检通过。
+
+### 3. Phase 2（`W2-01` ～ `W2-05`）— 100% 完工并实库验收
+- **电报采集与宏观板（`F01`）**：`src/macro/{models,store,prefilter,extractor,state_board,tg_listener}.py` + `src/macro/sources/{base,public_web_adapter}.py`。6 个公开频道全走零封号 `public_web` 直连；AST 静态扫描通过零写 API 断言；311 条真实消息 POC-2 重放达成 **`GO`**（0-Token 降噪率 **`79.42%`**、均值预筛 **`0.613 ms`**、Prompt Injection `2/2` 全拦截，见 [docs/poc2_macro_replay_report.md](docs/poc2_macro_replay_report.md)）。
+- **节点 C 宏观融合与反证（`F06`）**：`src/agents/{models,store,fusion_gate,macro_reviewer}.py`。强制 SHA256 防篡改验签（`ERR-F06-001`）、`VAL-009` 静音窗 0-Token `VETO` 影子单、`STK-NEV-003` 大盘对称逆风代码硬降级 `0.5x`、魔鬼代言人 `>=2` 条后置守卫、IoU `>0.70` 重叠去重、单 PG16 事务原子写 `TBL-08/09/15`；实库验证脚本 [scripts/verify_phase2_pg16.py](scripts/verify_phase2_pg16.py) 通过 **`PHASE2_REAL_PG16_VERIFICATION_ALL_PASSED`**。
+
+### 4. Phase 3（`W3-01` ～ `W3-04`）— 100% 完工并实库验收
+- **可靠推送与 Bot 交互（`F07`）**：`src/delivery/{formatter,outbox_dispatcher,callbacks,commands,tg_bot}.py`。完整落地 `P1`–`P4` 安全 HTML 卡片（`<=950` 字符自动拆续接、`<=64B` 回调编码）、PG16 `FOR UPDATE SKIP LOCKED` 差异化调度（`P1/P3` 遇 `ReadTimeout` 停发 `AMBIGUOUS_TIMEOUT`，`P2/P4` 自动带 `（重发 #n）` 重试至多 3 次并回填 `tg_message_id`）、`/mute` 静音但 `P2-RED`/`P4-CRIT` 强制穿透、`@admin_only` 白名单、防双击幂等、24h 上下文回复捕获及全部 8 条管理员指令（含 `/log`）。
+- **入场后 0-Token 结构失效监控（`F08`）**：`src/position_store.py`、`src/invalidation_monitor.py` 与 `UI-IMG-05` 失效图（`src/chart_renderer.py`）。单向阶梯 `MHL/MLH` 追踪、12 条 `INV-LONG/SHORT-001~006` 判据、首次洗盘甄别、4h 防抖与升级穿透、20 持仓 `<150ms` SLA、单 PG 事务原子写入 `TBL-11 + TBL-15 P2`；实库验证 [scripts/verify_phase3_pg16.py](scripts/verify_phase3_pg16.py) 通过 **`PHASE3_REAL_PG16_VERIFICATION_ALL_PASSED`**。
+- **P1 批 `CODE-*` 编译（`W3-04`）**：已将盲测洞见 `TSLA` 通道过冲卖出/买入真空硬拦截（`CODE-16-02 / CARD-16-01`）、`Give-up 3-Bar`、`Surprise Bar` 五型、`CODE-14-03` 强趋势楔形拦截、`CODE-15-05` 弱突破拦截、`CODE-17-02` 微通道首破与 `CODE-22-04` `50%PB+EMA20` 共振编译进 `bpa_engine.py` 与 `validator.py`，POC-1 `10/10` 零退化。
+
+### 5. Phase 4（`W4-01` ～ `W4-04`）— 100% 完工并实库验收
+- **双轨 MFE/MAE 与周度复盘闭环（`F09`）**：`src/review/{models,store,mfe_mae_tracker,postmortem}.py` 与 `tools/replay_run.py`。Track A 100% 脱离人工按钮反推四态入场；Track B 严禁混算 `UNRESPONDED`/`SKIPPED` 且 2h 漏点静默提醒（带补记按钮）至多 1 次；支持 5/10/20 日复权 MFE/MAE、保守优先 `reached_2r` 与 `alert_saved_r` 量化；周报输出 4 维度双轨聚合、`VETO` 影子单 Alpha 对比与 4 层异常归因提案（仅写 `TBL-13 PENDING_REVIEW`，严禁自动改代码/卡片）；`tools/replay_run.py` 强制 `pa_readonly` 物理只读防写（`ERR-F09-004`）+ `NullTelegramTransport`。
+- **整机 8 服务总装、部署编排与 6 项混沌演练**：`src/main.py`（`TradingBotApplication` 统一监管 8 大常驻协程 + `--check-only` + 15s 优雅停机）、`docker-compose.yml`、`Dockerfile`、`scripts/backup_pg16.ps1`、`tests/integration/{test_e2e_pipeline,test_chaos_drills}.py`、`scripts/verify_phase4_pg16.py`（通过 **`PHASE4_REAL_PG16_VERIFICATION_ALL_PASSED`**）及 [docs/chaos_drill_report.md](docs/chaos_drill_report.md)（6/6 `PASS`）。
+
+### 6. 零作弊真随机美股盲测实盘模拟（Antigravity 原生多模态实战演练）
+- 真随机抽样 10 组不同标的（`PLTR, SMH, NBIS, SPY, QQQ, ORCL, AMD, AAPL, TSLA, AVGO`），先 SHA256 封存决策（`99e5e6934146...`，10/10 一次过 20 条硬校验）再拆封未来逐根 `1H` 结算（产物在 `outputs/blind_live_sim/`）：
+  - **成交战绩**：4 笔计划 → 2 笔成交（`NBIS`/`QQQ` 靠 `STOP` 确认未触发零损避坑），**`1 胜 1 负`**：`AMD LONG` **`+2.05R`（`+13.95%`，MAE 仅 `0.04R` 精准打到 `562.00` 顶）**、`TSLA SHORT` **`-1.02R`（`-3.37%`）** → 扣滑点手续费净赚 **`+1.03R`**。
+  - **6 笔观望全避坑**：`SMH`（守 `BPA-NEV-003` 中轴拒买，躲过 `-5.2%`）、`AAPL`（守 `CROSS-TF-001` 1D 顶拒买，躲过 `-6.7%`）。
+  - **待编译 P1 实战洞见**：`TSLA -1.02R` 暴露 `1H Surprise Bar` 砸穿 `1D ChLo` 通道下轨时的 70% 过冲卖出真空（`CARD-16-01`），建议在 Phase 3 `P1` 规则编译批次写入 `validator.py`。
+
+### 7. 实盘重大升级汇总（2026-12-02 ～ 12-05，`98 passed` 全绿）
+1. **100% 大脑全语义批量宏观引擎（彻底废除关键词白名单）**：
+   - [src/macro/gemini_macro_ai.py](src/macro/gemini_macro_ai.py) + [src/macro/state_board.py](src/macro/state_board.py) + [src/main.py](src/main.py)：彻底移除关键词过滤白名单，改为 **Batch LLM Triage（`extract_batch`，1.2s 微批聚合，每批 ≤10 条合并为 1 次 Gemini 请求）**，仅保留 0-Token 去广告、4h 去重、Prompt 注入防护与纯早报大杂烩抬头拦截。
+   - **时间半衰期排序 + 去重前置**（[src/macro/scoring.py](src/macro/scoring.py)、[src/macro/store.py](src/macro/store.py)）：汇总窗口扩至 `80` 条并先按主题聚类去重（合并同题材重复快讯如多条美债 5%、黄仁勋听证会、OpenAI 现金消耗），引入时间衰减权重，彻底消除旧闻霸榜挤出今日重磅事件。
+   - **确定性定量评分 + 防抖滞回**（[src/macro/scoring.py](src/macro/scoring.py)）：总分 `[-10,+10]`（盘面 35% + 联储 20% + 去重快讯 35% + AI 限幅校准 ±1.5）+ 板块分 `[-5,+5]`，`MACRO_RATES` 更名 `美股大盘` 消除收益率/股市正负反转。
+2. **宏观边际美联储鹰鸽指数 + 3 个月领先滞后因子**：
+   - [src/macro/sources/ocmacro_fed_client.py](src/macro/sources/ocmacro_fed_client.py)：直连免费公开 JSON `https://ocmacro.com/data/fed-hawk-dove.json`（30min 礼貌轮询 + E 盘缓存，强制署名 `来源：宏观边际`）。
+   - 自动从 1,451 条历史序列提取 `3个月前指数 / Δ3M 斜率 / 近3月均值与峰谷 / 滞后传导截止月份` 及五态（`HAWKISH_HEADWIND / LAGGED_HAWKISH_OVERHANG / DOVISH_TAILWIND / LAGGED_DOVISH_FADING / NEUTRAL`），接入 `compute_fed_policy_score()` 与 `/analyze` Node-C 宏观叠加提示。
+3. **Friday 风格多模态 PA 看图 + 112 卡实盘问答引擎**：
+   - [src/pa_assistant.py](src/pa_assistant.py) + [src/knowledge/router.py](src/knowledge/router.py) + [src/delivery/tg_bot.py](src/delivery/tg_bot.py)：
+     - `/analyze <SYM>`：Node-B 洁净室四图看图 + 完整路由卡片正文 + Layer-3 硬校验（含 1 轮 Expected-vs-Saw 定向自修复循环）+ 新增 **`⚡ 条件埋伏（CONDITIONAL）`** 中间态 + Node-C 冻结后单行宏观叠加；
+     - `/scan`：0-Token 全自选池一键扫描排榜 Top 5；
+     - 直接发任意 K 线截图（2 阶段 112 卡选卡 → Friday 深度看图/复盘）与直接文字/`/ask`（自动识别美股代码拉取真实 `1D/1H` 日期 K 线表回答实盘问题，无代码时走纯 PA 知识精答）；
+     - **前后端解耦 UX 铁律**：Telegram 前端零斜体 `<i>`、零 `(p.XX)` 页码噪音、零底部 `笔记依据`、零反引号；全量卡片调用数据静默写入结构化日志与 `E:\WORK\PriceAction\data\logs\pa_card_audit.jsonl`。
+4. **稳定性、实时行情与时区加固**：
+   - 短连接 `genai.Client`（每次调用独立创建/关闭 + 显式超时 + `attempts=1`），消除空闲连接假死；
+   - 启动时、每 5 分钟、`/macro` 与 `/analyze` 前自动补齐过期 `1W/1D/1H` 行情；
+   - 中文频道正文内嵌“北京时间”正确锚定 `UTC+8` 并换算至用户本机 `Asia/Tokyo (JST, UTC+9)`（[src/macro/extractor.py](src/macro/extractor.py)、[src/macro/gemini_macro_ai.py](src/macro/gemini_macro_ai.py)）；
+   - 修复 `f08_invalidation_monitor` 财报同步方法名拼写（`evaluate_earnings_proximity`）并加异常隔离（[src/main.py](src/main.py)）。
+
+---
+
+## 四、接下来的待办路线（严格按 `docs/specs/02_EXECUTION_WORK_PLAN.md`）
+
+- [x] **Phase 2（`W2-01` ～ `W2-05`）— 已 100% 通关验收**
+- [x] **Phase 3（`W3-01` ～ `W3-04`）— 已 100% 通关验收**
+- [x] **Phase 4（`W4-01` ～ `W4-04`）— 已 100% 通关验收**
+- [x] **实盘生产化增强（Batch LLM 宏观引擎 + 宏观边际联储 3M 滞后因子 + Friday 多模态 PA 助手 + 实时同步与时区修复）— `98/98` 单测全绿**
+- [ ] **Phase 5（`W5-01` ～ `W5-04`）— 当前进行中**：真实美股交易日 24/7 连续运行观察、Telegram 实盘交互打磨与首期周日 MFE/MAE 复盘验收（建议若需脱离对话窗口独立常驻，可单独在 PowerShell 启动 `uv run python -m src.main`）。
+
+---
+
+## 五、常用一键核验命令
+```powershell
+uv run pytest -v
+uv run python scripts/audit_knowledge_base.py
+uv run python scripts/init_and_verify_db.py
+uv run python scripts/verify_phase2_pg16.py
+uv run python scripts/verify_phase3_pg16.py
+uv run python scripts/verify_phase4_pg16.py
+uv run python -m src.main --check-only
+uv run python scripts/run_poc1_benchmark.py --mode offline
+uv run python scripts/run_poc2_macro_replay.py
+uv run python scripts/sync_us_equities.py
+```
