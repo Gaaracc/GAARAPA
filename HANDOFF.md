@@ -26,11 +26,20 @@
 
 ---
 
-## 二、本机运行环境与密钥状态（禁止在回复中回显明文密钥）
+## 二、运行环境、云端/本机分工与密钥状态（禁止在回复中回显明文密钥）
 
-- **操作系统 / 工具链**：Windows 11 + PowerShell 5.1（注意：PS 5.1 不支持 `&&`，请用 `;` 或分开执行）+ Python 3.12.8（`uv` 管理虚拟环境，22 个依赖包已装齐）。
-- **本机数据库**：PostgreSQL 16.16 运行于 `127.0.0.1:5432`（标准沙箱内可直接连接本机 PG16；外网 API 需按规范先沙箱后外放）。
-- **`.env` 配置现状**（已加入 `.gitignore`，严禁输出原始密钥）：
+### 2.1 云端开发 + 本机实盘运行 分工约定
+- **云端开发环境（Antigravity Linux VM）**：
+  - 负责全部代码研发、重构、规则编译、全量单元/集成测试（`uv run pytest -v`）、知识库完整性审计（`scripts/audit_knowledge_base.py`）、离线 POC-1/POC-2 基准回归，以及通过 GitHub Feature Branch + Pull Request 提交审核。
+  - **严格无实盘密钥、不启 Telegram Bot 轮询、不连本机 PG16**：[src/core/config.py](src/core/config.py) 默认 `data_dir=Path("data")`、`tg_session_name=Path("data/tg_readonly_session")`，确保 Linux/macOS/Windows 跨平台零硬编码盘符，不会在 Linux 误建 `E:` 目录。
+- **本机实盘运行环境（Windows 11 + E 盘原生 PG16）**：
+  - 负责 PR 合并后执行 `git pull && uv sync --frozen` 拉取最新代码，依托本机 `.env`（显式覆写 `DATA_DIR=E:\WORK\PriceAction\data` 与全部实盘 API/DB/Bot 密钥）常驻运行 `uv run python -m src.main`，承载 Alpaca SIP 行情同步、11 频道电报监控、Telegram Bot 实盘交互、F08 持仓结构失效监控与 F09 周日双轨 MFE/MAE 复盘。
+  - 本机与云端严禁同时启动同一个 `TG_BOT_TOKEN` 轮询实例（避免 Telegram `409 Conflict`）。
+
+### 2.2 本机实盘环境与密钥现状
+- **操作系统 / 工具链**：Windows 11 + PowerShell 5.1（注意：PS 5.1 不支持 `&&`，请用 `;` 或分开执行）+ Python 3.12.8（`uv` 管理虚拟环境）。
+- **本机数据库**：PostgreSQL 16.16 运行于 `127.0.0.1:5432`（`E:\PostgreSQL\16`，强制 UTC，读写账号 `pa_app` + 只读账号 `pa_readonly`）。
+- **`.env` 配置现状**（已加入 `.gitignore`，仅存于本机，严禁输出原始密钥）：
   - ✅ 已配置：`DATABASE_URL`、`DATABASE_RO_URL`、`ALPACA_API_KEY`、`ALPACA_SECRET_KEY`、`GEMINI_API_KEY`、`TG_BOT_TOKEN`（`@F0rCa11MEbot`）、`TG_ADMIN_CHAT_ID`、`APP_TIMEZONE=Asia/Tokyo`（JST, UTC+9）、`DATA_DIR=E:\WORK\PriceAction\data`、**11 个**实测直连公开美股/宏观电报频道（[config/telegram_channels.yaml](config/telegram_channels.yaml)：`@FinanceNewsDaily`, `@fnnew`, `@GlobalFinance_ZH`, `@finguider_official`, `@Conchstreet120`, `@DNSPODT`, `@tnews365`, `@xhqcankao`, `@pelosi3`, `@Gooaye`, `@glassnode`）。
   - ✅ 自选池已支持 Telegram 内动态 `/watchlist add|remove <SYM>` 持久化写回 [config/watchlist.yaml](config/watchlist.yaml) 并实时补齐 `1W/1D/1H` 行情（已含 `SNDK` 等共 19+ 标的）。
   - ⏳ 可选增强项：`FINNHUB_API_KEY` / `POLYGON_API_KEY`（目前 `Alpaca SIP` + `yfinance` 财报已可独立运行）。
@@ -71,25 +80,32 @@
   - **6 笔观望全避坑**：`SMH`（守 `BPA-NEV-003` 中轴拒买，躲过 `-5.2%`）、`AAPL`（守 `CROSS-TF-001` 1D 顶拒买，躲过 `-6.7%`）。
   - **待编译 P1 实战洞见**：`TSLA -1.02R` 暴露 `1H Surprise Bar` 砸穿 `1D ChLo` 通道下轨时的 70% 过冲卖出真空（`CARD-16-01`），建议在 Phase 3 `P1` 规则编译批次写入 `validator.py`。
 
-### 7. 实盘重大升级汇总（2026-12-02 ～ 12-05，`98 passed` 全绿）
+### 7. 实盘重大升级汇总（2026-12-02 ～ 12-05，`99 passed` 全绿）
 1. **100% 大脑全语义批量宏观引擎（彻底废除关键词白名单）**：
    - [src/macro/gemini_macro_ai.py](src/macro/gemini_macro_ai.py) + [src/macro/state_board.py](src/macro/state_board.py) + [src/main.py](src/main.py)：彻底移除关键词过滤白名单，改为 **Batch LLM Triage（`extract_batch`，1.2s 微批聚合，每批 ≤10 条合并为 1 次 Gemini 请求）**，仅保留 0-Token 去广告、4h 去重、Prompt 注入防护与纯早报大杂烩抬头拦截。
    - **时间半衰期排序 + 去重前置**（[src/macro/scoring.py](src/macro/scoring.py)、[src/macro/store.py](src/macro/store.py)）：汇总窗口扩至 `80` 条并先按主题聚类去重（合并同题材重复快讯如多条美债 5%、黄仁勋听证会、OpenAI 现金消耗），引入时间衰减权重，彻底消除旧闻霸榜挤出今日重磅事件。
    - **确定性定量评分 + 防抖滞回**（[src/macro/scoring.py](src/macro/scoring.py)）：总分 `[-10,+10]`（盘面 35% + 联储 20% + 去重快讯 35% + AI 限幅校准 ±1.5）+ 板块分 `[-5,+5]`，`MACRO_RATES` 更名 `美股大盘` 消除收益率/股市正负反转。
 2. **宏观边际美联储鹰鸽指数 + 3 个月领先滞后因子**：
-   - [src/macro/sources/ocmacro_fed_client.py](src/macro/sources/ocmacro_fed_client.py)：直连免费公开 JSON `https://ocmacro.com/data/fed-hawk-dove.json`（30min 礼貌轮询 + E 盘缓存，强制署名 `来源：宏观边际`）。
+   - [src/macro/sources/ocmacro_fed_client.py](src/macro/sources/ocmacro_fed_client.py)：直连免费公开 JSON `https://ocmacro.com/data/fed-hawk-dove.json`（30min 礼貌轮询 + 本地缓存，强制署名 `来源：宏观边际`）。
    - 自动从 1,451 条历史序列提取 `3个月前指数 / Δ3M 斜率 / 近3月均值与峰谷 / 滞后传导截止月份` 及五态（`HAWKISH_HEADWIND / LAGGED_HAWKISH_OVERHANG / DOVISH_TAILWIND / LAGGED_DOVISH_FADING / NEUTRAL`），接入 `compute_fed_policy_score()` 与 `/analyze` Node-C 宏观叠加提示。
 3. **Friday 风格多模态 PA 看图 + 112 卡实盘问答引擎**：
    - [src/pa_assistant.py](src/pa_assistant.py) + [src/knowledge/router.py](src/knowledge/router.py) + [src/delivery/tg_bot.py](src/delivery/tg_bot.py)：
-     - `/analyze <SYM>`：Node-B 洁净室四图看图 + 完整路由卡片正文 + Layer-3 硬校验（含 1 轮 Expected-vs-Saw 定向自修复循环）+ 新增 **`⚡ 条件埋伏（CONDITIONAL）`** 中间态 + Node-C 冻结后单行宏观叠加；
+     - `/analyze <SYM>`：Node-B 洁净室四图看图 + 完整路由卡片正文 + Layer-3 硬校验（含 1 轮 Expected-vs-Saw 定向自修复循环）+ 新增 **`⚡ 条件埋伏（CONDITIONAL）`** 中间态 + Node-C 冻结后宏观融合；
      - `/scan`：0-Token 全自选池一键扫描排榜 Top 5；
      - 直接发任意 K 线截图（2 阶段 112 卡选卡 → Friday 深度看图/复盘）与直接文字/`/ask`（自动识别美股代码拉取真实 `1D/1H` 日期 K 线表回答实盘问题，无代码时走纯 PA 知识精答）；
-     - **前后端解耦 UX 铁律**：Telegram 前端零斜体 `<i>`、零 `(p.XX)` 页码噪音、零底部 `笔记依据`、零反引号；全量卡片调用数据静默写入结构化日志与 `E:\WORK\PriceAction\data\logs\pa_card_audit.jsonl`。
+     - **前后端解耦 UX 铁律**：Telegram 前端零斜体 `<i>`、零 `(p.XX)` 页码噪音、零底部 `笔记依据`、零反引号；全量卡片调用数据静默写入结构化日志与 `<data_dir>/logs/pa_card_audit.jsonl`。
 4. **稳定性、实时行情与时区加固**：
    - 短连接 `genai.Client`（每次调用独立创建/关闭 + 显式超时 + `attempts=1`），消除空闲连接假死；
    - 启动时、每 5 分钟、`/macro` 与 `/analyze` 前自动补齐过期 `1W/1D/1H` 行情；
    - 中文频道正文内嵌“北京时间”正确锚定 `UTC+8` 并换算至用户本机 `Asia/Tokyo (JST, UTC+9)`（[src/macro/extractor.py](src/macro/extractor.py)、[src/macro/gemini_macro_ai.py](src/macro/gemini_macro_ai.py)）；
    - 修复 `f08_invalidation_monitor` 财报同步方法名拼写（`evaluate_earnings_proximity`）并加异常隔离（[src/main.py](src/main.py)）。
+5. **跨平台默认路径修复 & Friday PA → F06/F07(P1 按钮卡)/F08/F09 全闭环打通**：
+   - [src/core/config.py](src/core/config.py)：`data_dir` 与 `tg_session_name` 默认值改为相对路径 `data` / `data/tg_readonly_session`，消除 Linux 云端误建 `E:` 目录问题（Windows 实盘仍由 `.env` 显式指向 E 盘）。
+   - [src/scanner.py](src/scanner.py) + [src/pa_assistant.py](src/pa_assistant.py) + [src/agents/store.py](src/agents/store.py) + [src/agents/macro_reviewer.py](src/agents/macro_reviewer.py) + [src/delivery/formatter.py](src/delivery/formatter.py) + [src/main.py](src/main.py)：
+     - 补齐 `MANUAL_CMD` 写入 `analysis_runs`（满足 `pa_recommendations` 外键与 `🔍 完整 Trace` 联表查询）；
+     - `pa_assistant` 产出 `LONG`/`SHORT` 后构建并冻结 SHA256 `FrozenPurePASetup`，回写 `analysis_runs` 并发布 `EV-007 (PASetupFrozenEvent)` 进入 F06 宏观融合与 `pa_recommendations` 原子落库；
+     - F07 下发保留 Friday 简洁前端风格的 P1 交互卡（附 `[✅ 我已入场]` / `[⏭️ 不跟]` / `[❌ 误判]` / `[🔍 完整 Trace]` 按钮），并将回调自定义成交价接通 `invalidation_monitor.set_custom_entry_price`，完整激活 F08 持仓结构失效预警与 F09 周日双轨 MFE/MAE 复盘；
+     - 手动 `/analyze` 命中 F06 `VETO`（影子单入库）或 24h IoU 重叠去重时自动补发简洁 P3 说明卡，杜绝静默无响应。
 
 ---
 
@@ -98,8 +114,8 @@
 - [x] **Phase 2（`W2-01` ～ `W2-05`）— 已 100% 通关验收**
 - [x] **Phase 3（`W3-01` ～ `W3-04`）— 已 100% 通关验收**
 - [x] **Phase 4（`W4-01` ～ `W4-04`）— 已 100% 通关验收**
-- [x] **实盘生产化增强（Batch LLM 宏观引擎 + 宏观边际联储 3M 滞后因子 + Friday 多模态 PA 助手 + 实时同步与时区修复）— `98/98` 单测全绿**
-- [ ] **Phase 5（`W5-01` ～ `W5-04`）— 当前进行中**：真实美股交易日 24/7 连续运行观察、Telegram 实盘交互打磨与首期周日 MFE/MAE 复盘验收（建议若需脱离对话窗口独立常驻，可单独在 PowerShell 启动 `uv run python -m src.main`）。
+- [x] **实盘生产化增强（Batch LLM 宏观引擎 + 宏观边际联储 3M 滞后因子 + Friday 多模态 PA 助手 → F06/F07(P1)/F08/F09 全闭环 + 跨平台路径修复）— `99/99` 单测全绿**
+- [ ] **Phase 5（`W5-01` ～ `W5-04`）— 当前进行中**：真实美股交易日 24/7 连续运行观察、Telegram 实盘交互打磨与首期周日 MFE/MAE 复盘验收（本机拉取合并后的 `main` 并在 PowerShell 启动 `uv run python -m src.main`）。
 
 ---
 

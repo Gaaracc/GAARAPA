@@ -38,7 +38,7 @@ class EnvSettings(BaseSettings):
     app_env: Literal["local", "docker", "test"] = "local"
     app_timezone: str = "Asia/Shanghai"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
-    data_dir: Path = Path("E:/WORK/PriceAction/data")
+    data_dir: Path = Path("data")
 
     database_url: str = "postgresql+asyncpg://pa_app:change_me@127.0.0.1:5432/trading_pa"
     database_ro_url: Optional[str] = None
@@ -73,7 +73,7 @@ class EnvSettings(BaseSettings):
     tg_admin_chat_id: Optional[int] = None
     tg_api_id: Optional[int] = None
     tg_api_hash: Optional[str] = None
-    tg_session_name: Path = Path("E:/WORK/PriceAction/data/tg_readonly_session")
+    tg_session_name: Path = Path("data/tg_readonly_session")
     http_proxy: Optional[str] = None
 
     @field_validator("app_timezone")

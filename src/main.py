@@ -424,6 +424,7 @@ class TradingBotApplication:
             store=self.interaction_store,
             event_bus=self.event_bus,
             clock=self.clock,
+            on_custom_price=self._handle_custom_entry_price,
         )
         self.command_router = AdminCommandRouter(
             auth=self.auth_guard,
@@ -496,6 +497,17 @@ class TradingBotApplication:
     async def _fetch_active_positions_dicts(self) -> list[dict[str, Any]]:
         positions = await self.position_repo.list_active_positions()
         return [p.model_dump() for p in positions]
+
+    async def _handle_custom_entry_price(self, rec_id: int, actual_price: float) -> str:
+        """Persist user-replied actual fill price into F08 tracked_positions (strict ±10% guard)."""
+        try:
+            updated = await self.invalidation_monitor.set_custom_entry_price(rec_id, actual_price)
+            return (
+                f"✅ 已记录建议单 <b>#{rec_id}</b>（{escape_html(updated.symbol)}）实际成交价："
+                f"<b>{actual_price:.2f}</b>（初始结构失效位 {updated.initial_invalidation_level:.2f} 保持不变）。"
+            )
+        except ValueError as exc:
+            return f"⚠️ 成交价未更新：{escape_html(str(exc))}（原参考价与失效防线保持不变）。"
 
     async def _handle_review_command(self, period: str) -> str:
         valid_p = period if period in ("7D", "30D", "ALL") else "7D"
@@ -1648,6 +1660,13 @@ class TradingBotApplication:
                 pass
 
         # Friday-style 24/7 Gemini Multimodal PA Vision + Deep 112-Card Application
+        selected_card_ids = [c.card_id for c in bundle.selected_cards]
+        close_1h_utc: Optional[datetime] = None
+        if not df_1h.empty and "bar_close_utc" in df_1h.columns:
+            import pandas as pd
+
+            close_1h_utc = pd.to_datetime(df_1h["bar_close_utc"].iloc[-1], utc=True).to_pydatetime()
+
         if self.pa_assistant is not None and isinstance(self.vision_analyst, OfflineHeuristicAnalyst):
             anchors = s1_for_drill.htf_anchors
             forbid = list(anchors.forbidden_directions) if anchors else []
@@ -1665,16 +1684,6 @@ class TradingBotApplication:
                     knowledge_bundle=bundle,
                     macro_overlay_line_zh=macro_overlay,
                 )
-                # Manual `/analyze` always replies with charts + crisp Friday analysis;
-                # background scans only push when a valid LONG/SHORT opportunity triggers.
-                if is_manual or pa_res.verdict_action in ("LONG", "SHORT"):
-                    await self._enqueue_manual_html_card(
-                        html=pa_res.html_card,
-                        tag=f"pa:{s2.run_id}",
-                        chart_paths=s2.chart_paths,
-                        silent=(not is_manual and pa_res.verdict_action == "WAIT"),
-                    )
-                return None
             except Exception as exc:
                 logger.warning(
                     "Friday PA multimodal analysis failed for %s: %s",
@@ -1692,6 +1701,68 @@ class TradingBotApplication:
                         chart_paths=s2.chart_paths,
                     )
                 return None
+
+            # Actionable LONG/SHORT -> write back TBL-08 analysis_runs & enter F06/F07(P1)/F08/F09 closed loop!
+            if pa_res.verdict_action in ("LONG", "SHORT") and pa_res.frozen_setup is not None:
+                frozen = pa_res.frozen_setup
+                frozen_dict = frozen.setup.model_dump(mode="json")
+                await self.fusion_repo.record_pa_run_result(
+                    run_id=s2.run_id,
+                    selected_card_ids=selected_card_ids,
+                    pa_attempts=list(pa_res.attempts_log),
+                    frozen_pa_json=frozen_dict,
+                    frozen_pa_sha256=frozen.immutable_payload_sha256,
+                    final_decision="PENDING",
+                    ext_meta={
+                        "engine": "friday_pa_assistant",
+                        "model": pa_res.model_used,
+                        "latency_ms": pa_res.latency_ms,
+                        "trigger_source": trigger_source,
+                        "friday_verdict_action": pa_res.verdict_action,
+                    },
+                )
+                ev_frozen = PASetupFrozenEvent(
+                    occurred_at_utc=self.clock.now_utc(),
+                    run_id=s2.run_id,
+                    symbol=sym,
+                    frozen_setup_json=frozen_dict,
+                    frozen_pa_sha256=frozen.immutable_payload_sha256,
+                    computed_net_rr=frozen.computed_net_rr,
+                    card_citations=list(pa_res.cited_cards),
+                    chart_paths=s2.chart_paths,
+                    friday_card_html=pa_res.pure_pa_html_card or pa_res.html_card,
+                    trigger_source=trigger_source,
+                    atr_1h=float(snap_1h.atr_20_ltf),
+                    bar_close_utc=None if is_manual else close_1h_utc,
+                )
+                self.event_bus.publish(ev_frozen)
+                return ev_frozen
+
+            # Non-actionable WAIT / CONDITIONAL -> write back TBL-08 and send P3 card for manual `/analyze`
+            non_action_decision = "WAIT" if pa_res.verdict_action == "CONDITIONAL" else "NO_TRADE"
+            await self.fusion_repo.record_pa_run_result(
+                run_id=s2.run_id,
+                selected_card_ids=selected_card_ids,
+                pa_attempts=list(pa_res.attempts_log),
+                final_decision=non_action_decision,
+                ext_meta={
+                    "engine": "friday_pa_assistant",
+                    "model": pa_res.model_used,
+                    "latency_ms": pa_res.latency_ms,
+                    "trigger_source": trigger_source,
+                    "friday_verdict_action": pa_res.verdict_action,
+                    "validator_downgraded": pa_res.validator_downgraded,
+                    "validator_issues": list(pa_res.validator_issues),
+                },
+            )
+            if is_manual:
+                await self._enqueue_manual_html_card(
+                    html=pa_res.html_card,
+                    tag=f"pa:{s2.run_id}",
+                    chart_paths=s2.chart_paths,
+                    silent=False,
+                )
+            return None
 
         if self.config.env.inference_mode == "antigravity_native" and isinstance(
             self.vision_analyst, OfflineHeuristicAnalyst
@@ -1721,15 +1792,41 @@ class TradingBotApplication:
             chart_paths=chart_paths_obj,
             knowledge_bundle=bundle,
         )
+        pipe_attempts = [
+            {
+                "attempt": idx + 1,
+                "passed": vr.passed,
+                "computed_net_rr": vr.computed_net_rr,
+                "issues": [f"{i.rule_id}: {i.saw}" for i in vr.issues[:3]],
+            }
+            for idx, vr in enumerate(pipe_res.validation_history)
+        ]
         if pipe_res.decision != "TRADE_PLAN" or pipe_res.frozen_setup is None:
+            await self.fusion_repo.record_pa_run_result(
+                run_id=s2.run_id,
+                selected_card_ids=selected_card_ids,
+                pa_attempts=pipe_attempts,
+                final_decision="CIRCUIT_BROKEN" if pipe_res.circuit_broken else "NO_TRADE",
+                ext_meta={"engine": "pa_pipeline", "trigger_source": trigger_source},
+            )
             return None
 
         frozen = pipe_res.frozen_setup
+        frozen_dict = frozen.setup.model_dump(mode="json")
+        await self.fusion_repo.record_pa_run_result(
+            run_id=s2.run_id,
+            selected_card_ids=selected_card_ids,
+            pa_attempts=pipe_attempts,
+            frozen_pa_json=frozen_dict,
+            frozen_pa_sha256=frozen.immutable_payload_sha256,
+            final_decision="PENDING",
+            ext_meta={"engine": "pa_pipeline", "trigger_source": trigger_source},
+        )
         ev_frozen = PASetupFrozenEvent(
             occurred_at_utc=self.clock.now_utc(),
             run_id=s2.run_id,
             symbol=sym,
-            frozen_setup_json=frozen.setup.model_dump(mode="json"),
+            frozen_setup_json=frozen_dict,
             frozen_pa_sha256=frozen.immutable_payload_sha256,
             computed_net_rr=frozen.computed_net_rr,
             card_citations=[
@@ -1737,6 +1834,9 @@ class TradingBotApplication:
                 for c in bundle.selected_cards
             ],
             chart_paths=s2.chart_paths,
+            trigger_source=trigger_source,
+            atr_1h=float(snap_1h.atr_20_ltf),
+            bar_close_utc=None if is_manual else close_1h_utc,
         )
         self.event_bus.publish(ev_frozen)
         return ev_frozen
@@ -1778,9 +1878,69 @@ class TradingBotApplication:
     # ------------------------------------------------------------------
     # Service 5: F06 Node-C Macro Fusion Worker
     # ------------------------------------------------------------------
+    async def process_frozen_pa_event(self, ev: PASetupFrozenEvent) -> Any:
+        """Run F06 Node-C macro fusion for one frozen EV-007 event and update caches / manual fallback."""
+        sector_map = {w.symbol: w.sector for w in self.config.watchlist.watchlist}
+        bench_ctx = build_benchmark_context(
+            df_spy_1w=self.parquet_store.load("SPY", "1W"),
+            df_spy_1d=self.parquet_store.load("SPY", "1D"),
+            df_qqq_1w=self.parquet_store.load("QQQ", "1W"),
+            df_qqq_1d=self.parquet_store.load("QQQ", "1D"),
+            df_vix_1d=self.parquet_store.load("^VIX", "1D"),
+        )
+        macro_overlay = await self._build_macro_overlay_line(ev.symbol)
+        fres = await self.macro_fusion.fuse(
+            event=ev,
+            benchmark=BenchmarkMarketContext(
+                spy_1d_cycle=bench_ctx.spy_cycle,
+                qqq_1d_cycle=bench_ctx.qqq_cycle,
+                vix_close=bench_ctx.vix_close,
+            ),
+            symbol_sector=sector_map.get(ev.symbol, "OTHER"),
+            atr_1h=ev.atr_1h,
+            bar_close_utc=ev.bar_close_utc,
+            macro_overlay_line_zh=macro_overlay,
+        )
+        if fres.rec_id is not None and fres.recommendation is not None:
+            rec = fres.recommendation
+            self._rec_snapshot_cache[fres.rec_id] = {
+                "symbol": rec.symbol,
+                "direction": rec.direction,
+                "execution_timeframe": rec.execution_timeframe,
+                "entry_ref_price": rec.entry_ref_price,
+                "initial_invalidation_level": rec.initial_invalidation_level,
+                "signal_bar_extreme": rec.initial_invalidation_level,
+                "setup_name": rec.setup_name,
+                "cited_cards": rec.cited_cards,
+            }
+
+        # Guarantee manual `/analyze` never falls silent when F06 vetoes (shadow) or dedup-suppresses P1
+        if ev.trigger_source == "MANUAL_CMD" and (fres.is_shadow or fres.dedup_suppressed):
+            base_card = (ev.friday_card_html or f"📐 <b>{escape_html(ev.symbol)} 纯 PA 信号已冻结</b>").strip()
+            if fres.is_shadow:
+                reasons_txt = "\n".join(
+                    f"• {escape_html(r)}" for r in fres.review.devils_advocate_reasons[:3]
+                )
+                notice = (
+                    f"<blockquote><b>🚫 节点 C 宏观风控拦截（VETO · 影子单 #{fres.rec_id} 已入库）</b>\n"
+                    f"{escape_html(fres.review.macro_rationale_zh)}\n"
+                    f"{reasons_txt}</blockquote>"
+                )
+            else:
+                notice = (
+                    f"<blockquote><b>♻️ 24h 重叠去重拦截（IoU={fres.overlap_iou:.2f}）</b>\n"
+                    f"24 小时内已有同方向高度重叠区间的开仓建议，为防刷屏不重复下发 P1 按钮卡。</blockquote>"
+                )
+            await self._enqueue_manual_html_card(
+                html=base_card + "\n" + notice,
+                tag=f"f06block:{ev.run_id}",
+                chart_paths=ev.chart_paths,
+                silent=False,
+            )
+        return fres
+
     async def _svc_f06_macro_fusion(self, stop_event: asyncio.Event) -> None:
         q_frozen = self.event_bus.subscribe("pa.setup_frozen", "f06_fusion")
-        sector_map = {w.symbol: w.sector for w in self.config.watchlist.watchlist}
         while not stop_event.is_set():
             try:
                 ev = await asyncio.wait_for(q_frozen.get(), timeout=0.5)
@@ -1788,36 +1948,16 @@ class TradingBotApplication:
                 continue
             if not isinstance(ev, PASetupFrozenEvent):
                 continue
-
-            bench_ctx = build_benchmark_context(
-                df_spy_1w=self.parquet_store.load("SPY", "1W"),
-                df_spy_1d=self.parquet_store.load("SPY", "1D"),
-                df_qqq_1w=self.parquet_store.load("QQQ", "1W"),
-                df_qqq_1d=self.parquet_store.load("QQQ", "1D"),
-                df_vix_1d=self.parquet_store.load("^VIX", "1D"),
-            )
-            fres = await self.macro_fusion.fuse(
-                event=ev,
-                benchmark=BenchmarkMarketContext(
-                    spy_1d_cycle=bench_ctx.spy_cycle,
-                    qqq_1d_cycle=bench_ctx.qqq_cycle,
-                    vix_close=bench_ctx.vix_close,
-                    vix_20d_pct=bench_ctx.vix_20d_pct,
-                ),
-                symbol_sector=sector_map.get(ev.symbol, "OTHER"),
-            )
-            if fres.rec_id is not None and fres.recommendation is not None:
-                rec = fres.recommendation
-                self._rec_snapshot_cache[fres.rec_id] = {
-                    "symbol": rec.symbol,
-                    "direction": rec.direction,
-                    "execution_timeframe": rec.execution_timeframe,
-                    "entry_ref_price": rec.entry_ref_price,
-                    "initial_invalidation_level": rec.initial_invalidation_level,
-                    "signal_bar_extreme": rec.initial_invalidation_level,
-                    "setup_name": rec.setup_name,
-                    "cited_cards": rec.cited_cards,
-                }
+            try:
+                await self.process_frozen_pa_event(ev)
+            except Exception as exc:
+                logger.error(
+                    "F06 macro fusion worker error for %s (%s): %s",
+                    ev.symbol,
+                    ev.run_id,
+                    exc,
+                    extra={"service": "f06_fusion", "run_id": ev.run_id},
+                )
 
     # ------------------------------------------------------------------
     # Service 6: F08 Post-Entry 0-Token Structural Invalidation Monitor

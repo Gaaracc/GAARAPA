@@ -38,7 +38,14 @@ from src.core.clock import Clock, SystemClock
 from src.delivery.formatter import escape_html
 from src.knowledge.models import KnowledgeBundle, LoadedCard
 from src.knowledge.router import KnowledgeRouter
-from src.schemas import BPAStructureSnapshot, PurePASetup
+from src.schemas import (
+    BPAStructureSnapshot,
+    CardCitation,
+    FrozenPurePASetup,
+    PurePASetup,
+    PurePASetupV22,
+    compute_frozen_pa_sha256,
+)
 from src.storage.repositories import LLMUsageEntry, TradingRepository
 from src.validator import AlBrooksHardValidator, format_expected_vs_saw
 
@@ -373,6 +380,10 @@ class StockPAAnalysisResult:
     validator_downgraded: bool = False
     validator_issues: list[str] = field(default_factory=list)
     cited_cards: list[dict[str, str]] = field(default_factory=list)
+    pure_pa_html_card: str = ""
+    frozen_setup: Optional[FrozenPurePASetup] = None
+    computed_net_rr: Optional[float] = None
+    attempts_log: list[dict[str, Any]] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -840,10 +851,16 @@ class FridayPAAssistant:
             if v.setup_plan is None:
                 return "WAIT", ["缺少完整结构参考价位"], "Expected setup_plan when verdict_action is LONG/SHORT", None
 
-            if self.validator is None:
-                return act, [], "", None
-
             plan = v.setup_plan
+            ez_lo = round(min(plan.entry_zone_low, plan.entry_zone_high), 6)
+            ez_hi = round(max(plan.entry_zone_low, plan.entry_zone_high), 6)
+            entry_ref = round(0.5 * (ez_lo + ez_hi), 6)
+            if self.validator is None:
+                risk = abs(entry_ref - plan.stop_loss)
+                reward = abs(plan.take_profit_1 - entry_ref)
+                rr_fallback = round(reward / max(risk, 1e-6), 2) if risk > 1e-9 else None
+                return act, [], "", rr_fallback
+
             pseudo_setup = PurePASetup(
                 has_valid_setup=True,
                 market_cycle_assessment=snapshot_1h.ltf_market_cycle,
@@ -853,6 +870,8 @@ class FridayPAAssistant:
                 setup_name=plan.setup_name,
                 entry_type=plan.entry_type,
                 entry_price=plan.entry_price,
+                entry_zone_low=ez_lo,
+                entry_zone_high=ez_hi,
                 stop_loss=plan.stop_loss,
                 take_profit_1=plan.take_profit_1,
                 take_profit_2=plan.take_profit_2,
@@ -889,6 +908,17 @@ class FridayPAAssistant:
 
         final_action, val_issue_msgs, repair_fb, computed_rr = _validate_verdict(verdict_obj)
         downgraded = bool(val_issue_msgs)
+        attempts_log: list[dict[str, Any]] = [
+            {
+                "attempt": 1,
+                "model": model_used,
+                "latency_ms": latency_ms,
+                "proposed_action": verdict_obj.verdict_action,
+                "validated_action": final_action,
+                "computed_net_rr": computed_rr,
+                "issues": list(val_issue_msgs),
+            }
+        ]
 
         # Single targeted repair pass if Attempt 1 failed geometric / R:R check (skip hard Barbwire/forbidden-dir)
         is_hard_unrepairable = snapshot_1h.is_barbwire or any(
@@ -919,11 +949,22 @@ class FridayPAAssistant:
                 latency_ms += latency_ms2
                 final_action, val_issue_msgs, _, computed_rr = _validate_verdict(verdict_obj)
                 downgraded = bool(val_issue_msgs)
+                attempts_log.append(
+                    {
+                        "attempt": 2,
+                        "model": model_used2,
+                        "latency_ms": latency_ms2,
+                        "proposed_action": verdict_obj.verdict_action,
+                        "validated_action": final_action,
+                        "computed_net_rr": computed_rr,
+                        "issues": list(val_issue_msgs),
+                    }
+                )
             except Exception as exc:
                 logger.debug("Optional PA repair pass failed cleanly, keeping downgraded WAIT: %s", exc)
 
         # Render crisp, upright Friday-style Telegram HTML card
-        html_card = self._render_stock_card_html(
+        pure_pa_html_card = self._render_stock_card_html(
             symbol=symbol,
             snapshot_1d=snapshot_1d,
             snapshot_1h=snapshot_1h,
@@ -932,7 +973,22 @@ class FridayPAAssistant:
             computed_rr=computed_rr,
             downgraded=downgraded,
             val_issue_msgs=val_issue_msgs,
-            macro_overlay_line_zh=macro_overlay_line_zh,
+            macro_overlay_line_zh=None,
+        )
+        html_card = (
+            self._render_stock_card_html(
+                symbol=symbol,
+                snapshot_1d=snapshot_1d,
+                snapshot_1h=snapshot_1h,
+                verdict=verdict_obj,
+                final_action=final_action,
+                computed_rr=computed_rr,
+                downgraded=downgraded,
+                val_issue_msgs=val_issue_msgs,
+                macro_overlay_line_zh=macro_overlay_line_zh,
+            )
+            if (macro_overlay_line_zh and macro_overlay_line_zh.strip())
+            else pure_pa_html_card
         )
 
         cited = [
@@ -944,6 +1000,72 @@ class FridayPAAssistant:
                 {"card_id": c.card_id, "source_pages": c.source_pages}
                 for c in knowledge_bundle.selected_cards[:4]
             ]
+
+        frozen_setup: Optional[FrozenPurePASetup] = None
+        if final_action in ("LONG", "SHORT") and verdict_obj.setup_plan is not None:
+            plan = verdict_obj.setup_plan
+            ez_lo = round(min(plan.entry_zone_low, plan.entry_zone_high), 6)
+            ez_hi = round(max(plan.entry_zone_low, plan.entry_zone_high), 6)
+            entry_ref = round(0.5 * (ez_lo + ez_hi), 6)
+            risk = abs(entry_ref - plan.stop_loss)
+            reward = abs(plan.take_profit_1 - entry_ref)
+            effective_rr = (
+                round(float(computed_rr), 4)
+                if computed_rr is not None
+                else round(reward / max(risk, 1e-6), 4)
+            )
+            exec_tf: Literal["1D", "1H"] = "1D" if snapshot_1h.ltf_timeframe == "1D" else "1H"
+            sig_label = snapshot_1h.recent_bars[-1].label if snapshot_1h.recent_bars else "B0"
+            opp_trigger = (
+                verdict_obj.bear_trigger_zh if final_action == "LONG" else verdict_obj.bull_trigger_zh
+            ).strip()
+            tech_counters: list[str] = []
+            for raw_note in (
+                opp_trigger,
+                verdict_obj.discipline_note_zh,
+                f"若收盘跌破/突破初始结构失效位 {plan.stop_loss:.2f}（{plan.invalidation_condition_zh}），原纯 PA 结构立即失效。",
+            ):
+                cleaned_note = _clean_display_prose(raw_note)
+                if len(cleaned_note) >= 12 and cleaned_note not in tech_counters:
+                    tech_counters.append(cleaned_note)
+
+            setup_v22 = PurePASetupV22(
+                has_valid_setup=True,
+                execution_timeframe=exec_tf,
+                market_cycle_assessment=snapshot_1h.ltf_market_cycle,
+                always_in_assessment=snapshot_1h.always_in,
+                direction=final_action,
+                trade_style="SWING",
+                setup_name=_clean_display_prose(plan.setup_name) or plan.setup_name,
+                signal_bar_label=sig_label,
+                entry_type=plan.entry_type,
+                entry_zone_low=ez_lo,
+                entry_zone_high=ez_hi,
+                initial_invalidation_level=round(plan.stop_loss, 6),
+                magnet_target_1=round(plan.take_profit_1, 6),
+                magnet_target_2=(
+                    round(plan.take_profit_2, 6) if plan.take_profit_2 is not None else None
+                ),
+                invalidation_condition_zh=_clean_display_prose(plan.invalidation_condition_zh)
+                or plan.invalidation_condition_zh,
+                matched_rule_ids=list(verdict_obj.matched_rule_ids or ["BPA-CTX-001"]),
+                cited_cards=[
+                    CardCitation(card_id=c["card_id"], source_pages=c["source_pages"])
+                    for c in cited
+                ],
+                technical_counter_arguments=tech_counters[:4],
+                rationale_zh=_clean_display_prose(verdict_obj.one_line_verdict_zh)
+                or verdict_obj.one_line_verdict_zh,
+            )
+            frozen_sha = compute_frozen_pa_sha256(symbol, setup_v22)
+            frozen_setup = FrozenPurePASetup(
+                run_id=run_id,
+                symbol=symbol,
+                setup=setup_v22,
+                computed_net_rr=effective_rr,
+                immutable_payload_sha256=frozen_sha,
+            )
+            computed_rr = effective_rr
 
         self._record_card_audit(
             flow="analyze_stock",
@@ -965,6 +1087,10 @@ class FridayPAAssistant:
             validator_downgraded=downgraded,
             validator_issues=val_issue_msgs,
             cited_cards=cited,
+            pure_pa_html_card=pure_pa_html_card,
+            frozen_setup=frozen_setup,
+            computed_net_rr=computed_rr,
+            attempts_log=attempts_log,
         )
 
     def _render_stock_card_html(
