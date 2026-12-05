@@ -373,3 +373,56 @@ async def test_f06_insufficient_da_triggers_retry_then_downgrades_to_wait_err_f0
     assert res.verdict == "WAIT"
     assert res.suggested_size_factor == 0.0
     assert "ERR-F06-004" in res.warnings
+
+
+async def test_pg_record_pa_run_result_uses_typed_dynamic_sql_without_null_case() -> None:
+    """Regression: asyncpg rejects `CASE WHEN :param IS NULL ... CAST(:param AS JSONB)`."""
+    from contextlib import asynccontextmanager
+
+    from src.agents.store import PostgreSQLFusionRepository
+
+    executed: list[tuple[str, dict]] = []
+
+    class _FakeSession:
+        @asynccontextmanager
+        async def begin(self):
+            yield
+
+        async def execute(self, stmt, params):
+            executed.append((str(stmt), dict(params)))
+
+    @asynccontextmanager
+    async def _fake_sf():
+        yield _FakeSession()
+
+    repo = PostgreSQLFusionRepository(_fake_sf)  # type: ignore[arg-type]
+
+    # Case 1: WAIT / NO_TRADE (frozen_pa_json=None, frozen_pa_sha256=None)
+    await repo.record_pa_run_result(
+        run_id="run-wait-1",
+        selected_card_ids=["CARD-08-04"],
+        pa_attempts=[{"attempt": 1}],
+        final_decision="NO_TRADE",
+        ext_meta={"engine": "friday_pa_assistant"},
+    )
+    sql1, params1 = executed[0]
+    assert "IS NULL" not in sql1
+    assert "frozen_pa" not in params1
+    assert "frozen_sha" not in params1
+    assert all(v is not None for v in params1.values())
+
+    # Case 2: LONG / SHORT frozen payload
+    await repo.record_pa_run_result(
+        run_id="run-long-1",
+        selected_card_ids=["CARD-08-04"],
+        pa_attempts=[{"attempt": 1}],
+        frozen_pa_json={"direction": "LONG"},
+        frozen_pa_sha256="abc123",
+        final_decision="PENDING",
+    )
+    sql2, params2 = executed[1]
+    assert "IS NULL" not in sql2
+    assert "frozen_pa_json = CAST(:frozen_pa AS JSONB)" in sql2
+    assert params2["frozen_sha"] == "abc123"
+    assert all(v is not None for v in params2.values())
+

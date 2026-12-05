@@ -172,38 +172,34 @@ class PostgreSQLFusionRepository(FusionRepository):
         final_decision: Optional[str] = None,
         ext_meta: Optional[dict[str, Any]] = None,
     ) -> None:
+        set_clauses = [
+            "selected_card_ids_json = CAST(:card_ids AS JSONB)",
+            "pa_attempts_json = CAST(:attempts AS JSONB)",
+        ]
+        params: dict[str, Any] = {
+            "card_ids": json.dumps(selected_card_ids, ensure_ascii=False),
+            "attempts": json.dumps(pa_attempts, ensure_ascii=False),
+            "run_id": run_id,
+        }
+        if frozen_pa_json is not None:
+            set_clauses.append("frozen_pa_json = CAST(:frozen_pa AS JSONB)")
+            params["frozen_pa"] = json.dumps(frozen_pa_json, ensure_ascii=False)
+        if frozen_pa_sha256 is not None:
+            set_clauses.append("frozen_pa_sha256 = :frozen_sha")
+            params["frozen_sha"] = frozen_pa_sha256
+        if final_decision is not None:
+            set_clauses.append("final_decision = :decision")
+            params["decision"] = final_decision
+        if ext_meta:
+            set_clauses.append(
+                "ext_meta_json = COALESCE(ext_meta_json, '{}'::jsonb) || CAST(:ext_meta AS JSONB)"
+            )
+            params["ext_meta"] = json.dumps(ext_meta, ensure_ascii=False)
+
+        sql = f"UPDATE analysis_runs SET {', '.join(set_clauses)} WHERE run_id = :run_id"
         async with self._session_factory() as session:
             async with session.begin():
-                await session.execute(
-                    text(
-                        """
-                        UPDATE analysis_runs
-                        SET selected_card_ids_json = CAST(:card_ids AS JSONB),
-                            pa_attempts_json = CAST(:attempts AS JSONB),
-                            frozen_pa_json = CASE
-                                WHEN :frozen_pa IS NULL THEN frozen_pa_json
-                                ELSE CAST(:frozen_pa AS JSONB)
-                            END,
-                            frozen_pa_sha256 = COALESCE(:frozen_sha, frozen_pa_sha256),
-                            final_decision = COALESCE(:decision, final_decision),
-                            ext_meta_json = COALESCE(ext_meta_json, '{}'::jsonb) || CAST(:ext_meta AS JSONB)
-                        WHERE run_id = :run_id
-                        """
-                    ),
-                    {
-                        "card_ids": json.dumps(selected_card_ids, ensure_ascii=False),
-                        "attempts": json.dumps(pa_attempts, ensure_ascii=False),
-                        "frozen_pa": (
-                            json.dumps(frozen_pa_json, ensure_ascii=False)
-                            if frozen_pa_json is not None
-                            else None
-                        ),
-                        "frozen_sha": frozen_pa_sha256,
-                        "decision": final_decision,
-                        "ext_meta": json.dumps(ext_meta or {}, ensure_ascii=False),
-                        "run_id": run_id,
-                    },
-                )
+                await session.execute(text(sql), params)
 
     async def commit_recommendation_atomically(
         self,

@@ -1855,20 +1855,36 @@ class TradingBotApplication:
                 except asyncio.QueueEmpty:
                     continue
                 handled = True
-                if isinstance(ev, ManualAnalyzeRequestEvent):
-                    await self.process_symbol_scan_and_pa(
-                        ev.symbol, "MANUAL_CMD", force_stage2=ev.force_stage2
+                try:
+                    if isinstance(ev, ManualAnalyzeRequestEvent):
+                        await self.process_symbol_scan_and_pa(
+                            ev.symbol, "MANUAL_CMD", force_stage2=ev.force_stage2
+                        )
+                    elif isinstance(ev, HighImpactMacroEvent):
+                        targets = ev.affected_symbols or [
+                            w.symbol for w in self.config.watchlist.watchlist if w.enabled
+                        ][:5]
+                        for sym in targets:
+                            try:
+                                await self.process_symbol_scan_and_pa(sym, "MACRO_SURGE")
+                            except Exception as sym_exc:
+                                logger.exception(
+                                    "F03/F05 MACRO_SURGE scan error for %s: %s",
+                                    sym,
+                                    sym_exc,
+                                    extra={"service": "f03_f05_worker"},
+                                )
+                    elif isinstance(ev, CandleClosedEvent) and ev.timeframe in ("1H", "1D"):
+                        trig = "SCHEDULE_1D" if ev.timeframe == "1D" else "SCHEDULE_1H"
+                        if not ev.symbol.startswith("^"):
+                            await self.process_symbol_scan_and_pa(ev.symbol, trig)
+                except Exception as exc:
+                    logger.exception(
+                        "F03/F05 worker event error (%s): %s",
+                        type(ev).__name__,
+                        exc,
+                        extra={"service": "f03_f05_worker"},
                     )
-                elif isinstance(ev, HighImpactMacroEvent):
-                    targets = ev.affected_symbols or [
-                        w.symbol for w in self.config.watchlist.watchlist if w.enabled
-                    ][:5]
-                    for sym in targets:
-                        await self.process_symbol_scan_and_pa(sym, "MACRO_SURGE")
-                elif isinstance(ev, CandleClosedEvent) and ev.timeframe in ("1H", "1D"):
-                    trig = "SCHEDULE_1D" if ev.timeframe == "1D" else "SCHEDULE_1H"
-                    if not ev.symbol.startswith("^"):
-                        await self.process_symbol_scan_and_pa(ev.symbol, trig)
             if not handled:
                 try:
                     await asyncio.wait_for(stop_event.wait(), timeout=0.25)
