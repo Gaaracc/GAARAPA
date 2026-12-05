@@ -537,3 +537,333 @@ async def test_app_runtime_boots_all_8_services_and_gracefully_shuts_down(tmp_pa
 
     await app.shutdown(reason="TEST_SIGINT", grace_timeout_sec=5.0)
     assert all(hb.status == "STOPPED" for hb in app.supervisor.heartbeats.values())
+
+
+@pytest.mark.asyncio
+async def test_friday_pa_assistant_full_closed_loop_f06_p1_f08_f09(tmp_path: Path):
+    """Verify Friday PA LONG -> analysis_runs -> F06 -> P1 Friday button card -> F08 -> F09 + VETO/WAIT paths."""
+    from src.macro.models import MacroStateBoard, UpcomingRiskWindow
+    from src.pa_assistant import (
+        FridayPAAssistant,
+        _CitedCardRef,
+        _FridayStockChartVerdict,
+        _FridayStockSetupPlan,
+    )
+
+    t0 = datetime(2026, 5, 4, 15, 30, tzinfo=UTC)
+    clock = SimulatedClock(t0)
+    cfg = load_app_config(config_dir=PROJECT_ROOT / "config", ensure_data_dirs=False)
+    cfg.env.app_env = "test"
+    cfg.env.data_dir = tmp_path
+    cfg.env.tg_admin_chat_id = 777001
+    for ch in cfg.telegram.channels:
+        ch.enabled = False
+
+    # Prepare realistic trending Parquet candles for NVDA + benchmarks (SPY, QQQ, ^VIX)
+    pstore = ParquetCandleStore(tmp_path)
+    df_1w = _build_trending_ohlcv(t0 - timedelta(days=900), n=120, step_hours=168, start_price=60.0, drift=0.55)
+    df_1d = _build_trending_ohlcv(t0 - timedelta(days=200), n=120, step_hours=24, start_price=95.0, drift=0.35)
+    df_1h = _build_trending_ohlcv(t0 - timedelta(hours=140), n=140, step_hours=1, start_price=110.0, drift=0.16)
+    for sym in ("NVDA", "SPY", "QQQ"):
+        pstore.save_atomic(sym, "1W", df_1w)
+        pstore.save_atomic(sym, "1D", df_1d)
+        pstore.save_atomic(sym, "1H", df_1h)
+    df_vix = _build_trending_ohlcv(t0 - timedelta(days=200), n=120, step_hours=24, start_price=16.0, drift=0.01)
+    pstore.save_atomic("^VIX", "1D", df_vix)
+
+    last_px = float(df_1h["close"].iloc[-1])
+    snap_probe = analyze_bpa_structure(df_1d, df_1h, "NVDA", "1D", "1H")
+    atr = snap_probe.atr_20_ltf
+    entry_lo = round(last_px - 0.15 * atr, 2)
+    entry_hi = round(last_px + 0.15 * atr, 2)
+    inv_lvl = round(last_px - 1.5 * atr, 2)
+    tp1 = round(last_px + 4.0 * atr, 2)
+
+    class _DynamicRunner:
+        def __init__(self, verdict_box: list[_FridayStockChartVerdict]):
+            self.verdict_box = verdict_box
+
+        async def run_structured(self, *, system_instruction, inputs, schema_cls, run_id=None):
+            return self.verdict_box[0], "gemini-3.5-flash-lite", 310
+
+    long_verdict = _FridayStockChartVerdict(
+        verdict_action="LONG",
+        one_line_verdict_zh="日线多头延续，1H 回踩均线构筑 H2 强阳确认做多。",
+        chart_facts_zh="1D 维持多头通道，1H 回踩 EMA20 后收出饱满阳线，买盘承接清晰。",
+        brooks_breakdown=[
+            "日线顺势多头背景清晰，1H 第二入场点配合饱满实体信号 K（p.8）。",
+            "下方结构失效位明确，上方等距目标空间充裕。",
+        ],
+        setup_plan=_FridayStockSetupPlan(
+            setup_name="1H H2 顺势突破回踩",
+            entry_type="STOP",
+            entry_price=round(0.5 * (entry_lo + entry_hi), 2),
+            entry_zone_low=entry_lo,
+            entry_zone_high=entry_hi,
+            stop_loss=inv_lvl,
+            take_profit_1=tp1,
+            invalidation_condition_zh=f"1H 实体收盘跌破 {inv_lvl:.2f} 则多头结构失效",
+        ),
+        bear_trigger_zh="若连续收阴回吞信号柱并跌破下方摆动低点，则多头结构转弱。",
+        discipline_note_zh="按结构位反推止损与仓位，下单/SL/TP 由您自主决策。",
+        matched_rule_ids=["BPA-CTX-001", "BPA-ENT-001"],
+        cited_cards=[_CitedCardRef(card_id="CARD-08-04", source_pages="p.8")],
+    )
+    verdict_box = [long_verdict]
+
+    base_repo = InMemoryTestRepository()
+    macro_repo = InMemoryMacroRepository()
+    await macro_repo.save_state_board(
+        MacroStateBoard(
+            board_scope="us_equity",
+            snapshot_version=1,
+            net_bias="RISK_ON",
+            sector_bias={"SEMIS": "BULLISH", "TECH": "BULLISH"},
+            dominant_narrative="核心通胀温和，美股半导体板块资金流入顺风。",
+            active_event_ids=[],
+            updated_at_utc=t0,
+        )
+    )
+    fusion_repo = InMemoryFusionRepository(outbox_repo=base_repo)
+    pos_repo = InMemoryPositionRepository()
+    review_repo = InMemoryReviewRepository()
+    outbox_store = InMemoryOutboxStateStore(base_repo)
+    interaction_store = InMemoryBotInteractionStore()
+    transport = RecordingTelegramTransport()
+
+    kb_router = KnowledgeRouter(project_root=PROJECT_ROOT)
+    rules_file = PROJECT_ROOT / "rules" / "al_brooks_core.md"
+    validator = AlBrooksHardValidator(valid_rule_ids=load_valid_rule_ids(rules_file))
+    pa_assistant = FridayPAAssistant(
+        api_key="test-key",
+        knowledge_router=kb_router,
+        validator=validator,
+        runner=_DynamicRunner(verdict_box),  # type: ignore[arg-type]
+        clock=clock,
+    )
+
+    app = TradingBotApplication(
+        config=cfg,
+        clock=clock,
+        trading_repo=base_repo,
+        macro_repo=macro_repo,
+        fusion_repo=fusion_repo,
+        position_repo=pos_repo,
+        review_repo=review_repo,
+        outbox_store=outbox_store,
+        interaction_store=interaction_store,
+        telegram_transport=transport,
+        pa_assistant=pa_assistant,
+        enable_ptb_polling=False,
+    )
+
+    # 1. Friday PA produces LONG -> writes back TBL-08 analysis_runs & emits EV-007 (NOT raw P3!)
+    ev_frozen = await app.process_symbol_scan_and_pa("NVDA", "MANUAL_CMD", force_stage2=True)
+    assert ev_frozen is not None
+    assert ev_frozen.symbol == "NVDA"
+    assert ev_frozen.friday_card_html is not None
+    assert "<i>" not in ev_frozen.friday_card_html
+    assert "p.8" not in ev_frozen.friday_card_html
+    run_trace = fusion_repo.analysis_runs[ev_frozen.run_id]
+    assert len(run_trace["selected_card_ids_json"]) >= 2
+    assert len(run_trace["pa_attempts_json"]) == 1
+    assert run_trace["frozen_pa_sha256"] == ev_frozen.frozen_pa_sha256
+    assert run_trace["frozen_pa_json"]["direction"] == "LONG"
+    assert len(base_repo.outbox) == 0  # Did NOT bypass F06 with a raw P3 card!
+
+    # 2. F06 Node-C Fusion -> commits TBL-09 pa_recommendations + updates TBL-08 + enqueues TBL-15 P1
+    fres = await app.process_frozen_pa_event(ev_frozen)
+    assert fres.rec_id == 1
+    assert fres.verdict in ("APPROVE_FULL", "APPROVE_REDUCED")
+    assert fres.is_shadow is False
+    saved_rec = fusion_repo.recommendations[1]
+    assert saved_rec.symbol == "NVDA" and saved_rec.direction == "LONG"
+    assert saved_rec.ext_meta.get("entry_order_type") == "STOP"
+    assert fusion_repo.analysis_runs[ev_frozen.run_id]["final_decision"] == fres.verdict
+    assert len(base_repo.outbox) == 1
+    assert next(iter(base_repo.outbox.values())).channel_priority == "P1"
+
+    # 3. F07 OutboxDispatcher delivers Friday-style P1 interactive button card
+    stats = await app.outbox_dispatcher.dispatch_batch()
+    assert stats["sent"] == 1
+    assert len(transport.sent) == 1
+    _, p1_msg = transport.sent[0]
+    assert len(p1_msg.photo_paths) == 4
+    assert "🟢 顺势做多机会（LONG）" in p1_msg.caption_html
+    assert "阿布笔记拆解" in p1_msg.caption_html
+    assert "宏观融合" in p1_msg.caption_html
+    assert "反证风险" in p1_msg.caption_html
+    assert "建议单 #1" in p1_msg.caption_html
+    assert "<i>" not in p1_msg.caption_html
+    assert "p.8" not in p1_msg.caption_html
+    btn_map = {b.callback_data: b.text for row in p1_msg.buttons for b in row}
+    assert btn_map["rec:1:ENT"] == "✅ 我已入场"
+    assert btn_map["rec:1:SKP"] == "⏭️ 不跟"
+    assert btn_map["rec:1:FLS"] == "❌ 误判"
+    assert btn_map["trc:1:V"] == "🔍 完整 Trace"
+    assert outbox_store.backfilled_rec_msg_ids[1] == 1001
+
+    # 4. User clicks [✅ 我已入场] + replies custom fill price -> F08 binds & tracks ACTIVE position
+    interaction_store.recommendations[1] = {
+        "rec_id": 1,
+        "run_id": ev_frozen.run_id,
+        "symbol": "NVDA",
+        "direction": "LONG",
+        "entry_ref_price": saved_rec.entry_ref_price,
+        "user_feedback": "UNRESPONDED",
+    }
+    cb_res = await app.callback_router.handle_callback(777001, "cbq-friday-1", "rec:1:ENT")
+    assert cb_res.authorized and cb_res.handled and cb_res.emitted_event is not None
+    await app._handle_f08_user_feedback(cb_res.emitted_event)
+    active_positions = await pos_repo.list_active_positions()
+    assert len(active_positions) == 1
+    pos = active_positions[0]
+    assert pos.rec_id == 1 and pos.symbol == "NVDA"
+
+    app.callback_router.register_reply_prompt(8801, "CUSTOM_PRICE", 1)
+    custom_px = round(saved_rec.entry_ref_price + 0.05, 2)
+    reply_res = await app.callback_router.handle_reply_message(777001, 8801, str(custom_px))
+    assert reply_res.matched_prompt and reply_res.parsed_price == custom_px
+    updated_pos = await pos_repo.get_position_by_rec_id(1)
+    assert updated_pos is not None
+    assert updated_pos.actual_entry_price == custom_px
+    assert updated_pos.initial_invalidation_level == saved_rec.initial_invalidation_level
+
+    # 5. Breakdown 1H bars trigger F08 INV-LONG-001 RED alert -> feeds F09 MFE/MAE & Postmortem
+    t_break = t0 + timedelta(hours=2)
+    clock.set_utc(t_break)
+    break_df = df_1h.copy()
+    break_df.iloc[-1, break_df.columns.get_loc("open")] = inv_lvl + 0.2
+    break_df.iloc[-1, break_df.columns.get_loc("high")] = inv_lvl + 0.3
+    break_df.iloc[-1, break_df.columns.get_loc("low")] = inv_lvl - 2.0
+    break_df.iloc[-1, break_df.columns.get_loc("close")] = inv_lvl - 1.5
+    break_df.iloc[-1, break_df.columns.get_loc("bar_close_utc")] = t_break
+    alerts = await app.invalidation_monitor.evaluate_candle_close("NVDA", "1H", break_df, t_break)
+    red_alerts = [a for a in alerts if a.severity == "RED"]
+    assert len(red_alerts) >= 1
+
+    # Sync recommendation & alert into InMemoryReviewRepository and verify F09 settlement
+    review_repo.add_recommendation(
+        TrackableRecommendation(
+            rec_id=1,
+            run_id=ev_frozen.run_id,
+            symbol="NVDA",
+            direction="LONG",
+            execution_timeframe="1H",
+            setup_name=saved_rec.setup_name,
+            entry_zone_low=saved_rec.entry_zone_low,
+            entry_zone_high=saved_rec.entry_zone_high,
+            entry_ref_price=saved_rec.entry_ref_price,
+            actual_entry_price=custom_px,
+            initial_invalidation_level=saved_rec.initial_invalidation_level,
+            magnet_target_1=saved_rec.magnet_target_1,
+            computed_net_rr=saved_rec.computed_net_rr,
+            verdict=saved_rec.verdict,
+            suggested_size_factor=saved_rec.suggested_size_factor,
+            macro_alignment=saved_rec.macro_alignment,
+            is_shadow=False,
+            cited_cards=saved_rec.cited_cards,
+            user_feedback="ENTERED",
+            inferred_fill_status="PENDING",
+            ext_meta=saved_rec.ext_meta,
+            created_at_utc=t0,
+        )
+    )
+    review_repo.add_alert(
+        1,
+        {
+            "alert_id": red_alerts[0].alert_id,
+            "position_id": pos.position_id,
+            "rec_id": 1,
+            "symbol": "NVDA",
+            "inv_rule_id": red_alerts[0].inv_rule_id,
+            "severity": "RED",
+            "trigger_bar_close_utc": t_break,
+            "trigger_price": red_alerts[0].trigger_price,
+            "user_ack": "CLOSED",
+            "created_at_utc": t_break,
+        },
+    )
+    t_settle = datetime(2026, 5, 13, 22, 0, tzinfo=UTC)
+    clock.set_utc(t_settle)
+    df_fill_1h = pd.DataFrame(
+        [
+            {
+                "bar_open_utc": t0 + timedelta(minutes=5),
+                "bar_close_utc": t0 + timedelta(hours=1),
+                "open": saved_rec.entry_ref_price - 0.1,
+                "high": saved_rec.entry_zone_high + 0.3,
+                "low": saved_rec.entry_zone_low,
+                "close": saved_rec.entry_ref_price + 0.1,
+                "volume": 300_000.0,
+                "adj_factor": 1.0,
+            }
+        ]
+    )
+    dump_base = red_alerts[0].trigger_price
+    df_post_1d = _build_1d_bars_from_date(
+        date(2026, 5, 5),
+        [
+            (dump_base, dump_base + 0.4, dump_base - 3.0, dump_base - 2.5),
+            (dump_base - 2.5, dump_base - 2.0, dump_base - 5.0, dump_base - 4.5),
+            (dump_base - 4.5, dump_base - 4.0, dump_base - 7.0, dump_base - 6.0),
+            (dump_base - 6.0, dump_base - 5.0, dump_base - 8.5, dump_base - 8.0),
+            (dump_base - 8.0, dump_base - 7.5, dump_base - 9.5, dump_base - 9.0),
+        ],
+    )
+    pstore.save_atomic("NVDA", "1H", df_fill_1h)
+    pstore.save_atomic("NVDA", "1D", df_post_1d)
+    fill_decs = await app.mfe_mae_tracker.run_track_a_fill_inference(t_settle)
+    assert fill_decs[0].new_status == "INFERRED_FILLED"
+    settled = await app.mfe_mae_tracker.run_daily_mfe_mae_settlement(t_settle, horizons=(5,))
+    assert settled.settled_count == 1
+    assert review_repo.mfe_mae[(1, 5)].alert_saved_r is not None
+    report = await app.postmortem_engine.generate_report(
+        period="30D", now_utc=t_settle, persist_lessons_and_outbox=True
+    )
+    assert report.total_recommendations == 1
+
+    # 6. Manual `/analyze` when F06 VAL-009 risk window triggers VETO -> shadow TBL-09 + manual P3 notice
+    clock.set_utc(t0)
+    pstore.save_atomic("NVDA", "1H", df_1h)
+    pstore.save_atomic("NVDA", "1D", df_1d)
+    await macro_repo.upsert_risk_window(
+        UpcomingRiskWindow(
+            event_name="FOMC 利率决议",
+            board_scope="us_equity",
+            start_utc=t0 - timedelta(minutes=10),
+            end_utc=t0 + timedelta(minutes=20),
+            severity="EXTREME",
+        ),
+        now_utc=t0,
+    )
+    ev_veto = await app.process_symbol_scan_and_pa("NVDA", "MANUAL_CMD", force_stage2=True)
+    assert ev_veto is not None
+    fres_veto = await app.process_frozen_pa_event(ev_veto)
+    assert fres_veto.verdict == "VETO" and fres_veto.is_shadow is True
+    await app.outbox_dispatcher.dispatch_batch()
+    assert len(transport.sent) == 2
+    _, veto_msg = transport.sent[1]
+    assert "VETO" in veto_msg.caption_html and veto_msg.buttons == []
+
+    # 7. Manual `/analyze` when Friday outputs WAIT -> writes back analysis_runs NO_TRADE + P3 card
+    verdict_box[0] = _FridayStockChartVerdict(
+        verdict_action="WAIT",
+        one_line_verdict_zh="1H 暂缺清晰信号柱，观望等待回踩确认。",
+        chart_facts_zh="价格处于日线趋势回踩过渡段，1H 末端收十字星整理。",
+        brooks_breakdown=[
+            "当前缺乏饱满实体信号 K，按规则耐心等待下一根确认。",
+            "回踩区未出现高质量第二入场信号前不宜提前博弈。",
+        ],
+        bull_trigger_zh="等 1H 收出饱满强阳突破前高。",
+        bear_trigger_zh="等 1H 跌破下方低点并收强阴。",
+        discipline_note_zh="不追十字星，耐心等高质量信号 K。",
+    )
+    ev_wait = await app.process_symbol_scan_and_pa("NVDA", "MANUAL_CMD", force_stage2=True)
+    assert ev_wait is None
+    assert any(r.get("final_decision") == "NO_TRADE" for r in fusion_repo.analysis_runs.values())
+    await app.outbox_dispatcher.dispatch_batch()
+    assert len(transport.sent) == 3
+    _, wait_msg = transport.sent[2]
+    assert "⏸️ 观望等待（WAIT）" in wait_msg.caption_html and wait_msg.buttons == []
+

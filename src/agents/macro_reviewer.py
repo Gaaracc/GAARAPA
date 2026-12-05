@@ -312,6 +312,7 @@ class MacroFusionService:
         symbol_sector: str = "OTHER",
         atr_1h: float = 0.0,
         bar_close_utc: Optional[datetime] = None,
+        macro_overlay_line_zh: Optional[str] = None,
     ) -> FusionResult:
         """Execute full F06-P01..P09 fusion on a verified `EV-007 (PASetupFrozenEvent)`."""
         now_utc = self._clock.now_utc()
@@ -504,6 +505,11 @@ class MacroFusionService:
                 "macro_board_stale": context.macro_board_stale,
                 "warnings": warnings,
                 "chart_paths": event.chart_paths,
+                "entry_order_type": (
+                    frozen_setup.entry_type
+                    if frozen_setup.entry_type in ("STOP", "LIMIT", "MARKET")
+                    else "LIMIT"
+                ),
             },
         )
 
@@ -513,31 +519,39 @@ class MacroFusionService:
             dedup_key = (
                 f"P1:{event.symbol}:{direction}:{frozen_setup.execution_timeframe}:{close_tag}"
             )
+            p1_payload: dict[str, object] = {
+                "run_id": event.run_id,
+                "symbol": event.symbol,
+                "direction": direction,
+                "execution_timeframe": frozen_setup.execution_timeframe,
+                "setup_name": frozen_setup.setup_name,
+                "entry_type": frozen_setup.entry_type,
+                "entry_zone_low": frozen_setup.entry_zone_low,
+                "entry_zone_high": frozen_setup.entry_zone_high,
+                "initial_invalidation_level": frozen_setup.initial_invalidation_level,
+                "magnet_target_1": frozen_setup.magnet_target_1,
+                "magnet_target_2": frozen_setup.magnet_target_2,
+                "invalidation_condition_zh": frozen_setup.invalidation_condition_zh,
+                "computed_net_rr": event.computed_net_rr,
+                "verdict": review_out.verdict,
+                "suggested_size_factor": review_out.suggested_size_factor,
+                "macro_alignment": review_out.macro_alignment,
+                "macro_rationale_zh": review_out.macro_rationale_zh,
+                "da_reasons": list(review_out.devils_advocate_reasons),
+                "cited_cards": cited_cards,
+                "chart_paths": dict(event.chart_paths),
+                "macro_board_stale": context.macro_board_stale,
+            }
+            if event.friday_card_html:
+                p1_payload["friday_html"] = event.friday_card_html
+            if macro_overlay_line_zh:
+                p1_payload["macro_overlay_line_zh"] = macro_overlay_line_zh
             outbox_item = OutboxItem(
                 dedup_key=dedup_key,
                 channel_priority="P1",
                 delivery_semantics="AT_MOST_ONCE",
                 severity="INFO",
-                payload={
-                    "run_id": event.run_id,
-                    "symbol": event.symbol,
-                    "direction": direction,
-                    "execution_timeframe": frozen_setup.execution_timeframe,
-                    "setup_name": frozen_setup.setup_name,
-                    "entry_zone_low": frozen_setup.entry_zone_low,
-                    "entry_zone_high": frozen_setup.entry_zone_high,
-                    "initial_invalidation_level": frozen_setup.initial_invalidation_level,
-                    "magnet_target_1": frozen_setup.magnet_target_1,
-                    "computed_net_rr": event.computed_net_rr,
-                    "verdict": review_out.verdict,
-                    "suggested_size_factor": review_out.suggested_size_factor,
-                    "macro_alignment": review_out.macro_alignment,
-                    "macro_rationale_zh": review_out.macro_rationale_zh,
-                    "da_reasons": list(review_out.devils_advocate_reasons),
-                    "cited_cards": cited_cards,
-                    "chart_paths": dict(event.chart_paths),
-                    "macro_board_stale": context.macro_board_stale,
-                },
+                payload=p1_payload,
             )
 
         rec_id, outbox_id = await self._fusion_repo.commit_recommendation_atomically(

@@ -43,6 +43,11 @@ def test_tc_f10_n01_simulated_clock_and_real_project_configs(tmp_path: Path) -> 
     clock.advance(minutes=10)
     assert clock.today_utc() == date(2026, 11, 26)
 
+    default_env = EnvSettings(_env_file=None)  # type: ignore[call-arg]
+    assert default_env.data_dir == Path("data")
+    assert default_env.tg_session_name == Path("data/tg_readonly_session")
+    assert not str(default_env.data_dir).startswith("E:")
+
     env = EnvSettings(app_env="test", data_dir=tmp_path / "data")
     cfg = load_app_config(config_dir=Path("config"), env_settings=env, ensure_data_dirs=True)
     symbols = {w.symbol for w in cfg.watchlist.watchlist}

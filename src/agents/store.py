@@ -39,6 +39,19 @@ class FusionRepository(ABC):
         final_decision: str,
     ) -> None: ...
 
+    async def record_pa_run_result(
+        self,
+        *,
+        run_id: str,
+        selected_card_ids: list[str],
+        pa_attempts: list[dict[str, Any]],
+        frozen_pa_json: Optional[dict[str, Any]] = None,
+        frozen_pa_sha256: Optional[str] = None,
+        final_decision: Optional[str] = None,
+        ext_meta: Optional[dict[str, Any]] = None,
+    ) -> None:
+        """Persist Node-B PA trace fields (cards, attempts, frozen setup & SHA256) back to TBL-08."""
+
     @abstractmethod
     async def commit_recommendation_atomically(
         self,
@@ -144,6 +157,50 @@ class PostgreSQLFusionRepository(FusionRepository):
                     {
                         "mr_json": json.dumps(macro_review_json, ensure_ascii=False),
                         "decision": final_decision,
+                        "run_id": run_id,
+                    },
+                )
+
+    async def record_pa_run_result(
+        self,
+        *,
+        run_id: str,
+        selected_card_ids: list[str],
+        pa_attempts: list[dict[str, Any]],
+        frozen_pa_json: Optional[dict[str, Any]] = None,
+        frozen_pa_sha256: Optional[str] = None,
+        final_decision: Optional[str] = None,
+        ext_meta: Optional[dict[str, Any]] = None,
+    ) -> None:
+        async with self._session_factory() as session:
+            async with session.begin():
+                await session.execute(
+                    text(
+                        """
+                        UPDATE analysis_runs
+                        SET selected_card_ids_json = CAST(:card_ids AS JSONB),
+                            pa_attempts_json = CAST(:attempts AS JSONB),
+                            frozen_pa_json = CASE
+                                WHEN :frozen_pa IS NULL THEN frozen_pa_json
+                                ELSE CAST(:frozen_pa AS JSONB)
+                            END,
+                            frozen_pa_sha256 = COALESCE(:frozen_sha, frozen_pa_sha256),
+                            final_decision = COALESCE(:decision, final_decision),
+                            ext_meta_json = COALESCE(ext_meta_json, '{}'::jsonb) || CAST(:ext_meta AS JSONB)
+                        WHERE run_id = :run_id
+                        """
+                    ),
+                    {
+                        "card_ids": json.dumps(selected_card_ids, ensure_ascii=False),
+                        "attempts": json.dumps(pa_attempts, ensure_ascii=False),
+                        "frozen_pa": (
+                            json.dumps(frozen_pa_json, ensure_ascii=False)
+                            if frozen_pa_json is not None
+                            else None
+                        ),
+                        "frozen_sha": frozen_pa_sha256,
+                        "decision": final_decision,
+                        "ext_meta": json.dumps(ext_meta or {}, ensure_ascii=False),
                         "run_id": run_id,
                     },
                 )
@@ -262,7 +319,8 @@ class PostgreSQLFusionRepository(FusionRepository):
 class InMemoryFusionRepository(FusionRepository):
     """Fast zero-dependency repository for deterministic F06 unit tests."""
 
-    def __init__(self) -> None:
+    def __init__(self, outbox_repo: Optional[Any] = None) -> None:
+        self._outbox_repo = outbox_repo
         self.recommendations: dict[int, RecommendationRecord] = {}
         self.active_positions: list[ActiveReferenceBand] = []
         self.analysis_runs: dict[str, dict[str, Any]] = {}
@@ -309,11 +367,39 @@ class InMemoryFusionRepository(FusionRepository):
         macro_review_json: dict[str, Any],
         final_decision: str,
     ) -> None:
-        self.analysis_runs[run_id] = {
-            "macro_review_json": macro_review_json,
-            "final_decision": final_decision,
-            "dedup_suppressed": True,
-        }
+        entry = self.analysis_runs.setdefault(run_id, {})
+        entry.update(
+            {
+                "macro_review_json": macro_review_json,
+                "final_decision": final_decision,
+                "dedup_suppressed": True,
+            }
+        )
+
+    async def record_pa_run_result(
+        self,
+        *,
+        run_id: str,
+        selected_card_ids: list[str],
+        pa_attempts: list[dict[str, Any]],
+        frozen_pa_json: Optional[dict[str, Any]] = None,
+        frozen_pa_sha256: Optional[str] = None,
+        final_decision: Optional[str] = None,
+        ext_meta: Optional[dict[str, Any]] = None,
+    ) -> None:
+        entry = self.analysis_runs.setdefault(run_id, {})
+        entry["selected_card_ids_json"] = list(selected_card_ids)
+        entry["pa_attempts_json"] = list(pa_attempts)
+        if frozen_pa_json is not None:
+            entry["frozen_pa_json"] = dict(frozen_pa_json)
+        if frozen_pa_sha256 is not None:
+            entry["frozen_pa_sha256"] = frozen_pa_sha256
+        if final_decision is not None:
+            entry["final_decision"] = final_decision
+        if ext_meta:
+            merged_meta = dict(entry.get("ext_meta_json") or {})
+            merged_meta.update(ext_meta)
+            entry["ext_meta_json"] = merged_meta
 
     async def commit_recommendation_atomically(
         self,
@@ -326,11 +412,14 @@ class InMemoryFusionRepository(FusionRepository):
         self._next_rec_id += 1
         stored = rec.model_copy(update={"rec_id": rid})
         self.recommendations[rid] = stored
-        self.analysis_runs[rec.run_id] = {
-            "macro_review_json": macro_review_json,
-            "final_decision": rec.verdict,
-            "rec_id": rid,
-        }
+        entry = self.analysis_runs.setdefault(rec.run_id, {})
+        entry.update(
+            {
+                "macro_review_json": macro_review_json,
+                "final_decision": rec.verdict,
+                "rec_id": rid,
+            }
+        )
         outbox_id: Optional[int] = None
         if outbox_item is not None and outbox_item.dedup_key not in self._dedup_keys:
             self._dedup_keys.add(outbox_item.dedup_key)
@@ -338,7 +427,7 @@ class InMemoryFusionRepository(FusionRepository):
             self._next_outbox_id += 1
             payload = dict(outbox_item.payload)
             payload["rec_id"] = rid
-            self.outbox[oid] = outbox_item.model_copy(
+            stored_item = outbox_item.model_copy(
                 update={
                     "outbox_id": oid,
                     "payload": payload,
@@ -346,5 +435,13 @@ class InMemoryFusionRepository(FusionRepository):
                     "next_retry_at_utc": _ensure_utc(now_utc),
                 }
             )
+            self.outbox[oid] = stored_item
+            if self._outbox_repo is not None:
+                shared_oid = await self._outbox_repo.enqueue_outbox(
+                    stored_item.model_copy(update={"outbox_id": None}),
+                    now_utc=_ensure_utc(now_utc),
+                )
+                if shared_oid is not None:
+                    oid = shared_oid
             outbox_id = oid
         return rid, outbox_id

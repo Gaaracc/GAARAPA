@@ -99,10 +99,10 @@ def build_p1_buttons(rec_id: int) -> list[list[InlineButtonSpec]]:
     return [
         [
             InlineButtonSpec("✅ 我已入场", encode_callback("rec", rec_id, "ENT")),
-            InlineButtonSpec("⏭️ 跳过", encode_callback("rec", rec_id, "SKP")),
+            InlineButtonSpec("⏭️ 不跟", encode_callback("rec", rec_id, "SKP")),
         ],
         [
-            InlineButtonSpec("❌ 误判标注", encode_callback("rec", rec_id, "FLS")),
+            InlineButtonSpec("❌ 误判", encode_callback("rec", rec_id, "FLS")),
             InlineButtonSpec("🔍 完整 Trace", encode_callback("trc", rec_id, "V")),
         ],
     ]
@@ -266,6 +266,50 @@ def format_p1_recommendation(
     )
     da_reasons = payload.get("da_reasons") or []
 
+    chart_paths_map = payload.get("chart_paths") or {}
+    preferred_order = ("1w_macro", "1d_ctx", "1d_micro", "1h_drill", "macro", "context", "micro")
+    photos: list[str] = []
+    if isinstance(chart_paths_map, dict):
+        for k in preferred_order:
+            if k in chart_paths_map and chart_paths_map[k]:
+                photos.append(str(chart_paths_map[k]))
+    elif isinstance(chart_paths_map, list):
+        photos = [str(p) for p in chart_paths_map if p]
+
+    buttons = build_p1_buttons(rec_id) if rec_id > 0 else []
+
+    friday_html = str(payload.get("friday_html") or "").strip()
+    if friday_html:
+        fusion_hdr = f"{verdict_badge} · {macro_align}"
+        if stale_warn:
+            fusion_hdr += "（⚠️宏观板可能陈旧）"
+        macro_line = str(payload.get("macro_overlay_line_zh") or "").strip() or str(
+            payload.get("macro_rationale_zh") or ""
+        ).strip()
+        quote_lines = [f"<b>宏观融合</b>（{escape_html(fusion_hdr)}）"]
+        if macro_line:
+            quote_lines.append(escape_html(macro_line))
+        if da_reasons:
+            quote_lines.append("<b>反证风险</b>：")
+            for reason in da_reasons[:3]:
+                quote_lines.append(f"• {escape_html(reason)}")
+        quote_body = "\n".join(quote_lines)
+        footer_lines = [
+            f"<blockquote>{quote_body}</blockquote>",
+            f"🆔 建议单 #{rec_id} ｜ 下单/SL/TP 均由您自主决策",
+        ]
+        full_html = friday_html + "\n" + "\n".join(footer_lines)
+        _assert_no_autotrade_wording(full_html)
+        max_cap = MAX_CAPTION_CHARS if len(photos) == 1 else 3800
+        caption, conts = split_caption_and_continuations(full_html, max_caption_chars=max_cap)
+        return FormattedTelegramMessage(
+            caption_html=caption,
+            continuation_htmls=conts,
+            photo_paths=photos[:4],
+            buttons=buttons,
+            disable_notification=False,
+        )
+
     lines = [
         f"{icon} <b>[{sym} | 1D→{tf}] {dir_zh}开仓建议 · {escape_html(verdict_badge)}</b>",
         "━━━━━━━━━━━━━━━━━━",
@@ -296,17 +340,6 @@ def format_p1_recommendation(
     _assert_no_autotrade_wording(full_html)
     caption, conts = split_caption_and_continuations(full_html, MAX_CAPTION_CHARS)
 
-    chart_paths_map = payload.get("chart_paths") or {}
-    preferred_order = ("1w_macro", "1d_ctx", "1d_micro", "1h_drill", "macro", "context", "micro")
-    photos: list[str] = []
-    if isinstance(chart_paths_map, dict):
-        for k in preferred_order:
-            if k in chart_paths_map and chart_paths_map[k]:
-                photos.append(str(chart_paths_map[k]))
-    elif isinstance(chart_paths_map, list):
-        photos = [str(p) for p in chart_paths_map if p]
-
-    buttons = build_p1_buttons(rec_id) if rec_id > 0 else []
     return FormattedTelegramMessage(
         caption_html=caption,
         continuation_htmls=conts,

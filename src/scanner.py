@@ -485,7 +485,7 @@ async def evaluate_stage2_drilldown(
 
     run_id = f"{datetime.now(UTC).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:10]}"
 
-    # F03-P01: Persistent PG16 TBL-08 idempotent lock for automated triggers
+    # F03-P01: Persistent PG16 TBL-08 row creation (+ idempotent lock for automated triggers)
     if session_factory is not None:
         async with session_factory() as session:
             async with session.begin():
@@ -525,6 +525,29 @@ async def evaluate_stage2_drilldown(
                             reason="PG16 uq_analysis_runs_auto_dedup 持久化防重锁命中，静默跳过",
                             snapshot_1h=snap_1h,
                         )
+                else:
+                    await session.execute(
+                        text(
+                            """
+                            INSERT INTO analysis_runs (
+                                run_id, symbol, trigger_source, trigger_stage, bar_close_utc,
+                                snapshot_json, chart_paths_json, selected_card_ids_json,
+                                pa_attempts_json, final_decision, created_at_utc
+                            ) VALUES (
+                                :run_id, :symbol, 'MANUAL_CMD', 'STAGE2_1H_DRILL', :bar_close_utc,
+                                CAST(:snapshot_json AS jsonb), '{}'::jsonb, '[]'::jsonb,
+                                '[]'::jsonb, 'PENDING', :now_utc
+                            )
+                            """
+                        ),
+                        {
+                            "run_id": run_id,
+                            "symbol": symbol,
+                            "bar_close_utc": close_1h,
+                            "snapshot_json": json.dumps(snap_1h.to_compact_prompt_dict(), ensure_ascii=False),
+                            "now_utc": datetime.now(UTC),
+                        },
+                    )
 
     # F03-P09: Render 4-scale PNG charts
     chart_paths_obj = render_four_scale_charts(

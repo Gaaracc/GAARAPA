@@ -108,6 +108,10 @@ class PASetupFrozenEvent(BaseEvent):
     computed_net_rr: float
     card_citations: list[dict[str, str]] = Field(default_factory=list)
     chart_paths: dict[str, str] = Field(default_factory=dict)
+    friday_card_html: Optional[str] = None
+    trigger_source: Optional[str] = None
+    atr_1h: float = 0.0
+    bar_close_utc: Optional[datetime] = None
 
 
 class RecommendationFinalizedEvent(BaseEvent):
