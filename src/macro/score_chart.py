@@ -147,11 +147,27 @@ def extract_score_points(boards: list[MacroStateBoard]) -> list[MacroScorePoint]
     return pts
 
 
+def _find_true_gaps(
+    points: list[MacroScorePoint],
+    gap_hours: float = 2.0,
+) -> set[tuple[datetime, datetime]]:
+    """Detect genuine offline/no-snapshot gaps on raw un-downsampled snapshots."""
+    gap_sec = gap_hours * 3600.0
+    true_gaps: set[tuple[datetime, datetime]] = set()
+    for i in range(1, len(points)):
+        dt_sec = (points[i].updated_at_utc - points[i - 1].updated_at_utc).total_seconds()
+        if dt_sec > gap_sec:
+            true_gaps.add((points[i - 1].updated_at_utc, points[i].updated_at_utc))
+    return true_gaps
+
+
 def _downsample_preserving_extrema(
     points: list[MacroScorePoint],
     max_points: int = 180,
+    gap_hours: float = 2.0,
+    jump_threshold: float = 0.8,
 ) -> list[MacroScorePoint]:
-    """Downsample long history while strictly keeping first, last, min, and max points."""
+    """Downsample long history while strictly keeping extrema, jump edges, and true gap boundaries."""
     n = len(points)
     if n <= max_points:
         return points
@@ -160,10 +176,99 @@ def _downsample_preserving_extrema(
     max_i = max(range(n), key=lambda i: points[i].total_score)
     keep_idx.add(min_i)
     keep_idx.add(max_i)
+
+    gap_sec = gap_hours * 3600.0
+    for i in range(1, n):
+        p_prev, p_cur = points[i - 1], points[i]
+        dt_sec = (p_cur.updated_at_utc - p_prev.updated_at_utc).total_seconds()
+        d_total = abs(p_cur.total_score - p_prev.total_score)
+        d_mkt = (
+            abs(p_cur.market_score - p_prev.market_score)
+            if (p_cur.market_score is not None and p_prev.market_score is not None)
+            else 0.0
+        )
+        d_evt = (
+            abs(p_cur.events_score - p_prev.events_score)
+            if (p_cur.events_score is not None and p_prev.events_score is not None)
+            else 0.0
+        )
+        if dt_sec > gap_sec or d_total >= jump_threshold or d_mkt >= 1.5 or d_evt >= 2.0:
+            keep_idx.add(i - 1)
+            keep_idx.add(i)
+
     step = (n - 1) / float(max_points - 1)
     for k in range(max_points):
         keep_idx.add(int(round(k * step)))
     return [points[i] for i in sorted(keep_idx)]
+
+
+def _build_gap_broken_series(
+    sampled: list[MacroScorePoint],
+    tz: ZoneInfo,
+    true_gaps: Optional[set[tuple[datetime, datetime]]] = None,
+    gap_hours: float = 2.0,
+) -> tuple[
+    list[datetime],
+    np.ndarray,
+    np.ndarray,
+    np.ndarray,
+    np.ndarray,
+    list[tuple[datetime, datetime]],
+    list[int],
+]:
+    """Insert NaN breaks strictly across true offline/no-snapshot gaps."""
+    gap_sec = gap_hours * 3600.0
+    p_times: list[datetime] = []
+    p_totals: list[float] = []
+    p_markets: list[float] = []
+    p_feds: list[float] = []
+    p_events: list[float] = []
+    gaps: list[tuple[datetime, datetime]] = []
+    cur_seg_len = 0
+    isolated_indices: list[int] = []
+
+    for idx, pt in enumerate(sampled):
+        cur_t = pt.updated_at_utc.astimezone(tz)
+        if idx > 0:
+            prev_pt = sampled[idx - 1]
+            prev_t = prev_pt.updated_at_utc.astimezone(tz)
+            dt_sec = (pt.updated_at_utc - prev_pt.updated_at_utc).total_seconds()
+            is_gap = (
+                (prev_pt.updated_at_utc, pt.updated_at_utc) in true_gaps
+                if true_gaps is not None
+                else dt_sec > gap_sec
+            )
+            if is_gap:
+                if cur_seg_len == 1:
+                    isolated_indices.append(idx - 1)
+                cur_seg_len = 0
+                gaps.append((prev_t, cur_t))
+                mid_t = prev_t + timedelta(seconds=dt_sec * 0.5)
+                p_times.append(mid_t)
+                p_totals.append(np.nan)
+                p_markets.append(np.nan)
+                p_feds.append(np.nan)
+                p_events.append(np.nan)
+
+        p_times.append(cur_t)
+        p_totals.append(float(pt.total_score))
+        p_markets.append(float(pt.market_score) if pt.market_score is not None else np.nan)
+        p_feds.append(float(pt.fed_score) if pt.fed_score is not None else np.nan)
+        p_events.append(float(pt.events_score) if pt.events_score is not None else np.nan)
+        cur_seg_len += 1
+
+    if cur_seg_len == 1 and len(sampled) > 0:
+        isolated_indices.append(len(sampled) - 1)
+
+    return (
+        p_times,
+        np.array(p_totals, dtype=float),
+        np.array(p_markets, dtype=float),
+        np.array(p_feds, dtype=float),
+        np.array(p_events, dtype=float),
+        gaps,
+        isolated_indices,
+    )
 
 
 def _detect_cjk_font() -> Optional[str]:
@@ -180,6 +285,7 @@ def render_macro_score_trend_chart(
     *,
     tz_name: str = "Asia/Tokyo",
     window_label: str = "近 72 小时",
+    gap_hours: float = 2.0,
 ) -> Path:
     """Render 2-panel US equity macro quantitative score trend PNG to `output_path`."""
     if not points:
@@ -187,7 +293,8 @@ def render_macro_score_trend_chart(
 
     tz = ZoneInfo(tz_name)
     tz_abbr = points[-1].updated_at_utc.astimezone(tz).tzname() or tz_name.split("/")[-1]
-    sampled = _downsample_preserving_extrema(points, max_points=180)
+    true_gaps = _find_true_gaps(points, gap_hours=gap_hours)
+    sampled = _downsample_preserving_extrema(points, max_points=180, gap_hours=gap_hours)
 
     cjk_font = _detect_cjk_font()
     use_zh = cjk_font is not None
@@ -197,16 +304,10 @@ def render_macro_score_trend_chart(
         plt.rcParams["font.sans-serif"] = ["DejaVu Sans"]
     plt.rcParams["axes.unicode_minus"] = False
 
-    times = [p.updated_at_utc.astimezone(tz) for p in sampled]
-    totals = np.array([p.total_score for p in sampled], dtype=float)
-    markets = np.array(
-        [p.market_score if p.market_score is not None else np.nan for p in sampled], dtype=float
-    )
-    feds = np.array(
-        [p.fed_score if p.fed_score is not None else np.nan for p in sampled], dtype=float
-    )
-    events = np.array(
-        [p.events_score if p.events_score is not None else np.nan for p in sampled], dtype=float
+    raw_times = [p.updated_at_utc.astimezone(tz) for p in sampled]
+    raw_totals = np.array([p.total_score for p in sampled], dtype=float)
+    times, totals, markets, feds, events, gaps, isolated_indices = _build_gap_broken_series(
+        sampled, tz=tz, true_gaps=true_gaps, gap_hours=gap_hours
     )
 
     fig, (ax1, ax2) = plt.subplots(
@@ -224,6 +325,25 @@ def render_macro_score_trend_chart(
     ax1.axhspan(2.2, 10.6, color="#DCFCE7", alpha=0.45, zorder=0)
     ax1.axhspan(-2.2, 2.2, color="#F3F4F6", alpha=0.55, zorder=0)
     ax1.axhspan(-10.6, -2.2, color="#FEE2E2", alpha=0.45, zorder=0)
+
+    # Shade offline/no-snapshot gaps subtly so missing intervals are never mistaken for linear trends
+    gap_lbl = "无采样/未运行" if use_zh else "Offline / No data"
+    widest_gap = max(gaps, key=lambda g: (g[1] - g[0]).total_seconds()) if gaps else None
+    for g_start, g_end in gaps:
+        ax1.axvspan(g_start, g_end, color="#E5E7EB", alpha=0.55, zorder=1)
+        ax2.axvspan(g_start, g_end, color="#E5E7EB", alpha=0.55, zorder=1)
+    if widest_gap is not None and (widest_gap[1] - widest_gap[0]).total_seconds() >= 4 * 3600:
+        mid_gap = widest_gap[0] + (widest_gap[1] - widest_gap[0]) / 2
+        ax1.text(
+            mid_gap,
+            0.35,
+            gap_lbl,
+            ha="center",
+            va="bottom",
+            fontsize=8,
+            color="#6B7280",
+            zorder=3,
+        )
 
     ax1.axhline(0.0, color="#6B7280", linestyle="--", linewidth=0.9, zorder=1)
     ax1.axhline(2.2, color="#10B981", linestyle=":", linewidth=0.85, alpha=0.8, zorder=1)
@@ -244,11 +364,12 @@ def render_macro_score_trend_chart(
             label=lbl_total,
             zorder=4,
         )
+        valid_mask = ~np.isnan(totals)
         ax1.fill_between(
             times,
             0.0,
             totals,
-            where=(totals >= 0.0),
+            where=(valid_mask & (totals >= 0.0)),
             interpolate=True,
             color="#10B981",
             alpha=0.16,
@@ -258,22 +379,26 @@ def render_macro_score_trend_chart(
             times,
             0.0,
             totals,
-            where=(totals < 0.0),
+            where=(valid_mask & (totals < 0.0)),
             interpolate=True,
             color="#EF4444",
             alpha=0.16,
             zorder=2,
         )
+        if isolated_indices:
+            iso_t = [raw_times[i] for i in isolated_indices]
+            iso_v = [raw_totals[i] for i in isolated_indices]
+            ax1.scatter(iso_t, iso_v, color="#0F172A", s=26, zorder=5)
     else:
-        ax1.scatter(times, totals, color="#0F172A", s=55, zorder=5, label=lbl_total)
+        ax1.scatter(raw_times, raw_totals, color="#0F172A", s=55, zorder=5, label=lbl_total)
 
-    # Highlight latest point + min/max markers
+    # Highlight latest point + min/max markers (computed on non-NaN raw series)
     latest = sampled[-1]
     latest_color = "#059669" if latest.total_score >= 2.2 else ("#DC2626" if latest.total_score <= -2.2 else "#4B5563")
-    ax1.scatter([times[-1]], [totals[-1]], color=latest_color, s=56, edgecolors="#FFFFFF", linewidths=1.2, zorder=6)
+    ax1.scatter([raw_times[-1]], [raw_totals[-1]], color=latest_color, s=56, edgecolors="#FFFFFF", linewidths=1.2, zorder=6)
     ax1.annotate(
         f" {latest.total_score:+.1f} (v{latest.snapshot_version})",
-        xy=(times[-1], totals[-1]),
+        xy=(raw_times[-1], raw_totals[-1]),
         xytext=(6, 0),
         textcoords="offset points",
         va="center",
@@ -286,13 +411,13 @@ def render_macro_score_trend_chart(
     )
 
     if len(sampled) >= 3:
-        min_idx = int(np.argmin(totals))
-        max_idx = int(np.argmax(totals))
+        min_idx = int(np.argmin(raw_totals))
+        max_idx = int(np.argmax(raw_totals))
         if max_idx != len(sampled) - 1:
-            ax1.scatter([times[max_idx]], [totals[max_idx]], color="#059669", s=28, zorder=5)
+            ax1.scatter([raw_times[max_idx]], [raw_totals[max_idx]], color="#059669", s=28, zorder=5)
             ax1.annotate(
-                f"H {totals[max_idx]:+.1f}",
-                xy=(times[max_idx], totals[max_idx]),
+                f"H {raw_totals[max_idx]:+.1f}",
+                xy=(raw_times[max_idx], raw_totals[max_idx]),
                 xytext=(0, 7),
                 textcoords="offset points",
                 ha="center",
@@ -301,10 +426,10 @@ def render_macro_score_trend_chart(
                 fontweight="bold",
             )
         if min_idx != len(sampled) - 1 and min_idx != max_idx:
-            ax1.scatter([times[min_idx]], [totals[min_idx]], color="#DC2626", s=28, zorder=5)
+            ax1.scatter([raw_times[min_idx]], [raw_totals[min_idx]], color="#DC2626", s=28, zorder=5)
             ax1.annotate(
-                f"L {totals[min_idx]:+.1f}",
-                xy=(times[min_idx], totals[min_idx]),
+                f"L {raw_totals[min_idx]:+.1f}",
+                xy=(raw_times[min_idx], raw_totals[min_idx]),
                 xytext=(0, -12),
                 textcoords="offset points",
                 ha="center",
@@ -344,6 +469,21 @@ def render_macro_score_trend_chart(
         ax2.plot(times, feds, color="#7C3AED", linewidth=1.6, linestyle="--", label=lbl_fed, zorder=3)
     if not np.all(np.isnan(events)):
         ax2.plot(times, events, color="#D97706", linewidth=1.5, alpha=0.9, label=lbl_news, zorder=3)
+
+    if isolated_indices:
+        iso_t = [raw_times[i] for i in isolated_indices]
+        iso_m = [sampled[i].market_score for i in isolated_indices]
+        iso_f = [sampled[i].fed_score for i in isolated_indices]
+        iso_e = [sampled[i].events_score for i in isolated_indices]
+        m_pts = [(t, v) for t, v in zip(iso_t, iso_m) if v is not None]
+        f_pts = [(t, v) for t, v in zip(iso_t, iso_f) if v is not None]
+        e_pts = [(t, v) for t, v in zip(iso_t, iso_e) if v is not None]
+        if m_pts:
+            ax2.scatter([p[0] for p in m_pts], [p[1] for p in m_pts], color="#2563EB", s=20, zorder=4)
+        if f_pts:
+            ax2.scatter([p[0] for p in f_pts], [p[1] for p in f_pts], color="#7C3AED", s=20, zorder=4)
+        if e_pts:
+            ax2.scatter([p[0] for p in e_pts], [p[1] for p in e_pts], color="#D97706", s=20, zorder=4)
 
     ax2.set_ylim(-10.8, 10.8)
     ax2.set_yticks([-10, -5, 0, 5, 10])
