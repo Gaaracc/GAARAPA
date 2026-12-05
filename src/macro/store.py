@@ -112,6 +112,16 @@ class MacroRepository(ABC):
     @abstractmethod
     async def save_state_board(self, board: MacroStateBoard) -> MacroStateBoard: ...
 
+    async def list_state_board_history(
+        self,
+        board_scope: str = "us_equity",
+        since_utc: Optional[datetime] = None,
+        limit: int = 500,
+    ) -> list[MacroStateBoard]:
+        """Return historical MacroStateBoard snapshots in chronological order (oldest -> newest)."""
+        latest = await self.get_latest_state_board(board_scope)
+        return [latest] if latest is not None else []
+
 
 class PostgreSQLMacroRepository(MacroRepository):
     """Production PostgreSQL 16+ repository for F01 (`TBL-02` .. `TBL-05`)."""
@@ -679,6 +689,49 @@ class PostgreSQLMacroRepository(MacroRepository):
                 bid = int(res.scalar_one())
         return board.model_copy(update={"id": bid, "snapshot_version": next_ver})
 
+    async def list_state_board_history(
+        self,
+        board_scope: str = "us_equity",
+        since_utc: Optional[datetime] = None,
+        limit: int = 500,
+    ) -> list[MacroStateBoard]:
+        where_clauses = ["board_scope = :scope"]
+        params: dict[str, Any] = {"scope": board_scope, "lim": max(1, int(limit))}
+        if since_utc is not None:
+            where_clauses.append("updated_at_utc >= :since_utc")
+            params["since_utc"] = _ensure_utc(since_utc)
+
+        sql = (
+            "SELECT id, board_scope, snapshot_version, net_bias, dominant_narrative, "
+            "       key_drivers_json, sector_bias_json, active_event_ids_json, "
+            "       last_high_impact_at_utc, updated_at_utc, analysis_meta_json "
+            "FROM macro_state_snapshots "
+            f"WHERE {' AND '.join(where_clauses)} "
+            "ORDER BY snapshot_version DESC "
+            "LIMIT :lim"
+        )
+        async with self._session_factory() as session:
+            rows = (await session.execute(text(sql), params)).fetchall()
+
+        boards: list[MacroStateBoard] = []
+        for row in reversed(rows):
+            boards.append(
+                MacroStateBoard(
+                    id=int(row[0]),
+                    board_scope=row[1],
+                    snapshot_version=int(row[2]),
+                    net_bias=row[3],
+                    dominant_narrative=str(row[4]),
+                    key_drivers=list(_decode_json(row[5], [])),  # type: ignore[arg-type]
+                    sector_bias=dict(_decode_json(row[6], {})),  # type: ignore[arg-type]
+                    active_event_ids=list(_decode_json(row[7], [])),  # type: ignore[arg-type]
+                    last_high_impact_at=_ensure_utc(row[8]) if row[8] is not None else None,
+                    updated_at_utc=_ensure_utc(row[9]),
+                    analysis_meta=dict(_decode_json(row[10], {})),  # type: ignore[arg-type]
+                )
+            )
+        return boards
+
 
 class InMemoryMacroRepository(MacroRepository):
     """Fast zero-dependency repository for unit tests and offline POC-2 replay."""
@@ -902,3 +955,18 @@ class InMemoryMacroRepository(MacroRepository):
         )
         self.state_boards.append(saved)
         return saved
+
+    async def list_state_board_history(
+        self,
+        board_scope: str = "us_equity",
+        since_utc: Optional[datetime] = None,
+        limit: int = 500,
+    ) -> list[MacroStateBoard]:
+        matching = [b for b in self.state_boards if b.board_scope == board_scope]
+        if since_utc is not None:
+            cutoff = _ensure_utc(since_utc)
+            matching = [b for b in matching if _ensure_utc(b.updated_at_utc) >= cutoff]
+        matching.sort(key=lambda b: b.snapshot_version)
+        lim = max(1, int(limit))
+        return matching[-lim:]
+
