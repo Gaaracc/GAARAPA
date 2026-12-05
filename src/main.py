@@ -442,6 +442,7 @@ class TradingBotApplication:
             watchlist_symbols=[w.symbol for w in config.watchlist.watchlist if w.enabled],
             on_watchlist_change=self._handle_watchlist_change,
             tz_name=config.env.app_timezone,
+            chart_output_dir=config.env.data_dir / "charts" / "macro",
         )
         self._ptb_app: Any = None
         self._enable_ptb_polling = enable_ptb_polling

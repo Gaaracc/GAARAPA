@@ -149,7 +149,15 @@ def build_telegram_application(
         )
         if not res.authorized:
             return
-        if res.text_html:
+        if res.photo_path and Path(res.photo_path).exists():
+            with open(res.photo_path, "rb") as fh:
+                await update.message.reply_photo(
+                    photo=fh,
+                    caption=res.text_html[:950] if res.text_html else None,
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=_to_ptb_markup(res.buttons or []),
+                )
+        elif res.text_html:
             await update.message.reply_text(
                 text=res.text_html,
                 parse_mode=ParseMode.HTML,
@@ -241,7 +249,15 @@ def build_telegram_application(
             )
             if not res.authorized:
                 return
-            if res.text_html:
+            if res.photo_path and Path(res.photo_path).exists():
+                with open(res.photo_path, "rb") as fh:
+                    await update.message.reply_photo(
+                        photo=fh,
+                        caption=res.text_html[:950] if res.text_html else None,
+                        parse_mode=ParseMode.HTML,
+                        reply_markup=_to_ptb_markup(res.buttons or []),
+                    )
+            elif res.text_html:
                 await update.message.reply_text(
                     text=res.text_html,
                     parse_mode=ParseMode.HTML,
@@ -315,6 +331,7 @@ def build_telegram_application(
         "start",
         "help",
         "macro",
+        "macro_chart",
         "analyze",
         "scan",
         "ask",

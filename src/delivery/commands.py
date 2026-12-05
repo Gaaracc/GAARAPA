@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -26,6 +27,12 @@ from src.core.events import ManualAnalyzeRequestEvent, UserActionFeedbackEvent
 from src.delivery.callbacks import AdminAuthGuard, BotInteractionStore
 from src.delivery.formatter import InlineButtonSpec, encode_callback, escape_html
 from src.delivery.outbox_dispatcher import MuteController
+from src.macro.score_chart import (
+    build_macro_chart_caption,
+    extract_score_points,
+    parse_macro_chart_window,
+    render_macro_score_trend_chart,
+)
 from src.macro.store import MacroRepository
 
 UTC = timezone.utc
@@ -154,10 +161,11 @@ class CommandResponse:
     text_html: str = ""
     buttons: list[list[InlineButtonSpec]] | None = None
     deferred_html_coro: Optional[Callable[[], Awaitable[str]]] = None
+    photo_path: Optional[str] = None
 
 
 class AdminCommandRouter:
-    """Routes all 8 admin commands with strict whitelist enforcement and concurrency dedup."""
+    """Routes all admin commands with strict whitelist enforcement and concurrency dedup."""
 
     def __init__(
         self,
@@ -176,6 +184,7 @@ class AdminCommandRouter:
         watchlist_symbols: Optional[list[str]] = None,
         on_watchlist_change: Optional[Callable[[str, str], Awaitable[str]]] = None,
         tz_name: str = "Asia/Shanghai",
+        chart_output_dir: Optional[Path] = None,
     ):
         self._auth = auth
         self._event_bus = event_bus
@@ -192,6 +201,7 @@ class AdminCommandRouter:
         self._watchlist = list(watchlist_symbols or [])
         self._on_watchlist_change = on_watchlist_change
         self._tz_name = tz_name
+        self._chart_output_dir = Path(chart_output_dir) if chart_output_dir is not None else Path("data/charts/macro")
         self._inflight_analyze: dict[str, datetime] = {}
         self._inflight_macro_now: Optional[datetime] = None
 
@@ -207,6 +217,7 @@ class AdminCommandRouter:
         cmd = command.strip().lstrip("/").lower().split("@")[0]
         handlers = {
             "macro": self._cmd_macro,
+            "macro_chart": self._cmd_macro_chart,
             "analyze": self._cmd_analyze,
             "scan": self._cmd_scan,
             "ask": self._cmd_ask,
@@ -223,7 +234,8 @@ class AdminCommandRouter:
                 authorized=True,
                 text_html=(
                     "可用指令与直接交互：\n"
-                    "• <code>/macro</code> — 实时汇总 11 频道 + 美联储鹰鸽指数的最新美股宏观研判（加 <code>cache</code> 仅看缓存）\n"
+                    "• <code>/macro</code> — 实时汇总 11 频道 + 美联储鹰鸽指数的最新美股宏观研判（加 <code>fast</code> 仅看缓存）\n"
+                    "• <code>/macro_chart [24h|3d|7d|30d]</code> — 0-Token 生成美股宏观评分及盘面/联储/快讯变化折线图\n"
                     "• <code>/scan</code> — 0-Token 一键扫描全自选池，排榜最接近入场/条件埋伏的 Top 5 标的\n"
                     "• <code>/analyze &lt;代码&gt;</code> — 1D→1H 多周期看图 + 深度 PA 研判与条件埋伏计划（支持任意美股）\n"
                     "• <b>直接发任意 K 线截图</b>（可附问题或复盘价位）— Friday 风格看图拆解/交易复盘\n"
@@ -396,6 +408,9 @@ class AdminCommandRouter:
             return CommandResponse(authorized=True, text_html="ℹ️ 宏观仓储尚未初始化。")
 
         sub = args[0].strip().lower() if args else ""
+        if sub in ("chart", "trend", "plot", "graph", "图", "折线图"):
+            return await self._cmd_macro_chart(args[1:])
+
         # `/macro cache` or `/macro fast` returns latest persisted snapshot immediately without fetching
         if sub in ("cache", "fast", "cached") or self._macro_refresh_handler is None:
             return CommandResponse(authorized=True, text_html=await self.render_macro_card_html())
@@ -412,6 +427,60 @@ class AdminCommandRouter:
             authorized=True,
             text_html="⏳ 正在汇总全部频道最新消息并更新研判…",
             deferred_html_coro=self._macro_refresh_handler,
+        )
+
+    async def _cmd_macro_chart(self, args: list[str]) -> CommandResponse:
+        if self._macro_repo is None:
+            return CommandResponse(authorized=True, text_html="ℹ️ 宏观仓储尚未初始化。")
+
+        raw_arg = args[0] if args else ""
+        delta, window_label = parse_macro_chart_window(raw_arg)
+        now = self._clock.now_utc()
+        since_utc = (now - delta) if delta is not None else None
+
+        boards = await self._macro_repo.list_state_board_history(
+            board_scope="us_equity",
+            since_utc=since_utc,
+            limit=600,
+        )
+        points = extract_score_points(boards)
+        effective_label = window_label
+
+        # If the selected short window has <2 scored points (e.g. quiet weekend), fall back to recent history
+        if len(points) < 2 and since_utc is not None:
+            all_boards = await self._macro_repo.list_state_board_history(
+                board_scope="us_equity",
+                since_utc=None,
+                limit=300,
+            )
+            fallback_pts = extract_score_points(all_boards)
+            if len(fallback_pts) > len(points):
+                points = fallback_pts
+                effective_label = f"{window_label}无变化·展示近期历史"
+
+        if not points:
+            return CommandResponse(
+                authorized=True,
+                text_html="ℹ️ 暂未累积到带量化评分的历史快照，请先发送 <code>/macro</code> 生成快照后再查看走势图。",
+            )
+
+        fname = f"macro_score_{now.strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}.png"
+        out_path = self._chart_output_dir / fname
+        render_macro_score_trend_chart(
+            points,
+            output_path=out_path,
+            tz_name=self._tz_name,
+            window_label=effective_label,
+        )
+        caption = build_macro_chart_caption(
+            points,
+            tz_name=self._tz_name,
+            window_label=effective_label,
+        )
+        return CommandResponse(
+            authorized=True,
+            text_html=caption,
+            photo_path=str(out_path),
         )
 
     async def _cmd_analyze(self, args: list[str]) -> CommandResponse:
