@@ -75,6 +75,25 @@ class MacroScorePoint:
     events_score: Optional[float] = None
     ai_calibration: Optional[float] = None
     dominant_narrative: str = ""
+    key_drivers: tuple[str, ...] = ()
+
+
+def _trim_on_sentence(text: str, max_len: int = 130) -> str:
+    """Trim text cleanly at a Chinese/English sentence boundary (never mid-word)."""
+    s = " ".join(str(text or "").split())
+    if len(s) <= max_len:
+        return s
+    cand = s[:max_len]
+    min_cut = max(24, int(max_len * 0.45))
+    for sep in ("。", "！", "？", "；", ". "):
+        pos = cand.rfind(sep)
+        if pos >= min_cut:
+            return cand[: pos + len(sep)].strip()
+    for sep in ("，", ","):
+        pos = cand.rfind(sep)
+        if pos >= min_cut:
+            return cand[:pos].rstrip("，, ") + "…"
+    return cand.rstrip() + "…"
 
 
 def parse_macro_chart_window(raw_arg: str = "") -> tuple[Optional[timedelta], str]:
@@ -157,7 +176,23 @@ def extract_score_points(boards: list[MacroStateBoard]) -> list[MacroScorePoint]
 
         ts = b.updated_at_utc
         ts = ts.replace(tzinfo=UTC) if ts.tzinfo is None else ts.astimezone(UTC)
-        narr = " ".join(str(b.dominant_narrative or "").split())[:140]
+        narr = " ".join(str(b.dominant_narrative or "").split())
+        drv_list: list[str] = []
+        for item in (b.key_drivers or [])[:5]:
+            if isinstance(item, dict):
+                txt = (
+                    item.get("summary_zh")
+                    or item.get("summary")
+                    or item.get("driver")
+                    or item.get("text")
+                    or item.get("title")
+                    or ""
+                )
+            else:
+                txt = str(item or "")
+            cleaned = " ".join(str(txt).split())
+            if cleaned:
+                drv_list.append(cleaned)
         pts.append(
             MacroScorePoint(
                 snapshot_version=int(b.snapshot_version),
@@ -169,6 +204,7 @@ def extract_score_points(boards: list[MacroStateBoard]) -> list[MacroScorePoint]
                 events_score=_opt_float("events_score"),
                 ai_calibration=_opt_float("ai_calibration"),
                 dominant_narrative=narr,
+                key_drivers=tuple(drv_list),
             )
         )
     pts.sort(key=lambda p: (p.updated_at_utc, p.snapshot_version))
@@ -954,7 +990,7 @@ def build_macro_timeline_card_html(
             f"（<b>{j_delta:+.1f}</b>）{drv_str}"
         )
         if cur_pt.dominant_narrative:
-            lines.append(f"📝 {escape_html(cur_pt.dominant_narrative[:95])}")
+            lines.append(f"📝 {escape_html(_trim_on_sentence(cur_pt.dominant_narrative, 130))}")
 
     lines.append("👇 点按钮切换周期，或生成<b>极简红绿柱图 / 交互式网页图</b>")
     return "\n".join(lines)
@@ -1284,6 +1320,7 @@ def render_macro_interactive_html(
                 "e": round(p.events_score, 2) if p.events_score is not None else None,
                 "b": p.net_bias,
                 "n": p.dominant_narrative,
+                "d": list(p.key_drivers),
                 "g": gap_before_h,
             }
         )
@@ -1321,10 +1358,13 @@ def render_macro_interactive_html(
   button.active {{ background:#2563eb; border-color:#3b82f6; font-weight:600; }}
   .panel {{ background:var(--card); border:1px solid var(--border); border-radius:12px; padding:12px; margin-bottom:12px; position:relative; }}
   canvas {{ width:100%; display:block; touch-action:pan-y; }}
-  #tip {{ margin-top:8px; padding:10px 12px; background:#0b1220; border:1px solid var(--border); border-radius:8px; font-size:12.5px; line-height:1.55; min-height:64px; }}
+  #tip {{ margin-top:10px; padding:12px 14px; background:#0b1220; border:1px solid var(--border); border-radius:8px; font-size:13px; line-height:1.65; min-height:72px; height:auto; overflow:visible; white-space:normal; word-break:break-word; overflow-wrap:anywhere; }}
+  .drv-list {{ margin:6px 0 0 0; padding-left:18px; color:#94a3b8; font-size:12px; line-height:1.55; }}
+  .tbl-wrap {{ width:100%; overflow-x:auto; }}
   .tbl {{ width:100%; border-collapse:collapse; font-size:12.5px; }}
-  .tbl th,.tbl td {{ padding:7px 8px; border-bottom:1px solid var(--border); text-align:left; }}
-  .tbl th {{ color:var(--muted); font-weight:600; }}
+  .tbl th,.tbl td {{ padding:8px 8px; border-bottom:1px solid var(--border); text-align:left; vertical-align:top; line-height:1.55; }}
+  .tbl td.narr-cell {{ min-width:240px; white-space:normal; word-break:break-word; overflow-wrap:anywhere; }}
+  .tbl th {{ color:var(--muted); font-weight:600; white-space:nowrap; }}
   .pill {{ display:inline-block; padding:2px 7px; border-radius:999px; font-size:11px; font-weight:600; }}
 </style>
 </head>
@@ -1350,15 +1390,17 @@ def render_macro_interactive_html(
   </div>
   <div class="panel">
     <canvas id="c1" height="270"></canvas>
-    <canvas id="c2" height="125" style="margin-top:8px"></canvas>
-    <div id="tip">👆 移动鼠标或用手指在图上左右滑动，可实时查看每个快照的精确时间、盘面/联储/快讯分值与主导叙事。</div>
+    <canvas id="c2" height="145" style="margin-top:8px"></canvas>
+    <div id="tip">👆 移动鼠标或用手指在图上左右滑动，可实时查看每个快照的精确时间、盘面/联储/快讯分值与完整主导叙事。</div>
   </div>
   <div class="panel">
     <div style="font-weight:700;margin-bottom:8px;font-size:14px;">⚡ 关键拐点与状态切换记录</div>
-    <table class="tbl">
-      <thead><tr><th>时间 ({escape_html(tz_abbr)})</th><th>总分</th><th>盘 / 联 / 讯</th><th>变化</th><th>主导叙事</th></tr></thead>
-      <tbody id="jumpBody"></tbody>
-    </table>
+    <div class="tbl-wrap">
+      <table class="tbl">
+        <thead><tr><th>时间 ({escape_html(tz_abbr)})</th><th>总分</th><th>盘 / 联 / 讯</th><th>变化</th><th>完整主导叙事</th></tr></thead>
+        <tbody id="jumpBody"></tbody>
+      </table>
+    </div>
   </div>
 </div>
 <script>
@@ -1370,6 +1412,7 @@ let hoverIdx = view.length - 1;
 
 function fmt(v) {{ return v === null || v === undefined ? '—' : (v >= 0 ? '+' : '') + v.toFixed(1); }}
 function colFor(v) {{ return v >= 2.2 ? '#10b981' : (v <= -2.2 ? '#f43f5e' : '#94a3b8'); }}
+function esc(s) {{ return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }}
 
 function setMode(m) {{
   mode = m;
@@ -1420,10 +1463,10 @@ function setupCanvas(id, cssH) {{
 function draw() {{
   const padL = 14, padR = 44, padT = 18, padB = 26;
   const {{ ctx: g1, W, H: H1 }} = setupCanvas('c1', 270);
-  const {{ ctx: g2, H: H2 }} = setupCanvas('c2', 125);
+  const {{ ctx: g2, H: H2 }} = setupCanvas('c2', 145);
   const xs = xPositions(W, padL, padR);
   const y1 = v => padT + ((10.8 - v) / 21.6) * (H1 - padT - padB);
-  const y2 = v => 14 + ((10.8 - v) / 21.6) * (H2 - 34);
+  const y2 = v => 20 + ((10.8 - v) / 21.6) * (H2 - 48);
 
   // Panel 1 background zones
   g1.fillStyle = 'rgba(16,185,129,0.07)'; g1.fillRect(padL, y1(10.8), W - padL - padR, y1(2.2) - y1(10.8));
@@ -1486,11 +1529,19 @@ function draw() {{
     }}
   }}
 
-  // Panel 2 sub-scores
-  g2.strokeStyle = '#475569'; g2.beginPath(); g2.moveTo(padL, y2(0)); g2.lineTo(W - padR, y2(0)); g2.stroke();
-  const series = [['m', '#3b82f6', '盘面'], ['f', '#a855f7', '联储'], ['e', '#f59e0b', '快讯']];
+  // Panel 2 sub-scores + right axis scale
+  [-10, 0, 10].forEach(lv => {{
+    const yy = y2(lv);
+    g2.strokeStyle = lv === 0 ? '#475569' : 'rgba(148,163,184,0.14)';
+    g2.setLineDash(lv === 0 ? [] : [3, 3]);
+    g2.beginPath(); g2.moveTo(padL, yy); g2.lineTo(W - padR, yy); g2.stroke();
+    g2.setLineDash([]);
+    g2.fillStyle = '#64748b'; g2.font = '10px sans-serif'; g2.textAlign = 'left';
+    g2.fillText((lv > 0 ? '+' : '') + lv, W - padR + 5, yy + 3);
+  }});
+  const series = [['m', '#38bdf8', '盘面'], ['f', '#a78bfa', '联储'], ['e', '#fbbf24', '快讯']];
   series.forEach(([k, col, lbl], si) => {{
-    g2.strokeStyle = col; g2.lineWidth = 1.6;
+    g2.strokeStyle = col; g2.lineWidth = 1.7;
     g2.beginPath();
     let pen = false;
     view.forEach((d, i) => {{
@@ -1500,30 +1551,33 @@ function draw() {{
     }});
     g2.stroke();
     g2.fillStyle = col; g2.font = '11px sans-serif'; g2.textAlign = 'left';
-    g2.fillText('■ ' + lbl, padL + si * 58, 11);
+    g2.fillText('■ ' + lbl, padL + si * 58, 12);
   }});
 
-  // X ticks on Panel 2
+  // X ticks on Panel 2 (clean spacing below -10 line)
   const tickCount = Math.min(6, view.length);
   g2.fillStyle = '#94a3b8'; g2.font = '10.5px sans-serif'; g2.textAlign = 'center';
   for (let k = 0; k < tickCount; k++) {{
     const idx = tickCount === 1 ? 0 : Math.round((k / (tickCount - 1)) * (view.length - 1));
-    g2.fillText(view[idx].t, Math.max(padL + 28, Math.min(W - padR - 28, xs[idx])), H2 - 4);
+    g2.fillText(view[idx].t, Math.max(padL + 30, Math.min(W - padR - 30, xs[idx])), H2 - 5);
   }}
 
-  // Hover crosshair + detail box
+  // Hover crosshair + complete detail box
   if (hoverIdx >= 0 && hoverIdx < view.length) {{
     const d = view[hoverIdx], hx = xs[hoverIdx];
-    [{{ g: g1, h: H1 }}, {{ g: g2, h: H2 }}].forEach(o => {{
+    [{{ g: g1, h: H1, b: 18 }}, {{ g: g2, h: H2, b: 24 }}].forEach(o => {{
       o.g.strokeStyle = 'rgba(248,250,252,0.55)'; o.g.setLineDash([3, 3]);
-      o.g.beginPath(); o.g.moveTo(hx, 8); o.g.lineTo(hx, o.h - 18); o.g.stroke();
+      o.g.beginPath(); o.g.moveTo(hx, 8); o.g.lineTo(hx, o.h - o.b); o.g.stroke();
       o.g.setLineDash([]);
     }});
     g1.fillStyle = '#ffffff'; g1.beginPath(); g1.arc(hx, y1(d.s), 4.5, 0, Math.PI * 2); g1.fill();
-    const narr = d.n ? '<br><span style="color:#cbd5e1">📝 ' + d.n.replace(/</g, '&lt;') + '</span>' : '';
+    const narr = d.n ? '<div style="margin-top:6px;color:#e2e8f0">📝 ' + esc(d.n) + '</div>' : '';
+    const drvs = (d.d && d.d.length)
+      ? '<ul class="drv-list">' + d.d.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>'
+      : '';
     document.getElementById('tip').innerHTML =
-      '<b>' + d.t + '</b> (v' + d.v + ') ｜ 综合评分 <b style="color:' + colFor(d.s) + '">' + fmt(d.s) + '</b> (' + d.b + ')' +
-      ' ｜ 盘面 <b>' + fmt(d.m) + '</b> · 联储 <b>' + fmt(d.f) + '</b> · 快讯 <b>' + fmt(d.e) + '</b>' + narr;
+      '<div><b>' + d.t + '</b> (v' + d.v + ') ｜ 综合评分 <b style="color:' + colFor(d.s) + '">' + fmt(d.s) + '</b> (' + esc(d.b) + ')' +
+      ' ｜ 盘面 <b>' + fmt(d.m) + '</b> · 联储 <b>' + fmt(d.f) + '</b> · 快讯 <b>' + fmt(d.e) + '</b></div>' + narr + drvs;
   }}
 }}
 
@@ -1555,11 +1609,11 @@ if (!jumps.length && ALL.length) jumps.push({{ cur: ALL[ALL.length - 1], prev: A
 jumps.slice(-15).reverse().forEach(j => {{
   const tr = document.createElement('tr');
   const tag = j.cur.g >= 2 ? '⏸停机' + j.cur.g + 'h ' : '';
-  tr.innerHTML = '<td>' + j.cur.t + '</td>' +
-    '<td style="font-weight:700;color:' + colFor(j.cur.s) + '">' + fmt(j.cur.s) + '</td>' +
-    '<td>' + fmt(j.cur.m) + ' / ' + fmt(j.cur.f) + ' / ' + fmt(j.cur.e) + '</td>' +
-    '<td style="color:' + (j.d >= 0 ? '#10b981' : '#ef4444') + '">' + tag + fmt(j.d) + '</td>' +
-    '<td style="color:#cbd5e1">' + (j.cur.n || '—').replace(/</g, '&lt;') + '</td>';
+  tr.innerHTML = '<td style="white-space:nowrap">' + j.cur.t + '</td>' +
+    '<td style="font-weight:700;white-space:nowrap;color:' + colFor(j.cur.s) + '">' + fmt(j.cur.s) + '</td>' +
+    '<td style="white-space:nowrap">' + fmt(j.cur.m) + ' / ' + fmt(j.cur.f) + ' / ' + fmt(j.cur.e) + '</td>' +
+    '<td style="white-space:nowrap;color:' + (j.d >= 0 ? '#10b981' : '#f43f5e') + '">' + tag + fmt(j.d) + '</td>' +
+    '<td class="narr-cell" style="color:#cbd5e1">' + esc(j.cur.n || '—') + '</td>';
   tbody.appendChild(tr);
 }});
 
