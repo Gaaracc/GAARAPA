@@ -36,7 +36,7 @@ VALID_DOMAIN_ACTIONS: dict[str, set[str]] = {
     "trc": {"V"},
     "pos": {"CLS"},
     "alt": {"HLD", "FAL"},
-    "mch": {"LINE", "BAR", "HTML", "TXT"},
+    "mch": {"LINE", "BAR", "HTML"},
 }
 
 
