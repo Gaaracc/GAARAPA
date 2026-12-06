@@ -157,6 +157,15 @@ def build_telegram_application(
                     parse_mode=ParseMode.HTML,
                     reply_markup=_to_ptb_markup(res.buttons or []),
                 )
+        elif res.document_path and Path(res.document_path).exists():
+            with open(res.document_path, "rb") as fh:
+                await update.message.reply_document(
+                    document=fh,
+                    filename=res.document_filename or Path(res.document_path).name,
+                    caption=res.text_html[:950] if res.text_html else None,
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=_to_ptb_markup(res.buttons or []),
+                )
         elif res.text_html:
             await update.message.reply_text(
                 text=res.text_html,
@@ -196,14 +205,40 @@ def build_telegram_application(
         if not res.authorized:
             return
         await query.answer(text=res.toast_text[:180] if res.toast_text else None)
-        if res.locked_buttons:
+        if res.edit_text_html:
+            try:
+                await query.edit_message_text(
+                    text=res.edit_text_html,
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=_to_ptb_markup(res.locked_buttons or []),
+                )
+            except Exception as exc:
+                logger.debug("Ignoring unchanged message text edit: %s", exc)
+        elif res.locked_buttons:
             try:
                 await query.edit_message_reply_markup(
                     reply_markup=_to_ptb_markup(res.locked_buttons)
                 )
             except Exception as exc:
                 logger.debug("Ignoring unchanged markup edit: %s", exc)
-        if res.followup_html:
+        if res.photo_path and Path(res.photo_path).exists():
+            with open(res.photo_path, "rb") as fh:
+                await context.bot.send_photo(
+                    chat_id=update.effective_chat.id,
+                    photo=fh,
+                    caption=res.followup_html[:950] if res.followup_html else None,
+                    parse_mode=ParseMode.HTML,
+                )
+        elif res.document_path and Path(res.document_path).exists():
+            with open(res.document_path, "rb") as fh:
+                await context.bot.send_document(
+                    chat_id=update.effective_chat.id,
+                    document=fh,
+                    filename=res.document_filename or Path(res.document_path).name,
+                    caption=res.followup_html[:950] if res.followup_html else None,
+                    parse_mode=ParseMode.HTML,
+                )
+        elif res.followup_html:
             sent = await context.bot.send_message(
                 chat_id=update.effective_chat.id,
                 text=res.followup_html,
@@ -253,6 +288,15 @@ def build_telegram_application(
                 with open(res.photo_path, "rb") as fh:
                     await update.message.reply_photo(
                         photo=fh,
+                        caption=res.text_html[:950] if res.text_html else None,
+                        parse_mode=ParseMode.HTML,
+                        reply_markup=_to_ptb_markup(res.buttons or []),
+                    )
+            elif res.document_path and Path(res.document_path).exists():
+                with open(res.document_path, "rb") as fh:
+                    await update.message.reply_document(
+                        document=fh,
+                        filename=res.document_filename or Path(res.document_path).name,
                         caption=res.text_html[:950] if res.text_html else None,
                         parse_mode=ParseMode.HTML,
                         reply_markup=_to_ptb_markup(res.buttons or []),

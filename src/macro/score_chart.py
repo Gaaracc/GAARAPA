@@ -12,6 +12,7 @@ labels when no CJK font is installed so charts never render tofu boxes).
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from dataclasses import dataclass
@@ -32,12 +33,14 @@ matplotlib.use("Agg")
 import matplotlib.dates as mdates
 import matplotlib.font_manager as fm
 import matplotlib.pyplot as plt
+from matplotlib.colors import LinearSegmentedColormap
 import numpy as np
 
 from src.delivery.formatter import escape_html
 from src.macro.models import MacroStateBoard
 
 UTC = timezone.utc
+ALL_WINDOW_HOURS = 99999
 
 _CJK_FONT_CANDIDATES: tuple[str, ...] = (
     "Microsoft YaHei",
@@ -71,6 +74,7 @@ class MacroScorePoint:
     fed_score: Optional[float] = None
     events_score: Optional[float] = None
     ai_calibration: Optional[float] = None
+    dominant_narrative: str = ""
 
 
 def parse_macro_chart_window(raw_arg: str = "") -> tuple[Optional[timedelta], str]:
@@ -107,6 +111,28 @@ def parse_macro_chart_window(raw_arg: str = "") -> tuple[Optional[timedelta], st
     return timedelta(hours=72), "近 72 小时"
 
 
+def window_hours_from_delta(delta: Optional[timedelta]) -> int:
+    """Convert window timedelta into a compact positive integer code for callback_data."""
+    if delta is None:
+        return ALL_WINDOW_HOURS
+    return max(1, int(round(delta.total_seconds() / 3600.0)))
+
+
+def window_spec_from_hours(hours_code: int) -> tuple[Optional[timedelta], str]:
+    """Inverse of `window_hours_from_delta` for Telegram inline button callbacks."""
+    if hours_code >= ALL_WINDOW_HOURS:
+        return None, "全部历史"
+    hrs = max(1, min(int(hours_code), 24 * 90))
+    if hrs == 24:
+        return timedelta(hours=24), "近 24 小时"
+    if hrs == 72:
+        return timedelta(hours=72), "近 72 小时"
+    if hrs % 24 == 0:
+        days = hrs // 24
+        return timedelta(days=days), f"近 {days} 天"
+    return timedelta(hours=hrs), f"近 {hrs} 小时"
+
+
 def extract_score_points(boards: list[MacroStateBoard]) -> list[MacroScorePoint]:
     """Extract chronologically ordered quantitative macro score points from persisted snapshots."""
     pts: list[MacroScorePoint] = []
@@ -131,6 +157,7 @@ def extract_score_points(boards: list[MacroStateBoard]) -> list[MacroScorePoint]
 
         ts = b.updated_at_utc
         ts = ts.replace(tzinfo=UTC) if ts.tzinfo is None else ts.astimezone(UTC)
+        narr = " ".join(str(b.dominant_narrative or "").split())[:140]
         pts.append(
             MacroScorePoint(
                 snapshot_version=int(b.snapshot_version),
@@ -141,6 +168,7 @@ def extract_score_points(boards: list[MacroStateBoard]) -> list[MacroScorePoint]
                 fed_score=_opt_float("fed_score"),
                 events_score=_opt_float("events_score"),
                 ai_calibration=_opt_float("ai_calibration"),
+                dominant_narrative=narr,
             )
         )
     pts.sort(key=lambda p: (p.updated_at_utc, p.snapshot_version))
@@ -553,3 +581,805 @@ def build_macro_chart_caption(
         lines.append("当前构成：" + " ｜ ".join(comp_bits))
     lines.append("切换周期：<code>/macro_chart 24h</code> ｜ <code>3d</code> ｜ <code>7d</code> ｜ <code>30d</code>")
     return "\n".join(lines)
+
+
+def _score_dot(score: float) -> str:
+    if score >= 2.2:
+        return "🟢"
+    if score <= -2.2:
+        return "🔴"
+    return "🟡"
+
+
+def _regime_bucket(score: float) -> str:
+    if score >= 2.2:
+        return "ON"
+    if score <= -2.2:
+        return "OFF"
+    return "MIX"
+
+
+def _fmt_gap_duration(seconds: float) -> str:
+    hrs = seconds / 3600.0
+    if hrs >= 48.0:
+        return f"{hrs / 24.0:.1f}天"
+    if hrs >= 10.0:
+        return f"{int(round(hrs))}h"
+    return f"{hrs:.1f}h"
+
+
+def _select_timeline_events(
+    points: list[MacroScorePoint],
+    *,
+    gap_hours: float = 2.0,
+    jump_threshold: float = 1.2,
+    max_rows: int = 11,
+) -> tuple[list[tuple[int, Optional[float], Optional[float]]], Optional[tuple[int, int, float]]]:
+    """Select key inflection points (first, regime flips, sharp jumps, gap edges, periodic anchors, latest).
+
+    Returns `(rows, biggest_jump)` where each row is `(point_idx, gap_hours_before, delta_from_prev_raw)`
+    and `biggest_jump` is `(prev_idx, cur_idx, delta)` if a jump >= 1.5 occurred.
+    """
+    n = len(points)
+    if n == 0:
+        return [], None
+    if n == 1:
+        return [(0, None, None)], None
+
+    gap_sec = gap_hours * 3600.0
+    total_span_h = max((points[-1].updated_at_utc - points[0].updated_at_utc).total_seconds() / 3600.0, 1.0)
+    anchor_gap_h = 6.0 if total_span_h <= 26.0 else (16.0 if total_span_h <= 96.0 else 36.0)
+
+    # Track biggest raw single-step jump (for summary callout)
+    biggest_jump: Optional[tuple[int, int, float]] = None
+    for i in range(1, n):
+        d = points[i].total_score - points[i - 1].total_score
+        if abs(d) >= 1.5 and (biggest_jump is None or abs(d) > abs(biggest_jump[2])):
+            biggest_jump = (i - 1, i, d)
+
+    # Assign priority scores to candidate indices so we can cap cleanly at max_rows
+    # Priority: 3 = first/last, 2 = sharp jump / regime flip / gap boundary, 1 = periodic anchor
+    priorities: dict[int, tuple[int, float]] = {0: (3, 99.0), n - 1: (3, 99.0)}
+    last_kept_idx = 0
+
+    for i in range(1, n):
+        prev, cur = points[i - 1], points[i]
+        anchor = points[last_kept_idx]
+        dt_sec = (cur.updated_at_utc - prev.updated_at_utc).total_seconds()
+        d_from_anchor = cur.total_score - anchor.total_score
+        flipped_from_anchor = _regime_bucket(anchor.total_score) != _regime_bucket(cur.total_score)
+        if dt_sec > gap_sec:
+            priorities[i - 1] = max(priorities.get(i - 1, (0, 0.0)), (2, 10.0))
+            priorities[i] = max(priorities.get(i, (0, 0.0)), (2, 10.0))
+            last_kept_idx = i
+        elif abs(d_from_anchor) >= max(jump_threshold, 1.5) or flipped_from_anchor:
+            priorities[i] = max(
+                priorities.get(i, (0, 0.0)),
+                (2, abs(d_from_anchor) + (2.0 if flipped_from_anchor else 0.0)),
+            )
+            last_kept_idx = i
+        elif (cur.updated_at_utc - anchor.updated_at_utc).total_seconds() >= anchor_gap_h * 3600.0:
+            priorities[i] = max(priorities.get(i, (0, 0.0)), (1, 0.5))
+            last_kept_idx = i
+
+    chosen = sorted(priorities.keys())
+    if len(chosen) > max_rows:
+        # Keep top priority entries while always preserving first and last
+        ranked = sorted(
+            [idx for idx in chosen if idx not in (0, n - 1)],
+            key=lambda idx: (priorities[idx][0], priorities[idx][1]),
+            reverse=True,
+        )
+        chosen = sorted([0, n - 1] + ranked[: max(0, max_rows - 2)])
+
+    # Deduplicate adjacent rows within 3 minutes that have almost identical scores
+    deduped: list[int] = [chosen[0]]
+    for idx in chosen[1:]:
+        prev_idx = deduped[-1]
+        dt_s = (points[idx].updated_at_utc - points[prev_idx].updated_at_utc).total_seconds()
+        if idx != n - 1 and dt_s < 180 and abs(points[idx].total_score - points[prev_idx].total_score) < 0.4:
+            continue
+        deduped.append(idx)
+
+    rows: list[tuple[int, Optional[float], Optional[float]]] = []
+    for pos, idx in enumerate(deduped):
+        gap_before_h: Optional[float] = None
+        delta_val: Optional[float] = None
+        if pos > 0:
+            prev_idx = deduped[pos - 1]
+            # Check whether a true gap occurred anywhere between prev_idx and idx
+            max_step_s = max(
+                (points[k].updated_at_utc - points[k - 1].updated_at_utc).total_seconds()
+                for k in range(prev_idx + 1, idx + 1)
+            )
+            if max_step_s > gap_sec:
+                gap_before_h = max_step_s / 3600.0
+            delta_val = points[idx].total_score - points[prev_idx].total_score
+        rows.append((idx, gap_before_h, delta_val))
+
+    return rows, biggest_jump
+
+
+def build_macro_timeline_card_html(
+    points: list[MacroScorePoint],
+    *,
+    tz_name: str = "Asia/Tokyo",
+    window_label: str = "近 72 小时",
+) -> str:
+    """Option 2: Ultra-clean, 0-image Telegram HTML inflection-point timeline card."""
+    if not points:
+        raise ValueError("Cannot build macro timeline with zero scored snapshots")
+
+    tz = ZoneInfo(tz_name)
+    tz_abbr = points[-1].updated_at_utc.astimezone(tz).tzname() or tz_name.split("/")[-1]
+    first = points[0]
+    last = points[-1]
+    hi = max(points, key=lambda p: p.total_score)
+    lo = min(points, key=lambda p: p.total_score)
+    total_delta = last.total_score - first.total_score
+    bias_zh = _BIAS_SHORT_ZH.get(last.net_bias, escape_html(last.net_bias))
+
+    lines: list[str] = [
+        f"📈 <b>美股宏观评分变化（{escape_html(window_label)} · {len(points)} 快照 · {escape_html(tz_abbr)}）</b>",
+        f"当前：<b>{last.total_score:+.1f}分</b>（{bias_zh} · v{last.snapshot_version}）",
+        f"区间：{first.total_score:+.1f} → {last.total_score:+.1f}（<b>{total_delta:+.1f}</b>）"
+        f" ｜ 最高 {hi.total_score:+.1f} ｜ 最低 {lo.total_score:+.1f}",
+        "━━━━━━━━━━━━━━━━━━",
+    ]
+
+    rows, biggest_jump = _select_timeline_events(points)
+    for pos, (idx, gap_before_h, delta_val) in enumerate(rows):
+        if gap_before_h is not None:
+            lines.append(f"  <code>⋯ 停机/无采样 {_fmt_gap_duration(gap_before_h * 3600.0)} ⋯</code>")
+        pt = points[idx]
+        ts_str = pt.updated_at_utc.astimezone(tz).strftime("%m-%d %H:%M")
+        dot = _score_dot(pt.total_score)
+        subs: list[str] = []
+        if pt.market_score is not None:
+            subs.append(f"盘{pt.market_score:+.1f}")
+        if pt.fed_score is not None:
+            subs.append(f"联{pt.fed_score:+.1f}")
+        if pt.events_score is not None:
+            subs.append(f"讯{pt.events_score:+.1f}")
+        sub_txt = "｜".join(subs)
+
+        tag = ""
+        if delta_val is not None and abs(delta_val) >= 2.0:
+            arrow = "🚀" if delta_val > 0 else "⚡"
+            tag = f"  {arrow}<b>{delta_val:+.1f}</b>"
+        elif pos == len(rows) - 1:
+            tag = "  ←当前"
+
+        lines.append(f"<code>{ts_str}</code> {dot} <b>{pt.total_score:+.1f}</b>  {sub_txt}{tag}")
+
+    if biggest_jump is not None:
+        p_idx, c_idx, j_delta = biggest_jump
+        prev_pt, cur_pt = points[p_idx], points[c_idx]
+        j_ts = cur_pt.updated_at_utc.astimezone(tz).strftime("%m-%d %H:%M")
+        drivers: list[str] = []
+        if cur_pt.market_score is not None and prev_pt.market_score is not None:
+            dm = cur_pt.market_score - prev_pt.market_score
+            if abs(dm) >= 0.8:
+                drivers.append(f"盘面 {dm:+.1f}")
+        if cur_pt.fed_score is not None and prev_pt.fed_score is not None:
+            df = cur_pt.fed_score - prev_pt.fed_score
+            if abs(df) >= 0.5:
+                drivers.append(f"联储 {df:+.1f}")
+        if cur_pt.events_score is not None and prev_pt.events_score is not None:
+            de = cur_pt.events_score - prev_pt.events_score
+            if abs(de) >= 1.0:
+                drivers.append(f"快讯 {de:+.1f}")
+        drv_str = f"（{' · '.join(drivers)}）" if drivers else ""
+        lines.append("━━━━━━━━━━━━━━━━━━")
+        lines.append(
+            f"💡 <b>最大拐点</b>（{j_ts}）：{prev_pt.total_score:+.1f} → {cur_pt.total_score:+.1f}"
+            f"（<b>{j_delta:+.1f}</b>）{drv_str}"
+        )
+        if cur_pt.dominant_narrative:
+            lines.append(f"📝 {escape_html(cur_pt.dominant_narrative[:95])}")
+
+    lines.append("👇 点按钮切换周期，或生成<b>极简红绿柱图 / 交互式网页图</b>")
+    return "\n".join(lines)
+
+
+@dataclass(frozen=True)
+class _RegimeBarBucket:
+    label: str
+    end_utc: datetime
+    total_score: float
+    market_score: Optional[float]
+    fed_score: Optional[float]
+    events_score: Optional[float]
+    snapshot_version: int
+    gap_before_hours: Optional[float] = None
+
+
+def _aggregate_regime_buckets(
+    points: list[MacroScorePoint],
+    tz: ZoneInfo,
+    *,
+    gap_hours: float = 2.0,
+    max_bars: int = 16,
+) -> list[_RegimeBarBucket]:
+    """Aggregate snapshots into <= `max_bars` chunky active bars, skipping empty offline windows."""
+    if not points:
+        return []
+    if len(points) == 1:
+        p = points[0]
+        return [
+            _RegimeBarBucket(
+                label=p.updated_at_utc.astimezone(tz).strftime("%m-%d\n%H:%M"),
+                end_utc=p.updated_at_utc,
+                total_score=p.total_score,
+                market_score=p.market_score,
+                fed_score=p.fed_score,
+                events_score=p.events_score,
+                snapshot_version=p.snapshot_version,
+            )
+        ]
+
+    # Pick smallest clean bucket size that yields <= max_bars non-empty buckets
+    candidate_hours = (1, 2, 4, 6, 8, 12, 24, 48, 72, 120, 168)
+    span_h = max((points[-1].updated_at_utc - points[0].updated_at_utc).total_seconds() / 3600.0, 1.0)
+    min_h = 1 if span_h <= 26 else (4 if span_h <= 96 else (8 if span_h <= 240 else 24))
+    chosen_groups: list[list[MacroScorePoint]] = []
+    chosen_bh = min_h
+
+    for bh in candidate_hours:
+        if bh < min_h:
+            continue
+        bucket_sec = bh * 3600
+        grouped: dict[int, list[MacroScorePoint]] = {}
+        for p in points:
+            key = int(p.updated_at_utc.timestamp()) // bucket_sec
+            grouped.setdefault(key, []).append(p)
+        ordered = [grouped[k] for k in sorted(grouped.keys())]
+        chosen_groups = ordered
+        chosen_bh = bh
+        if len(ordered) <= max_bars:
+            break
+
+    # If still > max_bars (extremely long span), merge into evenly chunked groups
+    if len(chosen_groups) > max_bars:
+        step = len(chosen_groups) / float(max_bars)
+        merged: list[list[MacroScorePoint]] = []
+        for idx in range(max_bars):
+            lo = int(round(idx * step))
+            hi = int(round((idx + 1) * step))
+            chunk = [p for grp in chosen_groups[lo:hi] for p in grp]
+            if chunk:
+                merged.append(chunk)
+        chosen_groups = merged
+
+    gap_sec = gap_hours * 3600.0
+    use_day_fmt = chosen_bh >= 24
+    buckets: list[_RegimeBarBucket] = []
+    for g_idx, grp in enumerate(chosen_groups):
+        rep = grp[-1]  # closing snapshot of this active bucket
+        gap_before_h: Optional[float] = None
+        if g_idx > 0:
+            prev_last = chosen_groups[g_idx - 1][-1]
+            dt_s = (grp[0].updated_at_utc - prev_last.updated_at_utc).total_seconds()
+            if dt_s > max(gap_sec, chosen_bh * 3600 * 1.6):
+                gap_before_h = dt_s / 3600.0
+        local_dt = rep.updated_at_utc.astimezone(tz)
+        lbl = local_dt.strftime("%m-%d") if use_day_fmt else local_dt.strftime("%m-%d\n%H:%M")
+        buckets.append(
+            _RegimeBarBucket(
+                label=lbl,
+                end_utc=rep.updated_at_utc,
+                total_score=rep.total_score,
+                market_score=rep.market_score,
+                fed_score=rep.fed_score,
+                events_score=rep.events_score,
+                snapshot_version=rep.snapshot_version,
+                gap_before_hours=gap_before_h,
+            )
+        )
+    return buckets
+
+
+def render_macro_regime_bar_chart(
+    points: list[MacroScorePoint],
+    output_path: Path,
+    *,
+    tz_name: str = "Asia/Tokyo",
+    window_label: str = "近 72 小时",
+    gap_hours: float = 2.0,
+) -> Path:
+    """Option 1: Mobile-friendly 4:3 red/green regime bar chart + 3-row component heatmap strip."""
+    if not points:
+        raise ValueError("Cannot render regime bar chart with zero scored snapshots")
+
+    tz = ZoneInfo(tz_name)
+    tz_abbr = points[-1].updated_at_utc.astimezone(tz).tzname() or tz_name.split("/")[-1]
+    buckets = _aggregate_regime_buckets(points, tz=tz, gap_hours=gap_hours, max_bars=16)
+
+    cjk_font = _detect_cjk_font()
+    use_zh = cjk_font is not None
+    if cjk_font:
+        plt.rcParams["font.sans-serif"] = [cjk_font, "DejaVu Sans"]
+    else:
+        plt.rcParams["font.sans-serif"] = ["DejaVu Sans"]
+    plt.rcParams["axes.unicode_minus"] = False
+
+    n = len(buckets)
+    xs = np.arange(n, dtype=float)
+    vals = np.array([b.total_score for b in buckets], dtype=float)
+    bar_colors = [
+        "#10B981" if v >= 2.2 else ("#EF4444" if v <= -2.2 else "#94A3B8")
+        for v in vals
+    ]
+
+    fig, (ax1, ax2) = plt.subplots(
+        2,
+        1,
+        figsize=(8.6, 6.2),
+        dpi=150,
+        sharex=True,
+        gridspec_kw={"height_ratios": [2.25, 1.0], "hspace": 0.14},
+    )
+    fig.patch.set_facecolor("#FFFFFF")
+
+    # --- Panel 1: Bold Red/Green Regime Bars ---
+    ax1.set_facecolor("#FFFFFF")
+    ax1.axhspan(2.2, 11.4, color="#ECFDF5", alpha=0.55, zorder=0)
+    ax1.axhspan(-2.2, 2.2, color="#F8FAFC", alpha=0.7, zorder=0)
+    ax1.axhspan(-11.4, -2.2, color="#FEF2F2", alpha=0.55, zorder=0)
+    ax1.axhline(0.0, color="#475569", linewidth=1.1, zorder=2)
+    ax1.axhline(2.2, color="#10B981", linestyle=":", linewidth=0.9, alpha=0.75, zorder=1)
+    ax1.axhline(-2.2, color="#EF4444", linestyle=":", linewidth=0.9, alpha=0.75, zorder=1)
+
+    bar_w = 0.66 if n >= 5 else 0.44
+    bars = ax1.bar(xs, vals, width=bar_w, color=bar_colors, edgecolor="#FFFFFF", linewidth=0.8, zorder=3)
+    # Outline latest bar cleanly
+    bars[-1].set_edgecolor("#0F172A")
+    bars[-1].set_linewidth(1.8)
+
+    # Direct numeric labels on bars (crisp, no overlapping)
+    for i, v in enumerate(vals):
+        y_off = 0.45 if v >= 0 else -0.45
+        va = "bottom" if v >= 0 else "top"
+        txt_col = "#047857" if v >= 2.2 else ("#B91C1C" if v <= -2.2 else "#475569")
+        fw = "bold" if (i == n - 1 or abs(v) >= 2.2) else "normal"
+        ax1.text(
+            xs[i],
+            v + y_off,
+            f"{v:+.1f}",
+            ha="center",
+            va=va,
+            fontsize=9.0 if n <= 12 else 8.0,
+            fontweight=fw,
+            color=txt_col,
+            zorder=5,
+        )
+
+    # Mark compressed offline gaps with clean vertical dashed divider + pill badge
+    for i, b in enumerate(buckets):
+        if b.gap_before_hours is not None:
+            div_x = i - 0.5
+            ax1.axvline(div_x, color="#64748B", linestyle="--", linewidth=1.3, alpha=0.85, zorder=4)
+            ax2.axvline(div_x, color="#64748B", linestyle="--", linewidth=1.3, alpha=0.85, zorder=4)
+            gap_tag = (
+                f"停机 {_fmt_gap_duration(b.gap_before_hours * 3600.0)}"
+                if use_zh
+                else f"Gap {_fmt_gap_duration(b.gap_before_hours * 3600.0)}"
+            )
+            ax1.text(
+                div_x,
+                10.6,
+                gap_tag,
+                ha="center",
+                va="top",
+                fontsize=8.2,
+                fontweight="bold",
+                color="#475569",
+                bbox={"boxstyle": "round,pad=0.22", "facecolor": "#F1F5F9", "edgecolor": "#94A3B8", "alpha": 0.95},
+                zorder=6,
+            )
+
+    latest = points[-1]
+    latest_bias_txt = (
+        ("偏多" if latest.total_score >= 2.2 else ("偏空" if latest.total_score <= -2.2 else "震荡"))
+        if use_zh
+        else latest.net_bias
+    )
+    title_str = (
+        f"美股宏观评分柱图 · {window_label}（当前 {latest.total_score:+.1f} {latest_bias_txt} · v{latest.snapshot_version}）"
+        if use_zh
+        else f"US Equity Macro Score ({latest.total_score:+.1f} {latest_bias_txt} · v{latest.snapshot_version})"
+    )
+    ax1.set_title(title_str, fontsize=12.5, fontweight="bold", color="#0F172A", loc="left", pad=12)
+    ax1.text(0.01, 0.92, "RISK_ON (+2.2)", transform=ax1.transAxes, fontsize=8.2, color="#047857", fontweight="bold")
+    ax1.text(0.01, 0.04, "RISK_OFF (-2.2)", transform=ax1.transAxes, fontsize=8.2, color="#B91C1C", fontweight="bold")
+    ax1.set_ylim(-11.5, 11.5)
+    ax1.set_yticks([-10, -5, 0, 5, 10])
+    ax1.spines["top"].set_visible(False)
+    ax1.spines["left"].set_visible(False)
+    ax1.yaxis.tick_right()
+    ax1.grid(axis="y", linestyle="--", linewidth=0.5, color="#E2E8F0", zorder=0)
+    ax1.tick_params(axis="both", labelsize=9.0, colors="#334155")
+
+    # --- Panel 2: 3-Row Sub-Score Heatmap Strip (Market / Fed / News) ---
+    matrix = np.full((3, n), np.nan, dtype=float)
+    for i, b in enumerate(buckets):
+        if b.market_score is not None:
+            matrix[0, i] = b.market_score
+        if b.fed_score is not None:
+            matrix[1, i] = b.fed_score
+        if b.events_score is not None:
+            matrix[2, i] = b.events_score
+
+    cmap = LinearSegmentedColormap.from_list(
+        "macro_rg",
+        ["#DC2626", "#FCA5A5", "#F8FAFC", "#86EFAC", "#059669"],
+    ).with_extremes(bad="#F1F5F9")
+    ax2.imshow(
+        matrix,
+        aspect="auto",
+        cmap=cmap,
+        vmin=-10.0,
+        vmax=10.0,
+        extent=[-0.5, n - 0.5, 2.5, -0.5],
+        zorder=1,
+    )
+    # Subtle cell grid lines
+    for y_sep in (0.5, 1.5):
+        ax2.axhline(y_sep, color="#FFFFFF", linewidth=1.6, zorder=2)
+    for x_sep in range(n - 1):
+        ax2.axvline(x_sep + 0.5, color="#FFFFFF", linewidth=1.1, zorder=2)
+
+    for r in range(3):
+        for c in range(n):
+            val = matrix[r, c]
+            if np.isnan(val):
+                continue
+            txt_color = "#FFFFFF" if abs(val) >= 6.2 else "#0F172A"
+            val_str = f"{val:+.0f}" if n >= 13 and abs(val) >= 9.95 else f"{val:+.1f}"
+            ax2.text(
+                c,
+                r,
+                val_str,
+                ha="center",
+                va="center",
+                fontsize=8.2 if n <= 12 else 7.2,
+                fontweight="bold",
+                color=txt_color,
+                zorder=3,
+            )
+
+    row_labels = ["盘面 35%", "联储 20%", "快讯 35%"] if use_zh else ["Market", "Fed", "News"]
+    ax2.set_yticks([0, 1, 2])
+    ax2.set_yticklabels(row_labels, fontsize=9.2, fontweight="bold", color="#1E293B")
+    ax2.set_xticks(xs)
+    ax2.set_xticklabels([b.label for b in buckets], fontsize=8.0 if n <= 12 else 7.2, color="#334155")
+    ax2.set_xlim(-0.55, n - 0.45)
+    for spine in ("top", "right", "left", "bottom"):
+        ax2.spines[spine].set_color("#CBD5E1")
+        ax2.spines[spine].set_linewidth(0.8)
+    sub_hdr = (
+        f"分项热力条（绿=偏多 · 红=偏空 · 时区 {tz_abbr} · 已压缩停机空白）"
+        if use_zh
+        else f"Sub-Score Heatmap (Green=Bullish · Red=Bearish · {tz_abbr})"
+    )
+    ax2.set_title(sub_hdr, fontsize=9.8, fontweight="bold", color="#334155", loc="left", pad=6)
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output_path, dpi=150, bbox_inches="tight", facecolor="#FFFFFF")
+    plt.close(fig)
+    return output_path
+
+
+def render_macro_interactive_html(
+    points: list[MacroScorePoint],
+    output_path: Path,
+    *,
+    tz_name: str = "Asia/Tokyo",
+    window_label: str = "近 72 小时",
+    gap_hours: float = 2.0,
+) -> Path:
+    """Option 3A: Zero-CDN, 100% offline self-contained interactive HTML chart for mobile & desktop."""
+    if not points:
+        raise ValueError("Cannot render interactive HTML with zero scored snapshots")
+
+    tz = ZoneInfo(tz_name)
+    tz_abbr = points[-1].updated_at_utc.astimezone(tz).tzname() or tz_name.split("/")[-1]
+    sampled = _downsample_preserving_extrema(points, max_points=360, gap_hours=gap_hours, jump_threshold=0.6)
+    true_gaps = _find_true_gaps(points, gap_hours=gap_hours)
+
+    payload: list[dict[str, object]] = []
+    for idx, p in enumerate(sampled):
+        dt_local = p.updated_at_utc.astimezone(tz)
+        gap_before_h = 0.0
+        if idx > 0 and (sampled[idx - 1].updated_at_utc, p.updated_at_utc) in true_gaps:
+            gap_before_h = round(
+                (p.updated_at_utc - sampled[idx - 1].updated_at_utc).total_seconds() / 3600.0, 1
+            )
+        payload.append(
+            {
+                "t": dt_local.strftime("%m-%d %H:%M"),
+                "ts": int(p.updated_at_utc.timestamp() * 1000),
+                "v": p.snapshot_version,
+                "s": round(p.total_score, 2),
+                "m": round(p.market_score, 2) if p.market_score is not None else None,
+                "f": round(p.fed_score, 2) if p.fed_score is not None else None,
+                "e": round(p.events_score, 2) if p.events_score is not None else None,
+                "b": p.net_bias,
+                "n": p.dominant_narrative,
+                "g": gap_before_h,
+            }
+        )
+
+    first, last = points[0], points[-1]
+    hi = max(points, key=lambda p: p.total_score)
+    lo = min(points, key=lambda p: p.total_score)
+    delta = last.total_score - first.total_score
+    data_json = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
+
+    title_safe = escape_html(f"美股宏观评分交互看板 · {window_label}")
+    bias_zh = _BIAS_SHORT_ZH.get(last.net_bias, escape_html(last.net_bias))
+
+    html_doc = f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>{title_safe}</title>
+<style>
+  :root {{ --bg:#0f172a; --card:#1e293b; --muted:#94a3b8; --text:#f8fafc; --border:#334155; --green:#10b981; --red:#ef4444; --amber:#f59e0b; }}
+  * {{ box-sizing:border-box; }}
+  body {{ margin:0; padding:14px; font-family:-apple-system,BlinkMacSystemFont,"Microsoft YaHei","PingFang SC",sans-serif; background:var(--bg); color:var(--text); }}
+  .wrap {{ max-width:980px; margin:0 auto; }}
+  .hdr {{ display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:8px; margin-bottom:12px; }}
+  .hdr h1 {{ margin:0; font-size:18px; }}
+  .sub {{ color:var(--muted); font-size:12px; }}
+  .kpis {{ display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:10px; margin-bottom:12px; }}
+  .kpi {{ background:var(--card); border:1px solid var(--border); border-radius:10px; padding:10px 12px; }}
+  .kpi .lbl {{ color:var(--muted); font-size:11px; margin-bottom:4px; }}
+  .kpi .val {{ font-size:19px; font-weight:700; }}
+  .pos {{ color:var(--green); }} .neg {{ color:var(--red); }} .neu {{ color:#e2e8f0; }}
+  .bar {{ display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px; align-items:center; }}
+  button {{ background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:8px; padding:6px 11px; font-size:12px; cursor:pointer; }}
+  button.active {{ background:#2563eb; border-color:#3b82f6; font-weight:600; }}
+  .panel {{ background:var(--card); border:1px solid var(--border); border-radius:12px; padding:12px; margin-bottom:12px; position:relative; }}
+  canvas {{ width:100%; display:block; touch-action:pan-y; }}
+  #tip {{ margin-top:8px; padding:10px 12px; background:#0b1220; border:1px solid var(--border); border-radius:8px; font-size:12.5px; line-height:1.55; min-height:64px; }}
+  .tbl {{ width:100%; border-collapse:collapse; font-size:12.5px; }}
+  .tbl th,.tbl td {{ padding:7px 8px; border-bottom:1px solid var(--border); text-align:left; }}
+  .tbl th {{ color:var(--muted); font-weight:600; }}
+  .pill {{ display:inline-block; padding:2px 7px; border-radius:999px; font-size:11px; font-weight:600; }}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <h1>📈 {title_safe}</h1>
+    <div class="sub">共 {len(points)} 个原始快照 · 时区 {escape_html(tz_abbr)} · 鼠标悬停或手指滑动图表查看任意时刻详情</div>
+  </div>
+  <div class="kpis">
+    <div class="kpi"><div class="lbl">当前评分 · v{last.snapshot_version}</div><div class="val {'pos' if last.total_score >= 2.2 else ('neg' if last.total_score <= -2.2 else 'neu')}">{last.total_score:+.1f} ({escape_html(bias_zh)})</div></div>
+    <div class="kpi"><div class="lbl">区间净变化</div><div class="val {'pos' if delta >= 0 else 'neg'}">{first.total_score:+.1f} → {last.total_score:+.1f} ({delta:+.1f})</div></div>
+    <div class="kpi"><div class="lbl">区间最高 / 最低</div><div class="val neu"><span class="pos">{hi.total_score:+.1f}</span> / <span class="neg">{lo.total_score:+.1f}</span></div></div>
+    <div class="kpi"><div class="lbl">当前三分项（盘 / 联 / 讯）</div><div class="val neu" style="font-size:15px">{f"{last.market_score:+.1f}" if last.market_score is not None else "—"} / {f"{last.fed_score:+.1f}" if last.fed_score is not None else "—"} / {f"{last.events_score:+.1f}" if last.events_score is not None else "—"}</div></div>
+  </div>
+  <div class="bar">
+    <button id="mBar" class="active" onclick="setMode('bar')">📊 红绿柱图</button>
+    <button id="mLine" onclick="setMode('line')">📈 折线图</button>
+    <button id="gComp" class="active" onclick="toggleGap()">✂️ 压缩停机空窗</button>
+    <button onclick="setRange('all')">全部</button>
+    <button onclick="setRange('24h')">近 24h</button>
+    <button onclick="setRange('50')">最后 50 点</button>
+  </div>
+  <div class="panel">
+    <canvas id="c1" height="270"></canvas>
+    <canvas id="c2" height="125" style="margin-top:8px"></canvas>
+    <div id="tip">👆 移动鼠标或用手指在图上左右滑动，可实时查看每个快照的精确时间、盘面/联储/快讯分值与主导叙事。</div>
+  </div>
+  <div class="panel">
+    <div style="font-weight:700;margin-bottom:8px;font-size:14px;">⚡ 关键拐点与状态切换记录</div>
+    <table class="tbl">
+      <thead><tr><th>时间 ({escape_html(tz_abbr)})</th><th>总分</th><th>盘 / 联 / 讯</th><th>变化</th><th>主导叙事</th></tr></thead>
+      <tbody id="jumpBody"></tbody>
+    </table>
+  </div>
+</div>
+<script>
+const ALL = {data_json};
+let view = ALL.slice();
+let mode = 'bar';
+let compressGap = true;
+let hoverIdx = view.length - 1;
+
+function fmt(v) {{ return v === null || v === undefined ? '—' : (v >= 0 ? '+' : '') + v.toFixed(1); }}
+function colFor(v) {{ return v >= 2.2 ? '#10b981' : (v <= -2.2 ? '#ef4444' : '#94a3b8'); }}
+
+function setMode(m) {{
+  mode = m;
+  document.getElementById('mBar').classList.toggle('active', m === 'bar');
+  document.getElementById('mLine').classList.toggle('active', m === 'line');
+  draw();
+}}
+function toggleGap() {{
+  compressGap = !compressGap;
+  document.getElementById('gComp').classList.toggle('active', compressGap);
+  document.getElementById('gComp').textContent = compressGap ? '✂️ 压缩停机空窗' : '🕒 真实时间轴';
+  draw();
+}}
+function setRange(r) {{
+  if (r === 'all') view = ALL.slice();
+  else if (r === '50') view = ALL.slice(-50);
+  else if (r === '24h') {{
+    const cut = ALL[ALL.length - 1].ts - 24 * 3600 * 1000;
+    view = ALL.filter(d => d.ts >= cut);
+    if (view.length < 2) view = ALL.slice(-20);
+  }}
+  hoverIdx = view.length - 1;
+  draw();
+}}
+
+function xPositions(W, padL, padR) {{
+  const n = view.length;
+  const usable = W - padL - padR;
+  if (n <= 1) return [padL + usable / 2];
+  if (compressGap) {{
+    return view.map((_, i) => padL + (i / (n - 1)) * usable);
+  }}
+  const t0 = view[0].ts, span = Math.max(view[n - 1].ts - t0, 60000);
+  return view.map(d => padL + ((d.ts - t0) / span) * usable);
+}}
+
+function setupCanvas(id, cssH) {{
+  const c = document.getElementById(id);
+  const dpr = window.devicePixelRatio || 1;
+  const W = c.clientWidth || 720;
+  c.width = Math.round(W * dpr);
+  c.height = Math.round(cssH * dpr);
+  const ctx = c.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return {{ c, ctx, W, H: cssH }};
+}}
+
+function draw() {{
+  const padL = 14, padR = 44, padT = 18, padB = 26;
+  const {{ ctx: g1, W, H: H1 }} = setupCanvas('c1', 270);
+  const {{ ctx: g2, H: H2 }} = setupCanvas('c2', 125);
+  const xs = xPositions(W, padL, padR);
+  const y1 = v => padT + ((10.8 - v) / 21.6) * (H1 - padT - padB);
+  const y2 = v => 14 + ((10.8 - v) / 21.6) * (H2 - 34);
+
+  // Panel 1 background zones
+  g1.fillStyle = 'rgba(16,185,129,0.08)'; g1.fillRect(padL, y1(10.8), W - padL - padR, y1(2.2) - y1(10.8));
+  g1.fillStyle = 'rgba(239,68,68,0.08)'; g1.fillRect(padL, y1(-2.2), W - padL - padR, y1(-10.8) - y1(-2.2));
+  [-10, -5, -2.2, 0, 2.2, 5, 10].forEach(lv => {{
+    const yy = y1(lv);
+    g1.strokeStyle = lv === 0 ? '#64748b' : (lv === 2.2 ? 'rgba(16,185,129,0.45)' : (lv === -2.2 ? 'rgba(239,68,68,0.45)' : 'rgba(148,163,184,0.16)'));
+    g1.setLineDash(lv === 0 ? [] : [4, 4]);
+    g1.beginPath(); g1.moveTo(padL, yy); g1.lineTo(W - padR, yy); g1.stroke();
+    g1.setLineDash([]);
+    g1.fillStyle = '#94a3b8'; g1.font = '11px sans-serif'; g1.textAlign = 'left';
+    g1.fillText((lv > 0 ? '+' : '') + lv, W - padR + 5, yy + 4);
+  }});
+
+  // Gap markers
+  view.forEach((d, i) => {{
+    if (i > 0 && d.g >= 2) {{
+      const gx = (xs[i - 1] + xs[i]) / 2;
+      if (!compressGap) {{
+        g1.fillStyle = 'rgba(148,163,184,0.12)';
+        g1.fillRect(xs[i - 1], padT, xs[i] - xs[i - 1], H1 - padT - padB);
+      }}
+      g1.strokeStyle = '#94a3b8'; g1.setLineDash([4, 3]);
+      g1.beginPath(); g1.moveTo(gx, padT); g1.lineTo(gx, H1 - padB); g1.stroke();
+      g1.setLineDash([]);
+      g1.fillStyle = '#cbd5e1'; g1.font = '10px sans-serif'; g1.textAlign = 'center';
+      g1.fillText('⏸' + d.g + 'h', gx, padT + 11);
+    }}
+  }});
+
+  if (mode === 'bar') {{
+    const bw = Math.max(2, Math.min(18, ((W - padL - padR) / Math.max(view.length, 1)) * 0.72));
+    const y0 = y1(0);
+    view.forEach((d, i) => {{
+      const yy = y1(d.s);
+      g1.fillStyle = colFor(d.s);
+      g1.fillRect(xs[i] - bw / 2, Math.min(y0, yy), bw, Math.max(1.5, Math.abs(yy - y0)));
+    }});
+  }} else {{
+    g1.lineWidth = 2.2; g1.strokeStyle = '#f8fafc';
+    g1.beginPath();
+    let pen = false;
+    view.forEach((d, i) => {{
+      if (i > 0 && d.g >= 2) pen = false;
+      const yy = y1(d.s);
+      if (!pen) {{ g1.moveTo(xs[i], yy); pen = true; }} else {{ g1.lineTo(xs[i], yy); }}
+    }});
+    g1.stroke();
+  }}
+
+  // Panel 2 sub-scores
+  g2.strokeStyle = '#475569'; g2.beginPath(); g2.moveTo(padL, y2(0)); g2.lineTo(W - padR, y2(0)); g2.stroke();
+  const series = [['m', '#3b82f6', '盘面'], ['f', '#a855f7', '联储'], ['e', '#f59e0b', '快讯']];
+  series.forEach(([k, col, lbl], si) => {{
+    g2.strokeStyle = col; g2.lineWidth = 1.6;
+    g2.beginPath();
+    let pen = false;
+    view.forEach((d, i) => {{
+      if (d[k] === null || (i > 0 && d.g >= 2)) {{ pen = false; return; }}
+      const yy = y2(d[k]);
+      if (!pen) {{ g2.moveTo(xs[i], yy); pen = true; }} else {{ g2.lineTo(xs[i], yy); }}
+    }});
+    g2.stroke();
+    g2.fillStyle = col; g2.font = '11px sans-serif'; g2.textAlign = 'left';
+    g2.fillText('■ ' + lbl, padL + si * 58, 11);
+  }});
+
+  // X ticks on Panel 2
+  const tickCount = Math.min(6, view.length);
+  g2.fillStyle = '#94a3b8'; g2.font = '10.5px sans-serif'; g2.textAlign = 'center';
+  for (let k = 0; k < tickCount; k++) {{
+    const idx = tickCount === 1 ? 0 : Math.round((k / (tickCount - 1)) * (view.length - 1));
+    g2.fillText(view[idx].t, Math.max(padL + 28, Math.min(W - padR - 28, xs[idx])), H2 - 4);
+  }}
+
+  // Hover crosshair + detail box
+  if (hoverIdx >= 0 && hoverIdx < view.length) {{
+    const d = view[hoverIdx], hx = xs[hoverIdx];
+    [{{ g: g1, h: H1 }}, {{ g: g2, h: H2 }}].forEach(o => {{
+      o.g.strokeStyle = 'rgba(248,250,252,0.55)'; o.g.setLineDash([3, 3]);
+      o.g.beginPath(); o.g.moveTo(hx, 8); o.g.lineTo(hx, o.h - 18); o.g.stroke();
+      o.g.setLineDash([]);
+    }});
+    g1.fillStyle = '#ffffff'; g1.beginPath(); g1.arc(hx, y1(d.s), 4.5, 0, Math.PI * 2); g1.fill();
+    const narr = d.n ? '<br><span style="color:#cbd5e1">📝 ' + d.n.replace(/</g, '&lt;') + '</span>' : '';
+    document.getElementById('tip').innerHTML =
+      '<b>' + d.t + '</b> (v' + d.v + ') ｜ 综合评分 <b style="color:' + colFor(d.s) + '">' + fmt(d.s) + '</b> (' + d.b + ')' +
+      ' ｜ 盘面 <b>' + fmt(d.m) + '</b> · 联储 <b>' + fmt(d.f) + '</b> · 快讯 <b>' + fmt(d.e) + '</b>' + narr;
+  }}
+}}
+
+function handlePointer(evt, canvas) {{
+  const rect = canvas.getBoundingClientRect();
+  const cx = (evt.touches ? evt.touches[0].clientX : evt.clientX) - rect.left;
+  const xs = xPositions(rect.width, 14, 44);
+  let best = 0, bestD = Infinity;
+  xs.forEach((x, i) => {{ const d = Math.abs(x - cx); if (d < bestD) {{ bestD = d; best = i; }} }});
+  hoverIdx = best;
+  draw();
+}}
+
+['c1', 'c2'].forEach(id => {{
+  const el = document.getElementById(id);
+  el.addEventListener('mousemove', e => handlePointer(e, el));
+  el.addEventListener('touchmove', e => handlePointer(e, el), {{ passive: true }});
+  el.addEventListener('click', e => handlePointer(e, el));
+}});
+
+// Populate turning points table
+const tbody = document.getElementById('jumpBody');
+const jumps = [];
+for (let i = 1; i < ALL.length; i++) {{
+  const d = ALL[i].s - ALL[i - 1].s;
+  if (Math.abs(d) >= 1.2 || ALL[i].g >= 2) jumps.push({{ cur: ALL[i], prev: ALL[i - 1], d }});
+}}
+if (!jumps.length && ALL.length) jumps.push({{ cur: ALL[ALL.length - 1], prev: ALL[0], d: ALL[ALL.length - 1].s - ALL[0].s }});
+jumps.slice(-15).reverse().forEach(j => {{
+  const tr = document.createElement('tr');
+  const tag = j.cur.g >= 2 ? '⏸停机' + j.cur.g + 'h ' : '';
+  tr.innerHTML = '<td>' + j.cur.t + '</td>' +
+    '<td style="font-weight:700;color:' + colFor(j.cur.s) + '">' + fmt(j.cur.s) + '</td>' +
+    '<td>' + fmt(j.cur.m) + ' / ' + fmt(j.cur.f) + ' / ' + fmt(j.cur.e) + '</td>' +
+    '<td style="color:' + (j.d >= 0 ? '#10b981' : '#ef4444') + '">' + tag + fmt(j.d) + '</td>' +
+    '<td style="color:#cbd5e1">' + (j.cur.n || '—').replace(/</g, '&lt;') + '</td>';
+  tbody.appendChild(tr);
+}});
+
+window.addEventListener('resize', draw);
+draw();
+</script>
+</body>
+</html>
+"""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(html_doc, encoding="utf-8")
+    return output_path
+

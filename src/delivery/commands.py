@@ -24,14 +24,19 @@ from zoneinfo import ZoneInfo
 from src.core.clock import Clock, SystemClock
 from src.core.event_bus import EventBus
 from src.core.events import ManualAnalyzeRequestEvent, UserActionFeedbackEvent
-from src.delivery.callbacks import AdminAuthGuard, BotInteractionStore
+from src.delivery.callbacks import AdminAuthGuard, BotInteractionStore, CallbackActionResult
 from src.delivery.formatter import InlineButtonSpec, encode_callback, escape_html
 from src.delivery.outbox_dispatcher import MuteController
 from src.macro.score_chart import (
+    MacroScorePoint,
     build_macro_chart_caption,
+    build_macro_timeline_card_html,
     extract_score_points,
     parse_macro_chart_window,
-    render_macro_score_trend_chart,
+    render_macro_interactive_html,
+    render_macro_regime_bar_chart,
+    window_hours_from_delta,
+    window_spec_from_hours,
 )
 from src.macro.store import MacroRepository
 
@@ -162,6 +167,8 @@ class CommandResponse:
     buttons: list[list[InlineButtonSpec]] | None = None
     deferred_html_coro: Optional[Callable[[], Awaitable[str]]] = None
     photo_path: Optional[str] = None
+    document_path: Optional[str] = None
+    document_filename: Optional[str] = None
 
 
 class AdminCommandRouter:
@@ -235,7 +242,7 @@ class AdminCommandRouter:
                 text_html=(
                     "可用指令与直接交互：\n"
                     "• <code>/macro</code> — 实时汇总 11 频道 + 美联储鹰鸽指数的最新美股宏观研判（加 <code>fast</code> 仅看缓存）\n"
-                    "• <code>/macro_chart [24h|3d|7d|30d]</code> — 0-Token 生成美股宏观评分及盘面/联储/快讯变化折线图\n"
+                    "• <code>/macro_chart [24h|3d|7d|30d]</code> — 0-Token 宏观评分拐点时间线（附一键红绿柱图 &amp; 交互网页图按钮）\n"
                     "• <code>/scan</code> — 0-Token 一键扫描全自选池，排榜最接近入场/条件埋伏的 Top 5 标的\n"
                     "• <code>/analyze &lt;代码&gt;</code> — 1D→1H 多周期看图 + 深度 PA 研判与条件埋伏计划（支持任意美股）\n"
                     "• <b>直接发任意 K 线截图</b>（可附问题或复盘价位）— Friday 风格看图拆解/交易复盘\n"
@@ -429,19 +436,18 @@ class AdminCommandRouter:
             deferred_html_coro=self._macro_refresh_handler,
         )
 
-    async def _cmd_macro_chart(self, args: list[str]) -> CommandResponse:
-        if self._macro_repo is None:
-            return CommandResponse(authorized=True, text_html="ℹ️ 宏观仓储尚未初始化。")
-
-        raw_arg = args[0] if args else ""
-        delta, window_label = parse_macro_chart_window(raw_arg)
+    async def _load_macro_score_points(
+        self,
+        delta: Optional[timedelta],
+        window_label: str,
+    ) -> tuple[list[MacroScorePoint], str]:
+        assert self._macro_repo is not None
         now = self._clock.now_utc()
         since_utc = (now - delta) if delta is not None else None
-
         boards = await self._macro_repo.list_state_board_history(
             board_scope="us_equity",
             since_utc=since_utc,
-            limit=600,
+            limit=800,
         )
         points = extract_score_points(boards)
         effective_label = window_label
@@ -457,31 +463,188 @@ class AdminCommandRouter:
             if len(fallback_pts) > len(points):
                 points = fallback_pts
                 effective_label = f"{window_label}无变化·展示近期历史"
+        return points, effective_label
 
+    @staticmethod
+    def _build_macro_chart_buttons(hours_code: int) -> list[list[InlineButtonSpec]]:
+        win_specs = [(24, "24h"), (72, "3d"), (168, "7d"), (720, "30d")]
+        win_row = [
+            InlineButtonSpec(
+                text=f"✓ {lbl}" if h == hours_code else lbl,
+                callback_data=encode_callback("mch", h, "TXT"),
+            )
+            for h, lbl in win_specs
+        ]
+        return [
+            [
+                InlineButtonSpec("📊 极简红绿柱图", encode_callback("mch", hours_code, "BAR")),
+                InlineButtonSpec("🌐 交互式网页图", encode_callback("mch", hours_code, "HTML")),
+            ],
+            win_row,
+        ]
+
+    async def _cmd_macro_chart(self, args: list[str]) -> CommandResponse:
+        if self._macro_repo is None:
+            return CommandResponse(authorized=True, text_html="ℹ️ 宏观仓储尚未初始化。")
+
+        mode = "txt"
+        raw_window = ""
+        for tok in args:
+            low = tok.strip().lower()
+            if low in ("bar", "png", "img", "柱图", "图"):
+                mode = "bar"
+            elif low in ("html", "web", "interactive", "网页"):
+                mode = "html"
+            elif low in ("txt", "text", "timeline", "文字"):
+                mode = "txt"
+            elif not raw_window:
+                raw_window = tok
+
+        delta, window_label = parse_macro_chart_window(raw_window)
+        hours_code = window_hours_from_delta(delta)
+        points, effective_label = await self._load_macro_score_points(delta, window_label)
         if not points:
             return CommandResponse(
                 authorized=True,
-                text_html="ℹ️ 暂未累积到带量化评分的历史快照，请先发送 <code>/macro</code> 生成快照后再查看走势图。",
+                text_html="ℹ️ 暂未累积到带量化评分的历史快照，请先发送 <code>/macro</code> 生成快照后再查看走势。",
             )
 
-        fname = f"macro_score_{now.strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}.png"
-        out_path = self._chart_output_dir / fname
-        render_macro_score_trend_chart(
-            points,
-            output_path=out_path,
-            tz_name=self._tz_name,
-            window_label=effective_label,
-        )
-        caption = build_macro_chart_caption(
+        now = self._clock.now_utc()
+        buttons = self._build_macro_chart_buttons(hours_code)
+
+        if mode == "bar":
+            fname = f"macro_bar_{now.strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}.png"
+            out_path = self._chart_output_dir / fname
+            render_macro_regime_bar_chart(
+                points,
+                output_path=out_path,
+                tz_name=self._tz_name,
+                window_label=effective_label,
+            )
+            caption = build_macro_chart_caption(
+                points,
+                tz_name=self._tz_name,
+                window_label=effective_label,
+            )
+            return CommandResponse(
+                authorized=True,
+                text_html=caption,
+                photo_path=str(out_path),
+                buttons=[
+                    [InlineButtonSpec("🌐 交互式网页图", encode_callback("mch", hours_code, "HTML"))]
+                ],
+            )
+
+        if mode == "html":
+            fname = f"macro_score_{hours_code}h_{now.strftime('%Y%m%d_%H%M%S')}.html"
+            out_path = self._chart_output_dir / fname
+            render_macro_interactive_html(
+                points,
+                output_path=out_path,
+                tz_name=self._tz_name,
+                window_label=effective_label,
+            )
+            caption = (
+                f"🌐 <b>美股宏观评分交互看板（{escape_html(effective_label)} · {len(points)} 快照）</b>\n"
+                "点开用浏览器查看：支持红绿柱图/折线切换、压缩停机空白、悬停/手指滑动查看任意时刻分项与主导叙事。"
+            )
+            return CommandResponse(
+                authorized=True,
+                text_html=caption,
+                document_path=str(out_path),
+                document_filename=fname,
+            )
+
+        # Default Option 4 entry: Crisp 0-image inflection timeline card + inline action buttons
+        timeline_html = build_macro_timeline_card_html(
             points,
             tz_name=self._tz_name,
             window_label=effective_label,
         )
         return CommandResponse(
             authorized=True,
-            text_html=caption,
-            photo_path=str(out_path),
+            text_html=timeline_html,
+            buttons=buttons,
         )
+
+    async def handle_macro_chart_callback(
+        self,
+        hours_code: int,
+        action: str,
+    ) -> CallbackActionResult:
+        """Handle inline buttons from `/macro_chart`: BAR (PNG), HTML (interactive file), TXT (switch window)."""
+        if self._macro_repo is None:
+            return CallbackActionResult(authorized=True, handled=False, toast_text="宏观仓储尚未初始化")
+
+        delta, window_label = window_spec_from_hours(hours_code)
+        points, effective_label = await self._load_macro_score_points(delta, window_label)
+        if not points:
+            return CallbackActionResult(
+                authorized=True,
+                handled=False,
+                toast_text="暂无带评分的历史快照",
+            )
+
+        now = self._clock.now_utc()
+        if action == "TXT":
+            timeline_html = build_macro_timeline_card_html(
+                points,
+                tz_name=self._tz_name,
+                window_label=effective_label,
+            )
+            return CallbackActionResult(
+                authorized=True,
+                handled=True,
+                toast_text=f"已切换至 {effective_label}",
+                edit_text_html=timeline_html,
+                locked_buttons=self._build_macro_chart_buttons(hours_code),
+            )
+
+        if action == "BAR":
+            fname = f"macro_bar_{now.strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}.png"
+            out_path = self._chart_output_dir / fname
+            render_macro_regime_bar_chart(
+                points,
+                output_path=out_path,
+                tz_name=self._tz_name,
+                window_label=effective_label,
+            )
+            caption = build_macro_chart_caption(
+                points,
+                tz_name=self._tz_name,
+                window_label=effective_label,
+            )
+            return CallbackActionResult(
+                authorized=True,
+                handled=True,
+                toast_text="📊 极简红绿柱图已生成",
+                photo_path=str(out_path),
+                followup_html=caption,
+            )
+
+        if action == "HTML":
+            fname = f"macro_score_{hours_code}h_{now.strftime('%Y%m%d_%H%M%S')}.html"
+            out_path = self._chart_output_dir / fname
+            render_macro_interactive_html(
+                points,
+                output_path=out_path,
+                tz_name=self._tz_name,
+                window_label=effective_label,
+            )
+            caption = (
+                f"🌐 <b>美股宏观评分交互看板（{escape_html(effective_label)} · {len(points)} 快照）</b>\n"
+                "点开即可在手机/电脑浏览器查看：可切换红绿柱图/折线图、悬停看盘面/联储/快讯明细与主导叙事。"
+            )
+            return CallbackActionResult(
+                authorized=True,
+                handled=True,
+                toast_text="🌐 交互式网页图已生成",
+                document_path=str(out_path),
+                document_filename=fname,
+                followup_html=caption,
+            )
+
+        return CallbackActionResult(authorized=True, handled=False, toast_text="未知图表操作")
 
     async def _cmd_analyze(self, args: list[str]) -> CommandResponse:
         if not args:

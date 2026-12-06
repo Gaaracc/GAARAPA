@@ -11,7 +11,7 @@ import numpy as np
 
 from src.core.clock import SimulatedClock
 from src.core.event_bus import InProcessEventBus
-from src.delivery.callbacks import AdminAuthGuard
+from src.delivery.callbacks import AdminAuthGuard, CallbackRouter, InMemoryBotInteractionStore
 from src.delivery.commands import AdminCommandRouter
 from src.delivery.outbox_dispatcher import MuteController
 from src.macro.models import MacroStateBoard
@@ -20,8 +20,11 @@ from src.macro.score_chart import (
     _downsample_preserving_extrema,
     _find_true_gaps,
     build_macro_chart_caption,
+    build_macro_timeline_card_html,
     extract_score_points,
     parse_macro_chart_window,
+    render_macro_interactive_html,
+    render_macro_regime_bar_chart,
     render_macro_score_trend_chart,
 )
 from src.macro.store import InMemoryMacroRepository, PostgreSQLMacroRepository
@@ -144,41 +147,80 @@ async def test_macro_chart_command_renders_png_and_aliases(tmp_path: Path) -> No
         )
 
     auth = AdminAuthGuard(admin_chat_id=999111, clock=clock)
+    bus = InProcessEventBus()
     router = AdminCommandRouter(
         auth=auth,
-        event_bus=InProcessEventBus(),
+        event_bus=bus,
         mute_controller=MuteController(clock),
         clock=clock,
         macro_repo=repo,
         tz_name="Asia/Tokyo",
         chart_output_dir=tmp_path / "charts",
     )
+    cb_router = CallbackRouter(
+        auth=auth,
+        store=InMemoryBotInteractionStore(),
+        event_bus=bus,
+        clock=clock,
+        macro_chart_handler=router.handle_macro_chart_callback,
+    )
 
-    # Unauthorized user blocked
+    # Unauthorized user blocked on both command and callback
     unauth = await router.dispatch(12345, "/macro_chart", [])
     assert unauth.authorized is False
+    unauth_cb = await cb_router.handle_callback(12345, "q0", "mch:72:BAR")
+    assert unauth_cb.authorized is False
 
-    # `/macro_chart` default 72h renders valid PNG + crisp caption
+    # Default `/macro_chart` returns Option 2 text inflection timeline + 2-row inline buttons
     res = await router.dispatch(999111, "/macro_chart", [])
     assert res.authorized is True
-    assert res.photo_path is not None
-    png = Path(res.photo_path)
-    assert png.exists()
-    raw_bytes = png.read_bytes()
-    assert raw_bytes.startswith(b"\x89PNG\r\n\x1a\n")
-    assert len(raw_bytes) > 10_000
+    assert res.photo_path is None
     assert "-6.9分" in res.text_html
     assert "+3.1 → -6.9" in res.text_html
     assert "<i>" not in res.text_html
-    assert len(res.text_html) <= 950
+    assert res.buttons is not None and len(res.buttons) == 2
+    assert res.buttons[0][0].callback_data == "mch:72:BAR"
+    assert res.buttons[0][1].callback_data == "mch:72:HTML"
+    assert any(b.callback_data == "mch:24:TXT" for b in res.buttons[1])
 
-    # `/macro chart 24h` alias works identically
+    # Clicking [24h] edits timeline card in-place via CallbackRouter
+    cb_txt = await cb_router.handle_callback(999111, "q1", "mch:24:TXT")
+    assert cb_txt.authorized is True and cb_txt.handled is True
+    assert cb_txt.edit_text_html is not None and "近 24 小时" in cb_txt.edit_text_html
+    assert cb_txt.locked_buttons is not None
+    assert cb_txt.locked_buttons[0][0].callback_data == "mch:24:BAR"
+
+    # Clicking [📊 极简红绿柱图] renders 4:3 red/green bar + heatmap PNG
+    cb_bar = await cb_router.handle_callback(999111, "q2", "mch:72:BAR")
+    assert cb_bar.authorized is True and cb_bar.handled is True
+    assert cb_bar.photo_path is not None
+    png = Path(cb_bar.photo_path)
+    assert png.exists() and png.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+    assert len(png.read_bytes()) > 15_000
+    assert cb_bar.followup_html is not None and len(cb_bar.followup_html) <= 950
+
+    # Clicking [🌐 交互式网页图] renders zero-CDN self-contained interactive HTML
+    cb_html = await cb_router.handle_callback(999111, "q3", "mch:72:HTML")
+    assert cb_html.authorized is True and cb_html.handled is True
+    assert cb_html.document_path is not None and cb_html.document_filename is not None
+    html_file = Path(cb_html.document_path)
+    assert html_file.exists()
+    html_text = html_file.read_text(encoding="utf-8")
+    assert "<!DOCTYPE html>" in html_text
+    assert "<canvas id=\"c1\"" in html_text
+    assert "https://" not in html_text  # 100% offline, zero external CDN dependencies
+
+    # `/macro chart 24h`, `/macro_chart bar`, `/macro_chart html` direct shortcuts work
     res_alias = await router.dispatch(999111, "/macro", ["chart", "24h"])
-    assert res_alias.authorized is True
-    assert res_alias.photo_path is not None and Path(res_alias.photo_path).exists()
-    assert "近 24 小时" in res_alias.text_html
+    assert res_alias.authorized is True and "近 24 小时" in res_alias.text_html
 
-    # High-density downsampling (>200 points) & 1-point edge case both render cleanly
+    res_bar_dir = await router.dispatch(999111, "/macro_chart", ["bar", "24h"])
+    assert res_bar_dir.authorized is True and res_bar_dir.photo_path is not None and Path(res_bar_dir.photo_path).exists()
+
+    res_html_dir = await router.dispatch(999111, "/macro_chart", ["html", "72h"])
+    assert res_html_dir.authorized is True and res_html_dir.document_path is not None and Path(res_html_dir.document_path).exists()
+
+    # High-density downsampling (>200 points) & 1-point edge cases render cleanly across all views
     dense_boards = [
         _make_scored_board(t0 - timedelta(minutes=10 * (240 - k)), total=-5.0 + (k % 11) - 2.0)
         for k in range(240)
@@ -186,9 +228,17 @@ async def test_macro_chart_command_renders_png_and_aliases(tmp_path: Path) -> No
     dense_pts = extract_score_points(dense_boards)
     dense_out = render_macro_score_trend_chart(dense_pts, tmp_path / "dense.png", tz_name="Asia/Tokyo")
     assert dense_out.exists() and dense_out.stat().st_size > 10_000
+    bar_out = render_macro_regime_bar_chart(dense_pts, tmp_path / "dense_bar.png", tz_name="Asia/Tokyo")
+    assert bar_out.exists() and bar_out.stat().st_size > 15_000
+    html_out = render_macro_interactive_html(dense_pts, tmp_path / "dense.html", tz_name="Asia/Tokyo")
+    assert html_out.exists() and html_out.stat().st_size > 5_000
 
     single_out = render_macro_score_trend_chart(dense_pts[:1], tmp_path / "single.png", tz_name="Asia/Tokyo")
     assert single_out.exists() and single_out.stat().st_size > 5_000
+    single_bar = render_macro_regime_bar_chart(dense_pts[:1], tmp_path / "single_bar.png", tz_name="Asia/Tokyo")
+    assert single_bar.exists() and single_bar.stat().st_size > 5_000
+    single_tl = build_macro_timeline_card_html(dense_pts[:1], tz_name="Asia/Tokyo")
+    assert "1 快照" in single_tl
     cap_single = build_macro_chart_caption(dense_pts[:1], tz_name="Asia/Tokyo")
     assert "1 个快照" in cap_single
 
