@@ -102,6 +102,7 @@ class CallbackActionResult:
     followup_html: Optional[str] = None
     edit_text_html: Optional[str] = None
     photo_path: Optional[str] = None
+    edit_media_photo: bool = False
     document_path: Optional[str] = None
     document_filename: Optional[str] = None
     prompt_kind: Optional[ReplyPromptKind] = None
