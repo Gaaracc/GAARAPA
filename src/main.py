@@ -444,6 +444,9 @@ class TradingBotApplication:
             tz_name=config.env.app_timezone,
             chart_output_dir=config.env.data_dir / "charts" / "macro",
         )
+        self.callback_router.set_macro_chart_handler(
+            self.command_router.handle_macro_chart_callback
+        )
         self._ptb_app: Any = None
         self._enable_ptb_polling = enable_ptb_polling
         if telegram_transport is not None:

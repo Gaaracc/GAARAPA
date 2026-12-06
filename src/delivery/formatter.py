@@ -30,12 +30,13 @@ FORBIDDEN_AUTOTRADE_PHRASES: tuple[str, ...] = (
     "系统已自动平仓",
 )
 
-CallbackDomain = Literal["rec", "trc", "pos", "alt"]
+CallbackDomain = Literal["rec", "trc", "pos", "alt", "mch"]
 VALID_DOMAIN_ACTIONS: dict[str, set[str]] = {
     "rec": {"ENT", "SKP", "FLS", "LENT", "LSKP"},
     "trc": {"V"},
     "pos": {"CLS"},
     "alt": {"HLD", "FAL"},
+    "mch": {"BAR", "HTML", "TXT"},
 }
 
 

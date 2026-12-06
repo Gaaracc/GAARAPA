@@ -100,6 +100,10 @@ class CallbackActionResult:
     toast_text: str = ""
     locked_buttons: Optional[list[list[InlineButtonSpec]]] = None
     followup_html: Optional[str] = None
+    edit_text_html: Optional[str] = None
+    photo_path: Optional[str] = None
+    document_path: Optional[str] = None
+    document_filename: Optional[str] = None
     prompt_kind: Optional[ReplyPromptKind] = None
     prompt_target_id: Optional[int] = None
     emitted_event: Optional[UserActionFeedbackEvent] = None
@@ -385,13 +389,21 @@ class CallbackRouter:
         event_bus: EventBus,
         clock: Optional[Clock] = None,
         on_custom_price: Optional[Callable[[int, float], Awaitable[str]]] = None,
+        macro_chart_handler: Optional[Callable[[int, str], Awaitable[CallbackActionResult]]] = None,
     ):
         self._auth = auth
         self._store = store
         self._event_bus = event_bus
         self._clock = clock or SystemClock()
         self._on_custom_price = on_custom_price
+        self._macro_chart_handler = macro_chart_handler
         self._pending_replies: dict[int, PendingReplyPrompt] = {}
+
+    def set_macro_chart_handler(
+        self,
+        handler: Callable[[int, str], Awaitable[CallbackActionResult]],
+    ) -> None:
+        self._macro_chart_handler = handler
 
     def register_reply_prompt(
         self,
@@ -439,6 +451,16 @@ class CallbackRouter:
 
         domain, obj_id, action = decoded
         now_utc = self._clock.now_utc()
+
+        # --- Macro Score Chart view switcher (Option 4 combo: BAR / HTML / TXT) ---
+        if domain == "mch":
+            if self._macro_chart_handler is None:
+                return CallbackActionResult(
+                    authorized=True,
+                    handled=False,
+                    toast_text="宏观图表服务尚未初始化",
+                )
+            return await self._macro_chart_handler(obj_id, action)
 
         # --- Trace lookup (read-only, no state change) ---
         if domain == "trc" and action == "V":
