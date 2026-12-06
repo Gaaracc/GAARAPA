@@ -30,7 +30,6 @@ from src.delivery.outbox_dispatcher import MuteController
 from src.macro.score_chart import (
     MacroScorePoint,
     build_macro_chart_caption,
-    build_macro_timeline_card_html,
     extract_score_points,
     parse_macro_chart_window,
     render_macro_interactive_html,
@@ -243,7 +242,7 @@ class AdminCommandRouter:
                 text_html=(
                     "可用指令与直接交互：\n"
                     "• <code>/macro</code> — 实时汇总 11 频道 + 美联储鹰鸽指数的最新美股宏观研判（加 <code>fast</code> 仅看缓存）\n"
-                    "• <code>/macro_chart [24h|3d|7d|30d]</code> — 0-Token 宏观评分拐点时间线（附一键红绿柱图 &amp; 交互网页图按钮）\n"
+                    "• <code>/macro_chart [24h|3d|7d|30d]</code> — 0-Token 美股宏观量化评分折线图（附交互式网页版 &amp; 红绿柱图按钮）\n"
                     "• <code>/scan</code> — 0-Token 一键扫描全自选池，排榜最接近入场/条件埋伏的 Top 5 标的\n"
                     "• <code>/analyze &lt;代码&gt;</code> — 1D→1H 多周期看图 + 深度 PA 研判与条件埋伏计划（支持任意美股）\n"
                     "• <b>直接发任意 K 线截图</b>（可附问题或复盘价位）— Friday 风格看图拆解/交易复盘\n"
@@ -479,7 +478,6 @@ class AdminCommandRouter:
         return [
             [
                 InlineButtonSpec("🌐 交互式网页版", encode_callback("mch", hours_code, "HTML")),
-                InlineButtonSpec("📝 文字时间线", encode_callback("mch", hours_code, "TXT")),
                 InlineButtonSpec("📊 红绿柱图", encode_callback("mch", hours_code, "BAR")),
             ],
             win_row,
@@ -499,8 +497,6 @@ class AdminCommandRouter:
                 mode = "bar"
             elif low in ("html", "web", "interactive", "网页"):
                 mode = "html"
-            elif low in ("txt", "text", "timeline", "文字"):
-                mode = "txt"
             elif not raw_window:
                 raw_window = tok
 
@@ -515,18 +511,6 @@ class AdminCommandRouter:
 
         now = self._clock.now_utc()
         buttons = self._build_macro_chart_buttons(hours_code)
-
-        if mode == "txt":
-            timeline_html = build_macro_timeline_card_html(
-                points,
-                tz_name=self._tz_name,
-                window_label=effective_label,
-            )
-            return CommandResponse(
-                authorized=True,
-                text_html=timeline_html,
-                buttons=buttons,
-            )
 
         if mode == "bar":
             fname = f"macro_bar_{now.strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}.png"
@@ -595,7 +579,7 @@ class AdminCommandRouter:
         hours_code: int,
         action: str,
     ) -> CallbackActionResult:
-        """Handle inline buttons from `/macro_chart`: LINE (in-place photo), HTML (web file), TXT, BAR."""
+        """Handle inline buttons from `/macro_chart`: LINE (in-place photo), HTML (web file), BAR."""
         if self._macro_repo is None:
             return CallbackActionResult(authorized=True, handled=False, toast_text="宏观仓储尚未初始化")
 
@@ -633,19 +617,6 @@ class AdminCommandRouter:
                 edit_media_photo=True,
                 locked_buttons=buttons,
                 followup_html=caption,
-            )
-
-        if action == "TXT":
-            timeline_html = build_macro_timeline_card_html(
-                points,
-                tz_name=self._tz_name,
-                window_label=effective_label,
-            )
-            return CallbackActionResult(
-                authorized=True,
-                handled=True,
-                toast_text=f"📝 已生成 {effective_label} 拐点文字版",
-                followup_html=timeline_html,
             )
 
         if action == "BAR":

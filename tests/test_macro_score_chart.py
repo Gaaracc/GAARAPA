@@ -20,7 +20,6 @@ from src.macro.score_chart import (
     _downsample_preserving_extrema,
     _find_true_gaps,
     build_macro_chart_caption,
-    build_macro_timeline_card_html,
     extract_score_points,
     parse_macro_chart_window,
     render_macro_interactive_html,
@@ -184,8 +183,8 @@ async def test_macro_chart_command_renders_png_and_aliases(tmp_path: Path) -> No
     assert len(res.text_html) <= 950
     assert res.buttons is not None and len(res.buttons) == 2
     assert res.buttons[0][0].callback_data == "mch:72:HTML"
-    assert res.buttons[0][1].callback_data == "mch:72:TXT"
-    assert res.buttons[0][2].callback_data == "mch:72:BAR"
+    assert res.buttons[0][1].callback_data == "mch:72:BAR"
+    assert len(res.buttons[0]) == 2
     assert any(b.callback_data == "mch:24:LINE" for b in res.buttons[1])
 
     # Clicking [24h] switches the line chart photo in-place via CallbackRouter
@@ -196,11 +195,6 @@ async def test_macro_chart_command_renders_png_and_aliases(tmp_path: Path) -> No
     assert cb_line.followup_html is not None and "近 24 小时" in cb_line.followup_html
     assert cb_line.locked_buttons is not None
     assert cb_line.locked_buttons[0][0].callback_data == "mch:24:HTML"
-
-    # Clicking [📝 文字时间线] sends concise inflection timeline card
-    cb_txt = await cb_router.handle_callback(999111, "q1b", "mch:72:TXT")
-    assert cb_txt.authorized is True and cb_txt.handled is True
-    assert cb_txt.followup_html is not None and "-6.9分" in cb_txt.followup_html
 
     # Clicking [📊 红绿柱图] renders 4:3 red/green bar + heatmap PNG
     cb_bar = await cb_router.handle_callback(999111, "q2", "mch:72:BAR")
@@ -223,12 +217,9 @@ async def test_macro_chart_command_renders_png_and_aliases(tmp_path: Path) -> No
     assert "let mode = 'line';" in html_text
     assert "https://" not in html_text  # 100% offline, zero external CDN dependencies
 
-    # `/macro chart 24h`, `/macro_chart txt`, `/macro_chart bar`, `/macro_chart html` shortcuts work
+    # `/macro chart 24h`, `/macro_chart bar`, `/macro_chart html` shortcuts work
     res_alias = await router.dispatch(999111, "/macro", ["chart", "24h"])
     assert res_alias.authorized is True and res_alias.photo_path is not None and "近 24 小时" in res_alias.text_html
-
-    res_txt_dir = await router.dispatch(999111, "/macro_chart", ["txt", "72h"])
-    assert res_txt_dir.authorized is True and res_txt_dir.photo_path is None and "-6.9分" in res_txt_dir.text_html
 
     res_bar_dir = await router.dispatch(999111, "/macro_chart", ["bar", "24h"])
     assert res_bar_dir.authorized is True and res_bar_dir.photo_path is not None and Path(res_bar_dir.photo_path).exists()
@@ -253,8 +244,6 @@ async def test_macro_chart_command_renders_png_and_aliases(tmp_path: Path) -> No
     assert single_out.exists() and single_out.stat().st_size > 5_000
     single_bar = render_macro_regime_bar_chart(dense_pts[:1], tmp_path / "single_bar.png", tz_name="Asia/Tokyo")
     assert single_bar.exists() and single_bar.stat().st_size > 5_000
-    single_tl = build_macro_timeline_card_html(dense_pts[:1], tz_name="Asia/Tokyo")
-    assert "1 快照" in single_tl
     cap_single = build_macro_chart_caption(dense_pts[:1], tz_name="Asia/Tokyo")
     assert "1 个快照" in cap_single
 
