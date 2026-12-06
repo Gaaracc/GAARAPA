@@ -214,7 +214,7 @@ def build_telegram_application(
                 )
             except Exception as exc:
                 logger.debug("Ignoring unchanged message text edit: %s", exc)
-        elif res.locked_buttons:
+        elif res.locked_buttons and not res.photo_path:
             try:
                 await query.edit_message_reply_markup(
                     reply_markup=_to_ptb_markup(res.locked_buttons)
@@ -222,12 +222,27 @@ def build_telegram_application(
             except Exception as exc:
                 logger.debug("Ignoring unchanged markup edit: %s", exc)
         if res.photo_path and Path(res.photo_path).exists():
+            from telegram import InputMediaPhoto
+
+            markup = _to_ptb_markup(res.locked_buttons or [])
+            cap = res.followup_html[:950] if res.followup_html else None
+            if res.edit_media_photo:
+                try:
+                    with open(res.photo_path, "rb") as fh:
+                        await query.edit_message_media(
+                            media=InputMediaPhoto(media=fh, caption=cap, parse_mode=ParseMode.HTML),
+                            reply_markup=markup,
+                        )
+                    return
+                except Exception as exc:
+                    logger.debug("Falling back to send_photo after edit_message_media: %s", exc)
             with open(res.photo_path, "rb") as fh:
                 await context.bot.send_photo(
                     chat_id=update.effective_chat.id,
                     photo=fh,
-                    caption=res.followup_html[:950] if res.followup_html else None,
+                    caption=cap,
                     parse_mode=ParseMode.HTML,
+                    reply_markup=markup,
                 )
         elif res.document_path and Path(res.document_path).exists():
             with open(res.document_path, "rb") as fh:

@@ -171,35 +171,47 @@ async def test_macro_chart_command_renders_png_and_aliases(tmp_path: Path) -> No
     unauth_cb = await cb_router.handle_callback(12345, "q0", "mch:72:BAR")
     assert unauth_cb.authorized is False
 
-    # Default `/macro_chart` returns Option 2 text inflection timeline + 2-row inline buttons
+    # Default `/macro_chart` returns sleek dark-slate line chart PNG + 2-row inline buttons
     res = await router.dispatch(999111, "/macro_chart", [])
     assert res.authorized is True
-    assert res.photo_path is None
+    assert res.photo_path is not None
+    png = Path(res.photo_path)
+    assert png.exists() and png.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+    assert len(png.read_bytes()) > 15_000
     assert "-6.9分" in res.text_html
     assert "+3.1 → -6.9" in res.text_html
     assert "<i>" not in res.text_html
+    assert len(res.text_html) <= 950
     assert res.buttons is not None and len(res.buttons) == 2
-    assert res.buttons[0][0].callback_data == "mch:72:BAR"
-    assert res.buttons[0][1].callback_data == "mch:72:HTML"
-    assert any(b.callback_data == "mch:24:TXT" for b in res.buttons[1])
+    assert res.buttons[0][0].callback_data == "mch:72:HTML"
+    assert res.buttons[0][1].callback_data == "mch:72:TXT"
+    assert res.buttons[0][2].callback_data == "mch:72:BAR"
+    assert any(b.callback_data == "mch:24:LINE" for b in res.buttons[1])
 
-    # Clicking [24h] edits timeline card in-place via CallbackRouter
-    cb_txt = await cb_router.handle_callback(999111, "q1", "mch:24:TXT")
+    # Clicking [24h] switches the line chart photo in-place via CallbackRouter
+    cb_line = await cb_router.handle_callback(999111, "q1", "mch:24:LINE")
+    assert cb_line.authorized is True and cb_line.handled is True
+    assert cb_line.edit_media_photo is True
+    assert cb_line.photo_path is not None and Path(cb_line.photo_path).exists()
+    assert cb_line.followup_html is not None and "近 24 小时" in cb_line.followup_html
+    assert cb_line.locked_buttons is not None
+    assert cb_line.locked_buttons[0][0].callback_data == "mch:24:HTML"
+
+    # Clicking [📝 文字时间线] sends concise inflection timeline card
+    cb_txt = await cb_router.handle_callback(999111, "q1b", "mch:72:TXT")
     assert cb_txt.authorized is True and cb_txt.handled is True
-    assert cb_txt.edit_text_html is not None and "近 24 小时" in cb_txt.edit_text_html
-    assert cb_txt.locked_buttons is not None
-    assert cb_txt.locked_buttons[0][0].callback_data == "mch:24:BAR"
+    assert cb_txt.followup_html is not None and "-6.9分" in cb_txt.followup_html
 
-    # Clicking [📊 极简红绿柱图] renders 4:3 red/green bar + heatmap PNG
+    # Clicking [📊 红绿柱图] renders 4:3 red/green bar + heatmap PNG
     cb_bar = await cb_router.handle_callback(999111, "q2", "mch:72:BAR")
     assert cb_bar.authorized is True and cb_bar.handled is True
     assert cb_bar.photo_path is not None
-    png = Path(cb_bar.photo_path)
-    assert png.exists() and png.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
-    assert len(png.read_bytes()) > 15_000
+    bar_png = Path(cb_bar.photo_path)
+    assert bar_png.exists() and bar_png.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+    assert len(bar_png.read_bytes()) > 15_000
     assert cb_bar.followup_html is not None and len(cb_bar.followup_html) <= 950
 
-    # Clicking [🌐 交互式网页图] renders zero-CDN self-contained interactive HTML
+    # Clicking [🌐 交互式网页版] renders zero-CDN self-contained interactive HTML
     cb_html = await cb_router.handle_callback(999111, "q3", "mch:72:HTML")
     assert cb_html.authorized is True and cb_html.handled is True
     assert cb_html.document_path is not None and cb_html.document_filename is not None
@@ -208,11 +220,15 @@ async def test_macro_chart_command_renders_png_and_aliases(tmp_path: Path) -> No
     html_text = html_file.read_text(encoding="utf-8")
     assert "<!DOCTYPE html>" in html_text
     assert "<canvas id=\"c1\"" in html_text
+    assert "let mode = 'line';" in html_text
     assert "https://" not in html_text  # 100% offline, zero external CDN dependencies
 
-    # `/macro chart 24h`, `/macro_chart bar`, `/macro_chart html` direct shortcuts work
+    # `/macro chart 24h`, `/macro_chart txt`, `/macro_chart bar`, `/macro_chart html` shortcuts work
     res_alias = await router.dispatch(999111, "/macro", ["chart", "24h"])
-    assert res_alias.authorized is True and "近 24 小时" in res_alias.text_html
+    assert res_alias.authorized is True and res_alias.photo_path is not None and "近 24 小时" in res_alias.text_html
+
+    res_txt_dir = await router.dispatch(999111, "/macro_chart", ["txt", "72h"])
+    assert res_txt_dir.authorized is True and res_txt_dir.photo_path is None and "-6.9分" in res_txt_dir.text_html
 
     res_bar_dir = await router.dispatch(999111, "/macro_chart", ["bar", "24h"])
     assert res_bar_dir.authorized is True and res_bar_dir.photo_path is not None and Path(res_bar_dir.photo_path).exists()

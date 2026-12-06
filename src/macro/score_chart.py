@@ -307,6 +307,104 @@ def _detect_cjk_font() -> Optional[str]:
     return None
 
 
+def _compress_active_x_axis(
+    sampled: list[MacroScorePoint],
+    true_gaps: set[tuple[datetime, datetime]],
+    gap_hours: float = 2.0,
+) -> tuple[np.ndarray, list[tuple[float, float, float]], list[int]]:
+    """Map snapshots onto [0, 1] proportional to active time while compressing true offline gaps."""
+    n = len(sampled)
+    if n == 0:
+        return np.array([], dtype=float), [], []
+    if n == 1:
+        return np.array([0.5], dtype=float), [], [0]
+
+    gap_sec = gap_hours * 3600.0
+    is_gap: list[bool] = [False] * n
+    raw_dt: list[float] = [0.0] * n
+    for i in range(1, n):
+        p_prev, p_cur = sampled[i - 1], sampled[i]
+        dt = max((p_cur.updated_at_utc - p_prev.updated_at_utc).total_seconds(), 1.0)
+        if (p_prev.updated_at_utc, p_cur.updated_at_utc) in true_gaps or (
+            not true_gaps and dt > gap_sec * 4.0 and n <= 20
+        ):
+            is_gap[i] = True
+            raw_dt[i] = dt
+        else:
+            raw_dt[i] = dt
+
+    num_gaps = sum(1 for g in is_gap if g)
+    total_active = sum(raw_dt[i] for i in range(1, n) if not is_gap[i])
+    gap_frac = min(0.058, 0.22 / max(num_gaps, 1)) if num_gaps > 0 else 0.0
+    active_frac = max(0.0, 1.0 - num_gaps * gap_frac)
+
+    xs = np.zeros(n, dtype=float)
+    gap_seams: list[tuple[float, float, float]] = []  # (x_left, x_right, gap_sec)
+    isolated: list[int] = []
+    seg_len = 1
+
+    if total_active <= 0.0 and num_gaps > 0:
+        step = 1.0 / max(n - 1, 1)
+        for i in range(1, n):
+            xs[i] = i * step
+            if is_gap[i]:
+                gap_seams.append((xs[i - 1], xs[i], raw_dt[i]))
+                if seg_len == 1:
+                    isolated.append(i - 1)
+                seg_len = 1
+            else:
+                seg_len += 1
+    else:
+        for i in range(1, n):
+            if is_gap[i]:
+                xs[i] = xs[i - 1] + gap_frac
+                gap_seams.append((xs[i - 1], xs[i], raw_dt[i]))
+                if seg_len == 1:
+                    isolated.append(i - 1)
+                seg_len = 1
+            else:
+                xs[i] = xs[i - 1] + active_frac * (raw_dt[i] / total_active)
+                seg_len += 1
+
+    if seg_len == 1 and num_gaps > 0:
+        isolated.append(n - 1)
+
+    return xs, gap_seams, isolated
+
+
+def _split_pos_neg_series(
+    px: np.ndarray,
+    py: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Insert exact zero-crossing points so emerald (>=0) and rose (<=0) curves join seamlessly."""
+    out_x: list[float] = []
+    out_pos: list[float] = []
+    out_neg: list[float] = []
+
+    for i in range(len(px)):
+        xi, yi = float(px[i]), float(py[i])
+        if np.isnan(yi):
+            out_x.append(xi)
+            out_pos.append(np.nan)
+            out_neg.append(np.nan)
+            continue
+
+        if i > 0 and not np.isnan(py[i - 1]):
+            x0, y0 = float(px[i - 1]), float(py[i - 1])
+            if (y0 > 0.0 and yi < 0.0) or (y0 < 0.0 and yi > 0.0):
+                t = y0 / (y0 - yi)
+                xz = x0 + t * (xi - x0)
+                out_x.append(xz)
+                out_pos.append(0.0)
+                out_neg.append(0.0)
+
+        out_x.append(xi)
+        out_pos.append(yi if yi >= 0.0 else np.nan)
+        out_neg.append(yi if yi <= 0.0 else np.nan)
+
+    return np.array(out_x, dtype=float), np.array(out_pos, dtype=float), np.array(out_neg, dtype=float)
+
+
 def render_macro_score_trend_chart(
     points: list[MacroScorePoint],
     output_path: Path,
@@ -315,7 +413,7 @@ def render_macro_score_trend_chart(
     window_label: str = "近 72 小时",
     gap_hours: float = 2.0,
 ) -> Path:
-    """Render 2-panel US equity macro quantitative score trend PNG to `output_path`."""
+    """Render an institutional dark-slate 2-panel US equity macro score line chart PNG."""
     if not points:
         raise ValueError("Cannot render macro trend chart with zero scored snapshots")
 
@@ -332,216 +430,296 @@ def render_macro_score_trend_chart(
         plt.rcParams["font.sans-serif"] = ["DejaVu Sans"]
     plt.rcParams["axes.unicode_minus"] = False
 
-    raw_times = [p.updated_at_utc.astimezone(tz) for p in sampled]
-    raw_totals = np.array([p.total_score for p in sampled], dtype=float)
-    times, totals, markets, feds, events, gaps, isolated_indices = _build_gap_broken_series(
-        sampled, tz=tz, true_gaps=true_gaps, gap_hours=gap_hours
-    )
+    # Dark-slate TradingView / Linear financial palette
+    BG_OUTER = "#0B1120"
+    BG_PANEL = "#111827"
+    BORDER = "#1F2937"
+    GRID = "#1E293B"
+    TEXT_PRI = "#F8FAFC"
+    TEXT_MUTED = "#94A3B8"
+    GREEN = "#10B981"
+    RED = "#F43F5E"
+    BLUE = "#38BDF8"
+    VIOLET = "#A78BFA"
+    AMBER = "#FBBF24"
 
-    fig, (ax1, ax2) = plt.subplots(
+    raw_x, gap_seams, isolated_indices = _compress_active_x_axis(sampled, true_gaps, gap_hours=gap_hours)
+    raw_totals = np.array([p.total_score for p in sampled], dtype=float)
+    raw_times = [p.updated_at_utc.astimezone(tz) for p in sampled]
+
+    # Build NaN-broken arrays aligned to compressed active-time coordinates
+    gap_left_set = {round(g[0], 9) for g in gap_seams}
+    px_list: list[float] = []
+    pt_list: list[float] = []
+    pm_list: list[float] = []
+    pf_list: list[float] = []
+    pe_list: list[float] = []
+    for i, p in enumerate(sampled):
+        if i > 0 and round(float(raw_x[i - 1]), 9) in gap_left_set:
+            px_list.append(0.5 * (float(raw_x[i - 1]) + float(raw_x[i])))
+            pt_list.append(np.nan)
+            pm_list.append(np.nan)
+            pf_list.append(np.nan)
+            pe_list.append(np.nan)
+        px_list.append(float(raw_x[i]))
+        pt_list.append(float(p.total_score))
+        pm_list.append(float(p.market_score) if p.market_score is not None else np.nan)
+        pf_list.append(float(p.fed_score) if p.fed_score is not None else np.nan)
+        pe_list.append(float(p.events_score) if p.events_score is not None else np.nan)
+
+    px = np.array(px_list, dtype=float)
+    totals = np.array(pt_list, dtype=float)
+    markets = np.array(pm_list, dtype=float)
+    feds = np.array(pf_list, dtype=float)
+    events = np.array(pe_list, dtype=float)
+
+    fig = plt.figure(figsize=(9.8, 6.4), dpi=160, facecolor=BG_OUTER)
+    gs = fig.add_gridspec(
         2,
         1,
-        figsize=(11.0, 6.4),
-        dpi=150,
-        sharex=True,
-        gridspec_kw={"height_ratios": [1.55, 1.0], "hspace": 0.14},
+        height_ratios=[1.85, 1.0],
+        hspace=0.18,
+        left=0.055,
+        right=0.925,
+        top=0.835,
+        bottom=0.11,
     )
-    fig.patch.set_facecolor("#FFFFFF")
+    ax1 = fig.add_subplot(gs[0])
+    ax2 = fig.add_subplot(gs[1], sharex=ax1)
+
+    # --- Top Card Header (Clean Breathing Room + KPI Pill) ---
+    first, latest = points[0], points[-1]
+    net_delta = latest.total_score - first.total_score
+    accent = GREEN if latest.total_score >= 2.2 else (RED if latest.total_score <= -2.2 else TEXT_MUTED)
+    bias_txt = (
+        ("偏多顺风" if latest.total_score >= 2.2 else ("偏空避险" if latest.total_score <= -2.2 else "多空交织"))
+        if use_zh
+        else latest.net_bias
+    )
+    hdr_title = "美股宏观量化评分走势" if use_zh else "US Equity Macro Quant Score"
+    gap_note = " · 已压缩停机空白" if (use_zh and gap_seams) else ""
+    hdr_sub = (
+        f"{window_label} · 共 {len(points)} 个快照 · 时区 {tz_abbr}{gap_note}"
+        if use_zh
+        else f"{len(points)} snapshots · {tz_abbr}"
+    )
+    fig.text(0.055, 0.935, hdr_title, fontsize=15.0, fontweight="bold", color=TEXT_PRI, ha="left", va="top")
+    fig.text(0.055, 0.882, hdr_sub, fontsize=9.2, color=TEXT_MUTED, ha="left", va="top")
+
+    kpi_text = (
+        f" {latest.total_score:+.1f}  {bias_txt}  |  区间 {net_delta:+.1f}  ·  v{latest.snapshot_version} "
+        if use_zh
+        else f" {latest.total_score:+.1f}  {bias_txt}  |  {net_delta:+.1f}  ·  v{latest.snapshot_version} "
+    )
+    fig.text(
+        0.925,
+        0.922,
+        kpi_text,
+        fontsize=10.5,
+        fontweight="bold",
+        color=accent,
+        ha="right",
+        va="top",
+        bbox={
+            "boxstyle": "round,pad=0.45",
+            "facecolor": "#1E293B",
+            "edgecolor": accent,
+            "linewidth": 1.4,
+        },
+    )
 
     # --- Panel 1: Composite Score [-10, +10] ---
-    ax1.set_facecolor("#FFFFFF")
-    ax1.axhspan(2.2, 10.6, color="#DCFCE7", alpha=0.45, zorder=0)
-    ax1.axhspan(-2.2, 2.2, color="#F3F4F6", alpha=0.55, zorder=0)
-    ax1.axhspan(-10.6, -2.2, color="#FEE2E2", alpha=0.45, zorder=0)
+    ax1.set_facecolor(BG_PANEL)
+    ax1.axhspan(2.2, 11.2, color=GREEN, alpha=0.055, zorder=0)
+    ax1.axhspan(-11.2, -2.2, color=RED, alpha=0.055, zorder=0)
+    ax1.axhline(0.0, color="#475569", linestyle="-", linewidth=1.0, zorder=1)
+    ax1.axhline(2.2, color=GREEN, linestyle=":", linewidth=0.95, alpha=0.55, zorder=1)
+    ax1.axhline(-2.2, color=RED, linestyle=":", linewidth=0.95, alpha=0.55, zorder=1)
 
-    # Shade offline/no-snapshot gaps subtly so missing intervals are never mistaken for linear trends
-    gap_lbl = "无采样/未运行" if use_zh else "Offline / No data"
-    widest_gap = max(gaps, key=lambda g: (g[1] - g[0]).total_seconds()) if gaps else None
-    for g_start, g_end in gaps:
-        ax1.axvspan(g_start, g_end, color="#E5E7EB", alpha=0.55, zorder=1)
-        ax2.axvspan(g_start, g_end, color="#E5E7EB", alpha=0.55, zorder=1)
-    if widest_gap is not None and (widest_gap[1] - widest_gap[0]).total_seconds() >= 4 * 3600:
-        mid_gap = widest_gap[0] + (widest_gap[1] - widest_gap[0]) / 2
+    # Subtle compressed offline gap seams
+    for gx_l, gx_r, g_sec in gap_seams:
+        g_mid = 0.5 * (gx_l + gx_r)
+        ax1.axvspan(gx_l, gx_r, color="#1E293B", alpha=0.65, zorder=1)
+        ax2.axvspan(gx_l, gx_r, color="#1E293B", alpha=0.65, zorder=1)
+        ax1.axvline(g_mid, color="#475569", linestyle="--", linewidth=1.0, alpha=0.75, zorder=2)
+        ax2.axvline(g_mid, color="#475569", linestyle="--", linewidth=1.0, alpha=0.75, zorder=2)
+        g_lbl = f"停机 {_fmt_gap_duration(g_sec)}" if use_zh else f"Gap {_fmt_gap_duration(g_sec)}"
         ax1.text(
-            mid_gap,
-            0.35,
-            gap_lbl,
+            g_mid,
+            10.2,
+            g_lbl,
             ha="center",
-            va="bottom",
-            fontsize=8,
-            color="#6B7280",
-            zorder=3,
+            va="top",
+            fontsize=7.8,
+            fontweight="bold",
+            color="#CBD5E1",
+            bbox={"boxstyle": "round,pad=0.22", "facecolor": "#0F172A", "edgecolor": "#475569", "alpha": 0.92},
+            zorder=6,
         )
-
-    ax1.axhline(0.0, color="#6B7280", linestyle="--", linewidth=0.9, zorder=1)
-    ax1.axhline(2.2, color="#10B981", linestyle=":", linewidth=0.85, alpha=0.8, zorder=1)
-    ax1.axhline(-2.2, color="#EF4444", linestyle=":", linewidth=0.85, alpha=0.8, zorder=1)
-
-    lbl_total = "综合宏观评分" if use_zh else "Composite Score"
-    lbl_on = "RISK_ON (+2.2)"
-    lbl_off = "RISK_OFF (-2.2)"
 
     if len(sampled) >= 2:
-        ax1.plot(
-            times,
-            totals,
-            color="#0F172A",
-            linewidth=2.3,
-            marker="o" if len(sampled) <= 28 else None,
-            markersize=3.8,
-            label=lbl_total,
-            zorder=4,
-        )
-        valid_mask = ~np.isnan(totals)
-        ax1.fill_between(
-            times,
-            0.0,
-            totals,
-            where=(valid_mask & (totals >= 0.0)),
-            interpolate=True,
-            color="#10B981",
-            alpha=0.16,
-            zorder=2,
-        )
-        ax1.fill_between(
-            times,
-            0.0,
-            totals,
-            where=(valid_mask & (totals < 0.0)),
-            interpolate=True,
-            color="#EF4444",
-            alpha=0.16,
-            zorder=2,
-        )
-        if isolated_indices:
-            iso_t = [raw_times[i] for i in isolated_indices]
-            iso_v = [raw_totals[i] for i in isolated_indices]
-            ax1.scatter(iso_t, iso_v, color="#0F172A", s=26, zorder=5)
-    else:
-        ax1.scatter(raw_times, raw_totals, color="#0F172A", s=55, zorder=5, label=lbl_total)
+        sx, pos_y, neg_y = _split_pos_neg_series(px, totals)
+        pos_valid = ~np.isnan(pos_y)
+        neg_valid = ~np.isnan(neg_y)
 
-    # Highlight latest point + min/max markers (computed on non-NaN raw series)
-    latest = sampled[-1]
-    latest_color = "#059669" if latest.total_score >= 2.2 else ("#DC2626" if latest.total_score <= -2.2 else "#4B5563")
-    ax1.scatter([raw_times[-1]], [raw_totals[-1]], color=latest_color, s=56, edgecolors="#FFFFFF", linewidths=1.2, zorder=6)
+        # Soft glow + crisp foreground stroke + translucent area fill
+        if np.any(pos_valid):
+            ax1.plot(sx, pos_y, color=GREEN, linewidth=5.5, alpha=0.14, solid_capstyle="round", zorder=3)
+            ax1.plot(sx, pos_y, color=GREEN, linewidth=2.3, solid_capstyle="round", zorder=4)
+            ax1.fill_between(sx, 0.0, pos_y, where=pos_valid, interpolate=True, color=GREEN, alpha=0.17, zorder=2)
+        if np.any(neg_valid):
+            ax1.plot(sx, neg_y, color=RED, linewidth=5.5, alpha=0.14, solid_capstyle="round", zorder=3)
+            ax1.plot(sx, neg_y, color=RED, linewidth=2.3, solid_capstyle="round", zorder=4)
+            ax1.fill_between(sx, 0.0, neg_y, where=neg_valid, interpolate=True, color=RED, alpha=0.17, zorder=2)
+
+        if isolated_indices:
+            iso_x = [float(raw_x[i]) for i in isolated_indices]
+            iso_v = [float(raw_totals[i]) for i in isolated_indices]
+            iso_c = [GREEN if v >= 0.0 else RED for v in iso_v]
+            ax1.scatter(iso_x, iso_v, color=iso_c, s=34, edgecolors=BG_PANEL, linewidths=1.0, zorder=5)
+    else:
+        ax1.scatter(raw_x, raw_totals, color=accent, s=64, zorder=5)
+
+    # Glowing latest point marker + crisp callout
+    lx, ly = float(raw_x[-1]), float(raw_totals[-1])
+    ax1.scatter([lx], [ly], color=accent, s=160, alpha=0.22, zorder=5)
+    ax1.scatter([lx], [ly], color=accent, s=48, edgecolors="#FFFFFF", linewidths=1.3, zorder=6)
     ax1.annotate(
-        f" {latest.total_score:+.1f} (v{latest.snapshot_version})",
-        xy=(raw_times[-1], raw_totals[-1]),
-        xytext=(6, 0),
+        f" {latest.total_score:+.1f}",
+        xy=(lx, ly),
+        xytext=(8, 0),
         textcoords="offset points",
         va="center",
         ha="left",
-        fontsize=9.5,
+        fontsize=9.8,
         fontweight="bold",
-        color=latest_color,
-        bbox={"boxstyle": "round,pad=0.22", "facecolor": "#FFFFFF", "edgecolor": latest_color, "alpha": 0.92},
+        color="#FFFFFF",
+        bbox={"boxstyle": "round,pad=0.24", "facecolor": accent, "edgecolor": "none", "alpha": 0.95},
         zorder=7,
     )
 
+    # Peak (H) and Trough (L) callouts (clean, non-overlapping, clamped inside edges)
     if len(sampled) >= 3:
         min_idx = int(np.argmin(raw_totals))
         max_idx = int(np.argmax(raw_totals))
-        if max_idx != len(sampled) - 1:
-            ax1.scatter([raw_times[max_idx]], [raw_totals[max_idx]], color="#059669", s=28, zorder=5)
+        if max_idx != len(sampled) - 1 and float(raw_x[max_idx]) < 0.93:
+            mx = float(raw_x[max_idx])
+            m_ha = "left" if mx < 0.09 else ("right" if mx > 0.88 else "center")
+            ax1.scatter([mx], [raw_totals[max_idx]], color=GREEN, s=30, edgecolors="#FFFFFF", linewidths=0.9, zorder=6)
             ax1.annotate(
-                f"H {raw_totals[max_idx]:+.1f}",
-                xy=(raw_times[max_idx], raw_totals[max_idx]),
-                xytext=(0, 7),
+                f"最高 {raw_totals[max_idx]:+.1f}" if use_zh else f"H {raw_totals[max_idx]:+.1f}",
+                xy=(mx, raw_totals[max_idx]),
+                xytext=(0, 8),
                 textcoords="offset points",
-                ha="center",
-                fontsize=8,
-                color="#047857",
+                ha=m_ha,
+                va="bottom",
+                fontsize=8.2,
                 fontweight="bold",
+                color="#6EE7B7",
+                bbox={"boxstyle": "round,pad=0.18", "facecolor": "#0F172A", "edgecolor": "#065F46", "alpha": 0.88},
+                zorder=6,
             )
-        if min_idx != len(sampled) - 1 and min_idx != max_idx:
-            ax1.scatter([raw_times[min_idx]], [raw_totals[min_idx]], color="#DC2626", s=28, zorder=5)
+        if min_idx != len(sampled) - 1 and min_idx != max_idx and abs(float(raw_x[min_idx]) - lx) > 0.08:
+            nx = float(raw_x[min_idx])
+            n_ha = "left" if nx < 0.09 else ("right" if nx > 0.88 else "center")
+            ax1.scatter([nx], [raw_totals[min_idx]], color=RED, s=30, edgecolors="#FFFFFF", linewidths=0.9, zorder=6)
             ax1.annotate(
-                f"L {raw_totals[min_idx]:+.1f}",
-                xy=(raw_times[min_idx], raw_totals[min_idx]),
-                xytext=(0, -12),
+                f"最低 {raw_totals[min_idx]:+.1f}" if use_zh else f"L {raw_totals[min_idx]:+.1f}",
+                xy=(nx, raw_totals[min_idx]),
+                xytext=(0, -10),
                 textcoords="offset points",
-                ha="center",
-                fontsize=8,
-                color="#B91C1C",
+                ha=n_ha,
+                va="top",
+                fontsize=8.2,
                 fontweight="bold",
+                color="#FDA4AF",
+                bbox={"boxstyle": "round,pad=0.18", "facecolor": "#0F172A", "edgecolor": "#9F1239", "alpha": 0.88},
+                zorder=6,
             )
 
-    ax1.set_ylim(-10.8, 10.8)
+    ax1.text(0.012, 0.92, "RISK_ON  +2.2", transform=ax1.transAxes, fontsize=8.0, color="#34D399", alpha=0.85, fontweight="bold")
+    ax1.text(0.012, 0.05, "RISK_OFF  -2.2", transform=ax1.transAxes, fontsize=8.0, color="#FB7185", alpha=0.85, fontweight="bold")
+    ax1.set_ylim(-11.2, 11.2)
     ax1.set_yticks([-10, -5, -2.2, 0, 2.2, 5, 10])
-    ax1.grid(True, linestyle="--", linewidth=0.5, color="#E5E7EB", alpha=0.85, zorder=0)
-    ax1.spines["top"].set_visible(False)
-    ax1.spines["left"].set_visible(False)
     ax1.yaxis.tick_right()
-    ax1.tick_params(axis="both", labelsize=8.5, colors="#374151")
+    ax1.grid(axis="y", linestyle="--", linewidth=0.55, color=GRID, zorder=0)
+    ax1.tick_params(axis="y", labelsize=8.5, colors=TEXT_MUTED, length=0)
+    ax1.tick_params(axis="x", labelbottom=False, length=0)
+    for sp in ("top", "left", "right", "bottom"):
+        ax1.spines[sp].set_color(BORDER)
+        ax1.spines[sp].set_linewidth(0.9)
 
-    title_str = (
-        f"美股宏观量化评分走势（{window_label} · 共 {len(points)} 个快照 · {tz_abbr}）"
-        if use_zh
-        else f"US Equity Macro Score Trend ({len(points)} snapshots · {tz_abbr})"
-    )
-    ax1.set_title(title_str, fontsize=12, fontweight="bold", color="#111827", loc="left", pad=10)
-    ax1.text(0.01, 0.93, lbl_on, transform=ax1.transAxes, fontsize=8, color="#047857", fontweight="bold")
-    ax1.text(0.01, 0.05, lbl_off, transform=ax1.transAxes, fontsize=8, color="#B91C1C", fontweight="bold")
+    # --- Panel 2: Sub-Scores (Market / Fed / News) with Live Values in Header ---
+    ax2.set_facecolor(BG_PANEL)
+    ax2.axhline(0.0, color="#475569", linestyle="-", linewidth=0.9, zorder=1)
 
-    # --- Panel 2: Component Breakdown (Market / Fed / News) ---
-    ax2.set_facecolor("#FFFFFF")
-    ax2.axhline(0.0, color="#6B7280", linestyle="--", linewidth=0.85, zorder=1)
-
-    lbl_mkt = "盘面 (35%)" if use_zh else "Market (35%)"
-    lbl_fed = "联储 (20%)" if use_zh else "Fed (20%)"
-    lbl_news = "快讯 (35%)" if use_zh else "News (35%)"
+    m_cur = f" {latest.market_score:+.1f}" if latest.market_score is not None else ""
+    f_cur = f" {latest.fed_score:+.1f}" if latest.fed_score is not None else ""
+    e_cur = f" {latest.events_score:+.1f}" if latest.events_score is not None else ""
+    lbl_mkt = f"盘面(35%){m_cur}" if use_zh else f"Market{m_cur}"
+    lbl_fed = f"联储(20%){f_cur}" if use_zh else f"Fed{f_cur}"
+    lbl_news = f"快讯(35%){e_cur}" if use_zh else f"News{e_cur}"
 
     if not np.all(np.isnan(markets)):
-        ax2.plot(times, markets, color="#2563EB", linewidth=1.6, label=lbl_mkt, zorder=3)
+        ax2.plot(px, markets, color=BLUE, linewidth=1.9, label=lbl_mkt, zorder=3)
     if not np.all(np.isnan(feds)):
-        ax2.plot(times, feds, color="#7C3AED", linewidth=1.6, linestyle="--", label=lbl_fed, zorder=3)
+        ax2.plot(px, feds, color=VIOLET, linewidth=1.8, linestyle="--", label=lbl_fed, zorder=3)
     if not np.all(np.isnan(events)):
-        ax2.plot(times, events, color="#D97706", linewidth=1.5, alpha=0.9, label=lbl_news, zorder=3)
+        ax2.plot(px, events, color=AMBER, linewidth=1.8, alpha=0.92, label=lbl_news, zorder=3)
 
     if isolated_indices:
-        iso_t = [raw_times[i] for i in isolated_indices]
-        iso_m = [sampled[i].market_score for i in isolated_indices]
-        iso_f = [sampled[i].fed_score for i in isolated_indices]
-        iso_e = [sampled[i].events_score for i in isolated_indices]
-        m_pts = [(t, v) for t, v in zip(iso_t, iso_m) if v is not None]
-        f_pts = [(t, v) for t, v in zip(iso_t, iso_f) if v is not None]
-        e_pts = [(t, v) for t, v in zip(iso_t, iso_e) if v is not None]
-        if m_pts:
-            ax2.scatter([p[0] for p in m_pts], [p[1] for p in m_pts], color="#2563EB", s=20, zorder=4)
-        if f_pts:
-            ax2.scatter([p[0] for p in f_pts], [p[1] for p in f_pts], color="#7C3AED", s=20, zorder=4)
-        if e_pts:
-            ax2.scatter([p[0] for p in e_pts], [p[1] for p in e_pts], color="#D97706", s=20, zorder=4)
+        iso_x = [float(raw_x[i]) for i in isolated_indices]
+        for arr_attr, col in (("market_score", BLUE), ("fed_score", VIOLET), ("events_score", AMBER)):
+            pts_sub = [(x, getattr(sampled[i], arr_attr)) for x, i in zip(iso_x, isolated_indices) if getattr(sampled[i], arr_attr) is not None]
+            if pts_sub:
+                ax2.scatter([p[0] for p in pts_sub], [p[1] for p in pts_sub], color=col, s=22, zorder=4)
 
-    ax2.set_ylim(-10.8, 10.8)
+    ax2.set_ylim(-11.2, 11.2)
     ax2.set_yticks([-10, -5, 0, 5, 10])
-    ax2.grid(True, linestyle="--", linewidth=0.5, color="#E5E7EB", alpha=0.85, zorder=0)
-    ax2.spines["top"].set_visible(False)
-    ax2.spines["left"].set_visible(False)
     ax2.yaxis.tick_right()
-    ax2.tick_params(axis="both", labelsize=8.5, colors="#374151")
-    ax2.legend(loc="upper left", frameon=True, facecolor="#FFFFFF", framealpha=0.88, fontsize=8.5, ncol=3)
-    sub_title = "分项评分构成（盘面 / 联储 / 快讯，满 ±10）" if use_zh else "Sub-Scores Breakdown (Market / Fed / News, -10..+10)"
-    ax2.set_title(sub_title, fontsize=10, fontweight="bold", color="#374151", loc="left", pad=6)
+    ax2.grid(axis="y", linestyle="--", linewidth=0.55, color=GRID, zorder=0)
+    ax2.tick_params(axis="y", labelsize=8.5, colors=TEXT_MUTED, length=0)
+    ax2.tick_params(axis="x", labelsize=8.3, colors=TEXT_MUTED, pad=6, length=3, color=BORDER)
+    for sp in ("top", "left", "right", "bottom"):
+        ax2.spines[sp].set_color(BORDER)
+        ax2.spines[sp].set_linewidth(0.9)
 
-    # Clean timezone-aware X-axis formatting with right padding for latest badge
-    if len(times) >= 2:
-        span_sec = max((times[-1] - times[0]).total_seconds(), 60.0)
-        pad_right = timedelta(seconds=span_sec * 0.12)
-        pad_left = timedelta(seconds=span_sec * 0.02)
-        ax2.set_xlim(times[0] - pad_left, times[-1] + pad_right)
-        fmt_str = "%m-%d" if span_sec >= 8 * 86400 else "%m-%d %H:%M"
+    leg = ax2.legend(
+        loc="upper left",
+        bbox_to_anchor=(0.0, 1.24),
+        ncol=3,
+        frameon=False,
+        fontsize=8.8,
+        handlelength=1.8,
+        columnspacing=1.4,
+    )
+    for txt in leg.get_texts():
+        txt.set_color("#E2E8F0")
+        txt.set_fontweight("bold")
+
+    # Clean horizontal non-overlapping X ticks snapped to real timestamps
+    ax2.set_xlim(-0.025, 1.075)
+    span_sec = max((points[-1].updated_at_utc - points[0].updated_at_utc).total_seconds(), 60.0)
+    fmt_str = "%m-%d" if span_sec >= 10 * 86400 else "%m-%d\n%H:%M"
+    if len(sampled) == 1:
+        tick_pos = [float(raw_x[0])]
+        tick_lbl = [raw_times[0].strftime(fmt_str)]
     else:
-        ax2.set_xlim(times[0] - timedelta(hours=1), times[0] + timedelta(hours=1))
-        fmt_str = "%m-%d %H:%M"
-
-    locator = mdates.AutoDateLocator(minticks=4, maxticks=8, tz=tz)
-    ax2.xaxis.set_major_locator(locator)
-    ax2.xaxis.set_major_formatter(mdates.DateFormatter(fmt_str, tz=tz))
-    fig.autofmt_xdate(rotation=20, ha="right")
+        targets = np.linspace(0.0, 1.0, min(6, len(sampled)))
+        tick_pos = []
+        tick_lbl = []
+        for tgt in targets:
+            nearest = int(np.argmin(np.abs(raw_x - tgt)))
+            xp = float(raw_x[nearest])
+            if tick_pos and abs(xp - tick_pos[-1]) < 0.11:
+                continue
+            tick_pos.append(xp)
+            tick_lbl.append(raw_times[nearest].strftime(fmt_str))
+    ax2.set_xticks(tick_pos)
+    ax2.set_xticklabels(tick_lbl)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(output_path, dpi=150, bbox_inches="tight", facecolor="#FFFFFF")
+    fig.savefig(output_path, dpi=160, facecolor=BG_OUTER)
     plt.close(fig)
     return output_path
 
@@ -1163,8 +1341,8 @@ def render_macro_interactive_html(
     <div class="kpi"><div class="lbl">当前三分项（盘 / 联 / 讯）</div><div class="val neu" style="font-size:15px">{f"{last.market_score:+.1f}" if last.market_score is not None else "—"} / {f"{last.fed_score:+.1f}" if last.fed_score is not None else "—"} / {f"{last.events_score:+.1f}" if last.events_score is not None else "—"}</div></div>
   </div>
   <div class="bar">
-    <button id="mBar" class="active" onclick="setMode('bar')">📊 红绿柱图</button>
-    <button id="mLine" onclick="setMode('line')">📈 折线图</button>
+    <button id="mLine" class="active" onclick="setMode('line')">📈 折线图</button>
+    <button id="mBar" onclick="setMode('bar')">📊 红绿柱图</button>
     <button id="gComp" class="active" onclick="toggleGap()">✂️ 压缩停机空窗</button>
     <button onclick="setRange('all')">全部</button>
     <button onclick="setRange('24h')">近 24h</button>
@@ -1186,12 +1364,12 @@ def render_macro_interactive_html(
 <script>
 const ALL = {data_json};
 let view = ALL.slice();
-let mode = 'bar';
+let mode = 'line';
 let compressGap = true;
 let hoverIdx = view.length - 1;
 
 function fmt(v) {{ return v === null || v === undefined ? '—' : (v >= 0 ? '+' : '') + v.toFixed(1); }}
-function colFor(v) {{ return v >= 2.2 ? '#10b981' : (v <= -2.2 ? '#ef4444' : '#94a3b8'); }}
+function colFor(v) {{ return v >= 2.2 ? '#10b981' : (v <= -2.2 ? '#f43f5e' : '#94a3b8'); }}
 
 function setMode(m) {{
   mode = m;
@@ -1248,11 +1426,11 @@ function draw() {{
   const y2 = v => 14 + ((10.8 - v) / 21.6) * (H2 - 34);
 
   // Panel 1 background zones
-  g1.fillStyle = 'rgba(16,185,129,0.08)'; g1.fillRect(padL, y1(10.8), W - padL - padR, y1(2.2) - y1(10.8));
-  g1.fillStyle = 'rgba(239,68,68,0.08)'; g1.fillRect(padL, y1(-2.2), W - padL - padR, y1(-10.8) - y1(-2.2));
+  g1.fillStyle = 'rgba(16,185,129,0.07)'; g1.fillRect(padL, y1(10.8), W - padL - padR, y1(2.2) - y1(10.8));
+  g1.fillStyle = 'rgba(244,63,94,0.07)'; g1.fillRect(padL, y1(-2.2), W - padL - padR, y1(-10.8) - y1(-2.2));
   [-10, -5, -2.2, 0, 2.2, 5, 10].forEach(lv => {{
     const yy = y1(lv);
-    g1.strokeStyle = lv === 0 ? '#64748b' : (lv === 2.2 ? 'rgba(16,185,129,0.45)' : (lv === -2.2 ? 'rgba(239,68,68,0.45)' : 'rgba(148,163,184,0.16)'));
+    g1.strokeStyle = lv === 0 ? '#64748b' : (lv === 2.2 ? 'rgba(16,185,129,0.45)' : (lv === -2.2 ? 'rgba(244,63,94,0.45)' : 'rgba(148,163,184,0.16)'));
     g1.setLineDash(lv === 0 ? [] : [4, 4]);
     g1.beginPath(); g1.moveTo(padL, yy); g1.lineTo(W - padR, yy); g1.stroke();
     g1.setLineDash([]);
@@ -1285,15 +1463,27 @@ function draw() {{
       g1.fillRect(xs[i] - bw / 2, Math.min(y0, yy), bw, Math.max(1.5, Math.abs(yy - y0)));
     }});
   }} else {{
-    g1.lineWidth = 2.2; g1.strokeStyle = '#f8fafc';
-    g1.beginPath();
-    let pen = false;
-    view.forEach((d, i) => {{
-      if (i > 0 && d.g >= 2) pen = false;
-      const yy = y1(d.s);
-      if (!pen) {{ g1.moveTo(xs[i], yy); pen = true; }} else {{ g1.lineTo(xs[i], yy); }}
-    }});
-    g1.stroke();
+    const y0 = y1(0);
+    for (let i = 1; i < view.length; i++) {{
+      if (view[i].g >= 2) continue;
+      const x0 = xs[i - 1], x1 = xs[i], v0 = view[i - 1].s, v1 = view[i].s;
+      const drawSeg = (ax, av, bx, bv) => {{
+        const pos = (av + bv) >= 0;
+        const col = pos ? '#10b981' : '#f43f5e';
+        const fill = pos ? 'rgba(16,185,129,0.16)' : 'rgba(244,63,94,0.16)';
+        g1.fillStyle = fill;
+        g1.beginPath(); g1.moveTo(ax, y0); g1.lineTo(ax, y1(av)); g1.lineTo(bx, y1(bv)); g1.lineTo(bx, y0); g1.closePath(); g1.fill();
+        g1.strokeStyle = col; g1.lineWidth = 2.4; g1.lineCap = 'round';
+        g1.beginPath(); g1.moveTo(ax, y1(av)); g1.lineTo(bx, y1(bv)); g1.stroke();
+      }};
+      if ((v0 > 0 && v1 < 0) || (v0 < 0 && v1 > 0)) {{
+        const xz = x0 + (v0 / (v0 - v1)) * (x1 - x0);
+        drawSeg(x0, v0, xz, 0);
+        drawSeg(xz, 0, x1, v1);
+      }} else {{
+        drawSeg(x0, v0, x1, v1);
+      }}
+    }}
   }}
 
   // Panel 2 sub-scores
