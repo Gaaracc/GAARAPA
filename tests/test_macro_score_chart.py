@@ -367,3 +367,40 @@ def test_30d_continuous_downsampling_does_not_create_false_gaps() -> None:
     assert int(np.sum(np.isnan(totals))) == 0
     assert isolated == []
 
+
+def test_interactive_html_preserves_full_narrative_and_key_drivers(tmp_path: Path) -> None:
+    """Ensure full 240-char dominant_narrative and key_drivers are preserved without 140-char clipping."""
+    long_narr = (
+        "市场目前处于紧缩预期与地缘风险双重压制下的Risk-Off周期。"
+        "T0锚点明确显示美联储年内最后一次会议仍将维持强硬立场，叠加中东供应紧张带来的能源通胀担忧，流动性环境持续恶化。"
+        "盘面上SMH显著破位，表明资金正在进行避险切换，机构空头头寸的历史高位证实市场对估值重估的共识。"
+        "尽管个别科技龙头仍有回购托底，但短线反弹仍应以逢高防御为主。"
+    )
+    assert len(long_narr) > 160
+    t0 = datetime(2026, 12, 6, 9, 57, tzinfo=UTC)
+    board = MacroStateBoard(
+        board_scope="us_equity",
+        snapshot_version=1387,
+        net_bias="RISK_OFF",
+        dominant_narrative=long_narr,
+        key_drivers=[{"summary_zh": "SMH 放量跌破 20 日线，半导体领跌拖累纳指"}],
+        updated_at_utc=t0,
+        analysis_meta={
+            "quant_score": {
+                "total_score": -4.0,
+                "market_score": -5.0,
+                "fed_score": -4.7,
+                "events_score": -2.1,
+            }
+        },
+    )
+    pts = extract_score_points([board])
+    assert pts[0].dominant_narrative == long_narr
+    assert pts[0].key_drivers == ("SMH 放量跌破 20 日线，半导体领跌拖累纳指",)
+
+    html_out = render_macro_interactive_html(pts, tmp_path / "full_narr.html", tz_name="Asia/Tokyo")
+    html_text = html_out.read_text(encoding="utf-8")
+    assert long_narr in html_text
+    assert "SMH 放量跌破 20 日线，半导体领跌拖累纳指" in html_text
+
+
