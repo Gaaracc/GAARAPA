@@ -666,11 +666,30 @@ class FridayPAAssistant:
         symbol: str = "",
         run_id: str = "",
         question_preview: str = "",
+        proposed_action: str = "",
         verdict_action: str = "",
+        validator_downgraded: bool = False,
+        validator_issues: Optional[list[str]] = None,
         cited_cards: Optional[list[dict[str, str]]] = None,
         cited_pages_summary: str = "",
     ) -> None:
         """Persist full knowledge-card usage telemetry in backend logs & JSONL audit trail (hidden from Telegram UI)."""
+        known_ids = set(self.knowledge_router.all_cards.keys())
+        routed_ids = [c.card_id for c in routed_cards]
+        raw_cited = cited_cards or []
+        valid_cited_ids: list[str] = []
+        invalid_cited_ids: list[str] = []
+        for item in raw_cited:
+            cid = str(item.get("card_id", "")).strip()
+            if not cid:
+                continue
+            if cid in known_ids:
+                if cid not in valid_cited_ids:
+                    valid_cited_ids.append(cid)
+            else:
+                if cid not in invalid_cited_ids:
+                    invalid_cited_ids.append(cid)
+
         record = {
             "ts_utc": self._clock.now_utc().isoformat(),
             "flow": flow,
@@ -679,7 +698,11 @@ class FridayPAAssistant:
             "question_preview": question_preview[:120],
             "model": model_used,
             "latency_ms": latency_ms,
+            "proposed_action": proposed_action or verdict_action,
             "verdict_action": verdict_action,
+            "validator_downgraded": bool(validator_downgraded),
+            "validator_issues": list(validator_issues or []),
+            "routed_card_ids": routed_ids,
             "routed_cards": [
                 {
                     "card_id": c.card_id,
@@ -690,14 +713,18 @@ class FridayPAAssistant:
                 }
                 for c in routed_cards
             ],
-            "cited_cards": cited_cards or [],
+            "cited_cards": raw_cited,
+            "valid_cited_card_ids": valid_cited_ids,
+            "invalid_cited_card_ids": invalid_cited_ids,
             "cited_pages_summary": cited_pages_summary,
         }
         logger.info(
-            "PA card audit [%s %s]: cards=%s model=%s latency=%dms",
+            "PA card audit [%s %s]: routed=%s cited=%s downgraded=%s model=%s latency=%dms",
             flow,
             symbol or "-",
-            ",".join(c.card_id for c in routed_cards),
+            ",".join(routed_ids),
+            ",".join(valid_cited_ids) or "-",
+            validator_downgraded,
             model_used,
             latency_ms,
             extra={"service": "pa_card_audit", "run_id": run_id or None},
@@ -730,6 +757,8 @@ class FridayPAAssistant:
         """Run Clean-Room Node-B multimodal PA analysis + Layer-3 check + post-freeze macro note."""
         # STRICT CLEAN-ROOM: `macro_overlay_line_zh` is NEVER passed into the Gemini prompt!
         packed_cards = pack_cards_for_prompt(knowledge_bundle.selected_cards, max_total_chars=22_000)
+        min_wt_rr = float(self.validator.min_with_trend_rr) if self.validator is not None else 1.0
+        min_rev_rr = float(self.validator.min_swing_rr) if self.validator is not None else 2.0
 
         system_prompt = (
             "你是精通 Al Brooks Price Action（阿布价格行为学）的资深机构交易员，你的分析风格对标顶级 PA 助手 Friday：\n"
@@ -739,10 +768,13 @@ class FridayPAAssistant:
             "与前 K 重叠度、跟随柱 FT 质量、80-20 惯性、TR 中部不追、三不原则、第二入场点 DT/DB、MTR 二次测试、未破 EMA20 不逆势摸顶抄底、"
             "Final Flag、50% 回调等），直接把细则落到图上的具体价位和末端 K 线上。正文中不要插入页码括号（如 (p.4)）或 Markdown 反引号，实际引用的卡片仅写入 cited_cards 字段供后台留痕。\n"
             "3. 严禁把卡片标题当目录罗列（禁止出现“[机会] K线角色分类...”这种生硬目录），必须把卡片知识化为实盘研判语言！\n"
-            "4. 严格尊重大周期背景、三档清晰分级与硬禁区：\n"
-            "   - 【LONG / SHORT】：最新闭合 1H K 线已经走出合格强信号 K + 结构确认、不违背 forbidden_directions、且到合理磁体目标的净盈亏空间 >= 1.5R，填写 setup_plan。\n"
-            "   - 【CONDITIONAL（条件埋伏·待触发）】：大周期已经进入高价值战区（如回踩 1D EMA20、50% 回调、通道沿、双顶/双底/MTR 测试、区间极值），方向符合大周期纪律，只差明确突破/跌破某关键 K 线价位即可挂 Stop Order 触发时，果断选 CONDITIONAL 并填写 conditional_plan（给出精确触发价、预估结构失效位、磁体目标位，确保几何顺序合理且净空间 >= 1.5R）。\n"
-            "   - 【WAIT】：处于 TR 中部、Barbwire 铁丝网、高位追单盈亏比极差或方向完全混乱时，输出 WAIT 并在 bull_trigger_zh / bear_trigger_zh 写清等待条件。\n"
+            "4. 严格区分周期术语（对齐 CARD-13-01 / CARD-46-01）：Always-In（AIL / AIS）仅用于强突破模式、窄通道或连续 3 根实体强趋势柱的局部单边腿；"
+            "当快照中 cycle 为 BROAD_BEAR_CHANNEL / BROAD_BULL_CHANNEL 且 always_in 为 NEUTRAL 时，严禁写成“Always-In-Short/Long 持续压制”，"
+            "须准确表述为宽通道（90% 时间呈震荡区间特征，逢高位反弹空 / 低位回调多或等明确突破）。\n"
+            "5. 严格尊重大周期背景、Al Brooks 交易者方程（先找真实结构机会与真实 SL/TP1/TP2，再由系统客观算 R:R，绝不为了凑盈亏比编造虚假目标）与三档清晰分级：\n"
+            f"   - 【LONG / SHORT】：最新闭合 1H K 线已经走出合格强信号 K + 结构确认、不违背 forbidden_directions，按真实结构标出入场位、结构失效位（SL）与第一/第二磁体目标位（TP1/TP2）；顺势高胜率机会净空间 >= {min_wt_rr:.1f}R 即成立，逆势低胜率反转（MTR/楔形反转，胜率约 40%）须至少有合理磁体目标（TP1 或 TP2）>= {min_rev_rr:.1f}R。\n"
+            f"   - 【CONDITIONAL（条件埋伏·待触发）】：大周期已经进入高价值战区（如回踩 1D EMA20、50% 回调、通道沿、双顶/双底/MTR 测试、区间极值），方向符合大周期纪律，只差明确突破/跌破某关键 K 线价位即可挂 Stop Order 触发时，果断选 CONDITIONAL 并填写 conditional_plan（给出精确触发价、预估结构失效位、真实磁体目标位，确保几何顺序合理且预估空间 >= {min_wt_rr:.1f}R）。\n"
+            "   - 【WAIT】：处于 TR 中部、Barbwire 铁丝网、空间不足 1:1 负期望或方向完全混乱时，输出 WAIT 并在 bull_trigger_zh / bear_trigger_zh 写清等待条件。\n"
             "   - 若 forbidden_directions 禁止了某方向，无论 LONG/SHORT 还是 CONDITIONAL 都严禁给出该方向计划。\n"
             "   - 人工门禁：所有价位仅作结构参考，严禁使用“自动下单/自动止损/自动平仓”等措辞。\n\n"
             "=== 本次精准路由的《Price Action 笔记》无损卡片正文 ===\n"
@@ -831,11 +863,11 @@ class FridayPAAssistant:
                     risk = cp.invalidation_level - cp.trigger_price
                     reward = cp.trigger_price - cp.target_1
                 rr_est = reward / max(risk, 1e-6)
-                if rr_est < 1.35:
+                if rr_est + 1e-9 < min_wt_rr:
                     return (
                         "WAIT",
-                        [f"条件埋伏预估盈亏比偏低 ({rr_est:.2f}R < 1.35R)"],
-                        f"Conditional R:R={rr_est:.2f}R is too tight; verify a farther structural magnet target or return WAIT",
+                        [f"条件埋伏预估空间不足 1:1 ({rr_est:.2f}R < {min_wt_rr:.1f}R)"],
+                        f"Conditional R:R={rr_est:.2f}R is below Trader's Equation floor ({min_wt_rr:.1f}R); wait for better structure or return WAIT",
                         round(rr_est, 2),
                     )
                 return "CONDITIONAL", [], "", round(rr_est, 2)
@@ -887,7 +919,7 @@ class FridayPAAssistant:
             )
             # Ignore schema-adapter-only citation/V22-field checks (VAL-005/007/010);
             # strictly enforce ALL Al Brooks hard red lines (Barbwire, Tight Channel, TR mid,
-            # geometry, SL ATR bounds & net R:R >= min_swing_net_rr).
+            # geometry, SL ATR bounds & Trader's Equation R:R).
             blocking_issues = [
                 iss for iss in val_res.issues if iss.rule_id not in ("VAL-005", "VAL-007", "VAL-010")
             ]
@@ -906,6 +938,7 @@ class FridayPAAssistant:
         )
         assert isinstance(verdict_obj, _FridayStockChartVerdict)
 
+        initial_proposed_action = verdict_obj.verdict_action
         final_action, val_issue_msgs, repair_fb, computed_rr = _validate_verdict(verdict_obj)
         downgraded = bool(val_issue_msgs)
         attempts_log: list[dict[str, Any]] = [
@@ -932,8 +965,9 @@ class FridayPAAssistant:
                     user_text
                     + "\n\n=== 硬校验反馈（请做 1 次定向复核修正）===\n"
                     + repair_fb
-                    + "\n若图中确实存在更合理的真实结构磁体目标位/触发价使净盈亏比 >= 1.5R，请修正计划（或改用 CONDITIONAL 条件埋伏）；"
-                    "若真实盘面空间确实不够，请诚实返回 verdict_action='WAIT'。"
+                    + f"\n请严格按交易者方程复核真实结构位（顺势净空间 >= {min_wt_rr:.1f}R，逆势反转/MTR 目标空间 >= {min_rev_rr:.1f}R）；"
+                    "若存在更合理的真实触发价/磁体目标请修正（或改用 CONDITIONAL 条件埋伏）；"
+                    "若真实盘面空间确实不足或违背纪律，请诚实返回 verdict_action='WAIT'，并同步把 one_line_verdict_zh 改写为观望等待结论。"
                 ),
             }
             try:
@@ -1074,7 +1108,10 @@ class FridayPAAssistant:
             latency_ms=latency_ms,
             symbol=symbol,
             run_id=run_id,
+            proposed_action=initial_proposed_action,
             verdict_action=final_action,
+            validator_downgraded=downgraded,
+            validator_issues=val_issue_msgs,
             cited_cards=cited,
         )
 
@@ -1128,12 +1165,25 @@ class FridayPAAssistant:
             if snapshot_1d.major_lh_price is not None:
                 anchor_bits.append(f"MLH {snapshot_1d.major_lh_price:.2f}")
 
+        # State-machine invariant: when Layer-3 forces a downgrade to WAIT, NEVER emit
+        # the stale rejected LONG/SHORT/CONDITIONAL entry verdict as the headline conclusion.
+        if downgraded and final_action == "WAIT" and verdict.verdict_action != "WAIT":
+            orig_zh = {"LONG": "做多", "SHORT": "做空", "CONDITIONAL": "条件埋伏"}.get(
+                verdict.verdict_action, verdict.verdict_action
+            )
+            reason_summary = "；".join(val_issue_msgs[:2]) if val_issue_msgs else "未满足硬校验规则"
+            conclusion_text = (
+                f"原拟{orig_zh}结构未通过 Layer-3 硬校验（{reason_summary}），已强制降级为观望等待，暂不入场。"
+            )
+        else:
+            conclusion_text = _clean_display_prose(verdict.one_line_verdict_zh)
+
         lines: list[str] = [
             f"📐 <b>{escape_html(symbol)} · {badge}</b>",
             f"日线 {_cycle_zh(snapshot_1h.htf_market_cycle)} → 1H {_cycle_zh(snapshot_1h.ltf_market_cycle)}",
             f"📍 {' ｜ '.join(anchor_bits)}",
             "━━━━━━━━━━━━━━━━━━",
-            f"<b>结论</b>：{escape_html(_clean_display_prose(verdict.one_line_verdict_zh))}",
+            f"<b>结论</b>：{escape_html(conclusion_text)}",
             "",
             f"<b>图中事实</b>\n{escape_html(_clean_display_prose(verdict.chart_facts_zh))}",
             "",

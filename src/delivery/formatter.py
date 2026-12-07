@@ -172,6 +172,46 @@ def split_caption_and_continuations(
     return caption, chunks
 
 
+_TG_HTML_TAG_RE = re.compile(r"<(/?)(b|i|u|s|code|pre|blockquote)\b[^>]*>", re.IGNORECASE)
+
+
+def truncate_html_safe(html_text: str, max_chars: int = MAX_CAPTION_CHARS) -> str:
+    """Safely truncate Telegram ParseMode.HTML text <= `max_chars` without breaking entities or leaving unclosed tags."""
+    if not html_text or len(html_text) <= max_chars:
+        return html_text
+    # Reserve room for ellipsis + potential closing tags
+    budget = max(16, max_chars - 36)
+    head = html_text[:budget]
+    # Avoid cutting inside an open HTML tag `<...`
+    last_lt = head.rfind("<")
+    last_gt = head.rfind(">")
+    if last_lt > last_gt:
+        head = head[:last_lt]
+    # Avoid cutting inside an HTML entity `&...;`
+    last_amp = head.rfind("&")
+    last_semi = head.rfind(";")
+    if last_amp > last_semi and last_amp >= len(head) - 10:
+        head = head[:last_amp]
+    # Prefer cutting at newline if reasonable
+    nl = head.rfind("\n")
+    if nl >= int(len(head) * 0.65):
+        head = head[:nl]
+    head = head.rstrip()
+
+    # Close any still-open Telegram HTML tags in LIFO order
+    stack: list[str] = []
+    for m in _TG_HTML_TAG_RE.finditer(head):
+        closing = bool(m.group(1))
+        tag = m.group(2).lower()
+        if not closing:
+            stack.append(tag)
+        elif stack and stack[-1] == tag:
+            stack.pop()
+    closing_tags = "".join(f"</{t}>" for t in reversed(stack))
+    res = f"{head}…{closing_tags}"
+    return res if len(res) <= max_chars else f"{head[: max(0, max_chars - len(closing_tags) - 1)]}…{closing_tags}"
+
+
 def _chunk_text(text: str, limit: int) -> list[str]:
     if not text:
         return []
@@ -260,11 +300,6 @@ def format_p1_recommendation(
         "WAIT": "⏳ 观望 WAIT (0.0x)",
     }.get(verdict, verdict)
 
-    cited_cards = payload.get("cited_cards") or []
-    card_tags = " ".join(
-        f"[{escape_html(c.get('card_id', ''))} {escape_html(c.get('source_pages', c.get('pages', '')))}]"
-        for c in cited_cards[:4]
-    )
     da_reasons = payload.get("da_reasons") or []
 
     chart_paths_map = payload.get("chart_paths") or {}
@@ -324,8 +359,6 @@ def format_p1_recommendation(
         f"• 潜在磁体参考位：{tp1:.2f}" + (f" / {float(tp2):.2f}" if tp2 is not None else ""),
         f"• 失效条件：{inv_cond}",
     ]
-    if card_tags:
-        lines.extend(["", f"📐 纯 PA 依据（隔离宏观独立判定）：{card_tags}"])
     if macro_rat:
         lines.append(f"• 宏观研判：{macro_rat}")
     if da_reasons:
@@ -378,12 +411,6 @@ def format_p2_invalidation_alert(
 
     resend_tag = _retry_prefix("P2", retry_count)
 
-    cited_cards = payload.get("cited_cards") or []
-    card_tags = " ".join(
-        f"[{escape_html(c.get('card_id', ''))} {escape_html(c.get('pages', c.get('source_pages', '')))}]"
-        for c in cited_cards[:4]
-    )
-
     lines = [
         f"{sev_icon}{resend_tag} <b>[{sev_label}] {sym} {dir_zh}持仓 #{pos_id} ({tf} 监控)</b>",
         "━━━━━━━━━━━━━━━━━━",
@@ -396,8 +423,6 @@ def format_p2_invalidation_alert(
     if trig_price is not None:
         lines.append(f"• 触发价格：{float(trig_price):.2f}（时刻 {trig_time}）")
     lines.append(f"• {evidence}")
-    if card_tags:
-        lines.append(f"📖 知识库溯源：{card_tags}")
     lines.append("")
     lines.append(
         "💡 提示：原结构假设已发生重要变化，请结合您的持仓成本自主决策是否离场或减仓（系统不自动下单）。"

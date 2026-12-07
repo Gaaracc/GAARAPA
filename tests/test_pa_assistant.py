@@ -542,3 +542,137 @@ def test_val005_not_blocking_repair_loop_conditional_tier_and_scan_intent(tmp_pa
     assert asyncio.run(scan_resp.deferred_html_coro()) == "📡 SCAN_OK"
 
 
+def test_broad_channel_always_in_and_downgrade_consistency_and_audit_log(tmp_path: Path):
+    """Verify D1 (Broad Channel NEUTRAL vs 3-bar thrust), D3 (downgrade WAIT prose), and D6/D7 (hidden CARD IDs & audit JSONL)."""
+    import json
+    from datetime import timedelta
+
+    import pandas as pd
+
+    from src.bpa_engine import _infer_always_in
+
+    t0 = datetime(2026, 12, 1, 14, 30, tzinfo=timezone.utc)
+    base_rows = [(100.0 - i * 0.2, 101.0 - i * 0.2, 99.0 - i * 0.2, 99.8 - i * 0.2) for i in range(25)]
+    mixed_rows = base_rows + [(94.5, 95.6, 94.0, 95.1), (95.1, 95.8, 94.3, 94.8), (94.8, 95.2, 94.1, 94.5)]
+    df_mixed = pd.DataFrame(
+        [
+            {"timestamp": t0 + timedelta(hours=i), "open": o, "high": h, "low": l, "close": c, "volume": 1000.0}
+            for i, (o, h, l, c) in enumerate(mixed_rows)
+        ]
+    )
+    ch_broad_bear = ChannelFit(
+        window_bars=25,
+        start_idx=0,
+        end_idx=24,
+        slope_per_bar=-0.2,
+        normalized_slope=-0.05,
+        upper_start=102.0,
+        upper_end=97.0,
+        lower_start=98.0,
+        lower_end=93.0,
+        width_in_atr=4.2,
+        upper_touches=3,
+        lower_touches=3,
+        avg_overlap_ratio=0.45,
+        pullback_depth_ratio=0.60,
+        ema20_side_ratio=0.35,
+        classification="BROAD_BEAR_CHANNEL",
+    )
+    # D1: Broad Bear Channel without 3-bar consecutive bear thrust -> NEUTRAL (not ALWAYS_IN_SHORT)
+    assert _infer_always_in(ch_broad_bear, df_mixed, df_mixed["close"].ewm(span=20, adjust=False).mean()) == "NEUTRAL"
+
+    # D1: Broad Bear Channel WITH 3 consecutive strong bear trend bars below EMA20 -> ALWAYS_IN_SHORT
+    thrust_rows = base_rows + [(95.0, 95.2, 93.0, 93.2), (93.2, 93.4, 91.0, 91.2), (91.2, 91.4, 89.0, 89.1)]
+    df_thrust = pd.DataFrame(
+        [
+            {"timestamp": t0 + timedelta(hours=i), "open": o, "high": h, "low": l, "close": c, "volume": 1000.0}
+            for i, (o, h, l, c) in enumerate(thrust_rows)
+        ]
+    )
+    assert (
+        _infer_always_in(ch_broad_bear, df_thrust, df_thrust["close"].ewm(span=20, adjust=False).mean())
+        == "ALWAYS_IN_SHORT"
+    )
+
+    # D3 + D6 + D7: Downgraded WAIT card must NOT keep stale "直接入场" prose, must NOT leak CARD-, and must write full backend audit JSONL
+    router = KnowledgeRouter(PROJECT_ROOT)
+    rules_file = PROJECT_ROOT / "rules" / "al_brooks_core.md"
+    validator = AlBrooksHardValidator(valid_rule_ids=load_valid_rule_ids(rules_file))
+    audit_file = tmp_path / "pa_card_audit.jsonl"
+    fake_png = tmp_path / "1h.png"
+    fake_png.write_bytes(b"\x89PNG\r\n\x1a\nfake")
+
+    snap = _make_dummy_snapshot(is_barbwire=True)
+    fp = ContextFingerprint(
+        operating_mode="STAGE2_1H_DRILLDOWN",
+        market_cycle="BROAD_BEAR_CHANNEL",
+        htf_market_cycle="BROAD_BEAR_CHANNEL",
+        active_flags=["NEAR_50PCT_PB"],
+    )
+    bundle = router.route(fp)
+    stale_verdict = _FridayStockChartVerdict(
+        verdict_action="SHORT",
+        one_line_verdict_zh="1D宽熊通道配合L2反弹，契合顺势做空标准，直接入场主攻下行空间。",
+        chart_facts_zh="1D 处于宽熊通道，1H 在区间中部铁丝网区域测试均线受阻。",
+        brooks_breakdown=[
+            "日线宽熊通道内双边博弈明显，不可混淆为持续 Always-In-Short。",
+            "1H 末端形成铁丝网重叠结构，需严守红线等待突破。",
+        ],
+        setup_plan=_FridayStockSetupPlan(
+            setup_name="L2 Bear Flag",
+            entry_type="STOP",
+            entry_price=147.8,
+            entry_zone_low=147.6,
+            entry_zone_high=148.0,
+            stop_loss=150.5,
+            take_profit_1=143.0,
+            invalidation_condition_zh="1H 收盘站上 150.50",
+        ),
+        bull_trigger_zh="等强阳站上 152.00。",
+        bear_trigger_zh="等脱离铁丝网有效跌破 145.00。",
+        discipline_note_zh="铁丝网绝不强行追单。",
+        matched_rule_ids=["BPA-CTX-001"],
+        cited_cards=[
+            _CitedCardRef(card_id="CARD-46-01", source_pages="p.174-176"),
+            _CitedCardRef(card_id="CARD-99-99", source_pages="p.999"),
+        ],
+    )
+    assistant = FridayPAAssistant(
+        api_key="test-key",
+        knowledge_router=router,
+        validator=validator,
+        runner=_FakePARunner({_FridayStockChartVerdict: stale_verdict}),  # type: ignore[arg-type]
+        audit_log_path=audit_file,
+    )
+    res = asyncio.run(
+        assistant.analyze_stock_charts(
+            symbol="SPY",
+            run_id="run-downgrade-01",
+            snapshot_1d=snap,
+            snapshot_1h=snap,
+            stage1_status="BLOCKED_TRAP",
+            stage1_reason="Barbwire",
+            forbidden_directions=[],
+            chart_paths={"1h_drill": fake_png},
+            knowledge_bundle=bundle,
+        )
+    )
+    assert res.verdict_action == "WAIT"
+    assert res.validator_downgraded is True
+    assert "直接入场" not in res.html_card
+    assert "已强制降级为观望等待" in res.html_card
+    assert "CARD-" not in res.html_card
+
+    # Verify backend audit JSONL recorded rich traceability silently
+    lines = audit_file.read_text(encoding="utf-8").strip().splitlines()
+    assert len(lines) == 1
+    rec = json.loads(lines[0])
+    assert rec["proposed_action"] == "SHORT"
+    assert rec["verdict_action"] == "WAIT"
+    assert rec["validator_downgraded"] is True
+    assert "CARD-46-01" in rec["valid_cited_card_ids"]
+    assert "CARD-99-99" in rec["invalid_cited_card_ids"]
+    assert len(rec["routed_card_ids"]) >= 1
+
+
+

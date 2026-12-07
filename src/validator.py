@@ -36,6 +36,7 @@ class AlBrooksHardValidator:
         self,
         valid_rule_ids: set[str],
         min_swing_rr: float = 2.0,
+        min_with_trend_rr: float = 1.0,
         min_scalp_rr: float = 1.0,
         allow_scalp: bool = False,
         min_sl_atr: float = 0.30,
@@ -46,6 +47,7 @@ class AlBrooksHardValidator:
     ):
         self.valid_rule_ids = valid_rule_ids
         self.min_swing_rr = min_swing_rr
+        self.min_with_trend_rr = min_with_trend_rr
         self.min_scalp_rr = min_scalp_rr
         self.allow_scalp = allow_scalp
         self.min_sl_atr = min_sl_atr
@@ -53,6 +55,43 @@ class AlBrooksHardValidator:
         self.spike_max_sl_atr = spike_max_sl_atr
         self.max_entry_offset_atr = max_entry_offset_atr
         self.manifest_card_pages = manifest_card_pages or {}
+
+    @staticmethod
+    def _is_countertrend_or_reversal_setup(
+        setup: PurePASetup,
+        snapshot: BPAStructureSnapshot,
+    ) -> bool:
+        """Identify ~40% win-rate reversal / MTR / counter-HTF setups requiring >= 2.0R magnet space (CARD-21-01, CARD-22-02)."""
+        name_up = (setup.setup_name or "").upper()
+        reversal_tokens = (
+            "MTR",
+            "REVERSAL",
+            "反转",
+            "WEDGE TOP",
+            "WEDGE BOTTOM",
+            "楔形顶",
+            "楔形底",
+            "HEAD",
+            "头肩",
+            "DOUBLE TOP",
+            "DOUBLE BOTTOM",
+            "摸顶",
+            "抄底",
+        )
+        if any(tok in name_up for tok in reversal_tokens):
+            return True
+        if "BPA-ENT-004" in (setup.matched_rule_ids or []):
+            return True
+        htf_c = (
+            snapshot.htf_anchors.htf_1d_cycle
+            if snapshot.htf_anchors is not None
+            else snapshot.htf_market_cycle
+        )
+        if setup.direction == "LONG" and htf_c in ("SPIKE_BEAR", "TIGHT_BEAR_CHANNEL", "BROAD_BEAR_CHANNEL"):
+            return True
+        if setup.direction == "SHORT" and htf_c in ("SPIKE_BULL", "TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL"):
+            return True
+        return False
 
     def validate(
         self,
@@ -173,11 +212,17 @@ class AlBrooksHardValidator:
                     )
                 )
 
-        # [Rule 2] VAL-002 / BPA-EXT-002: Trader's Equation Net R:R after spread & fees
+        # [Rule 2] VAL-002 / BPA-EXT-002: Al Brooks Trader's Equation Net R:R after spread & fees
+        # - With-trend / TR-edge high-win-rate setups (~55-60%): net TP1 R:R >= min_with_trend_rr (1.0R, CARD-09-01/43-06)
+        # - Counter-trend / MTR reversal setups (~40%): TP1 >= 1.0R AND magnet space (TP1 or TP2) >= min_swing_rr (2.0R, CARD-21-01/22-02)
         risk = abs(entry - sl)
         reward = abs(tp1 - entry)
         friction = snapshot.spread_estimate + entry * (2.0 * snapshot.commission_bps / 10000.0)
         net_rr = (reward - friction) / risk if risk > 1e-12 else 0.0
+        net_rr_tp2: Optional[float] = None
+        if tp2 is not None and risk > 1e-12:
+            reward2 = abs(tp2 - entry)
+            net_rr_tp2 = (reward2 - friction) / risk
 
         if setup.trade_style == "SCALP" and not self.allow_scalp:
             issues.append(
@@ -188,16 +233,38 @@ class AlBrooksHardValidator:
                     saw="SCALP",
                 )
             )
-        min_rr = self.min_scalp_rr if (setup.trade_style == "SCALP" and self.allow_scalp) else self.min_swing_rr
-        if net_rr + 1e-9 < min_rr:
+
+        floor_rr = (
+            self.min_scalp_rr
+            if (setup.trade_style == "SCALP" and self.allow_scalp)
+            else self.min_with_trend_rr
+        )
+        is_reversal_or_ct = self._is_countertrend_or_reversal_setup(setup, snapshot)
+
+        if net_rr + 1e-9 < floor_rr:
             issues.append(
                 ValidationIssue(
                     rule_id="BPA-EXT-002",
                     location="take_profit_1",
-                    expected=f"net R:R >= {min_rr:.2f} (after spread/fees)",
+                    expected=f"net R:R >= {floor_rr:.2f} (Trader's Equation floor after spread/fees)",
                     saw=f"net R:R = {net_rr:.3f} (Entry={entry}, SL={sl}, TP1={tp1})",
                 )
             )
+        elif is_reversal_or_ct:
+            best_rr = max(net_rr, net_rr_tp2) if net_rr_tp2 is not None else net_rr
+            if best_rr + 1e-9 < self.min_swing_rr:
+                tp2_note = f", TP2={tp2} ({net_rr_tp2:.2f}R)" if net_rr_tp2 is not None else ""
+                issues.append(
+                    ValidationIssue(
+                        rule_id="BPA-EXT-002",
+                        location="take_profit_1",
+                        expected=(
+                            f"Counter-trend/MTR reversal (~40% win rate) requires magnet target >= "
+                            f"{self.min_swing_rr:.2f}R (CARD-21-01/22-02)"
+                        ),
+                        saw=f"max net R:R = {best_rr:.3f} (Entry={entry}, SL={sl}, TP1={tp1}{tp2_note})",
+                    )
+                )
 
         # [Rule 3] VAL-003 / BPA-EXT-001: Structural invalidation width within ATR bounds
         effective_max_sl_atr = (

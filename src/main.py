@@ -330,6 +330,7 @@ class TradingBotApplication:
         self.validator = AlBrooksHardValidator(
             valid_rule_ids=valid_rule_ids,
             min_swing_rr=rg.min_swing_net_rr,
+            min_with_trend_rr=rg.min_with_trend_net_rr,
             allow_scalp=rg.allow_scalp,
             min_sl_atr=rg.min_sl_atr,
             max_sl_atr=rg.max_sl_atr,

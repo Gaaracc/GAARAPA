@@ -1643,14 +1643,61 @@ def compute_p1_enhanced_flags_and_mms(
     return flags, mms
 
 
-def _infer_always_in(channel: ChannelFit, df: pd.DataFrame, ema20: pd.Series) -> AlwaysInBias:
+def _has_local_always_in_thrust(
+    df: pd.DataFrame,
+    ema20: pd.Series,
+    direction: Literal["BULL", "BEAR"],
+    recent_bars: Optional[list[BarMicroDetail]] = None,
+) -> bool:
+    """CARD-11-04 / CARD-13-01 / CARD-46-05: In a Broad Channel or TR, require 3 consecutive strong trend bars on the trend side of EMA20 for local Always-In."""
+    if len(df) < 3:
+        return False
+    last_close = float(df["close"].iloc[-1])
+    last_ema = float(ema20.iloc[-1])
+    if direction == "BULL" and last_close < last_ema:
+        return False
+    if direction == "BEAR" and last_close > last_ema:
+        return False
+
+    if recent_bars and len(recent_bars) >= 3:
+        last3 = recent_bars[-3:]
+        if direction == "BULL":
+            return all(b.is_bull and b.body_ratio >= 0.55 and b.close_pos >= 0.70 for b in last3)
+        return all((not b.is_bull) and b.body_ratio >= 0.55 and b.close_pos <= 0.30 for b in last3)
+
+    tail = df.iloc[-3:]
+    for _, row in tail.iterrows():
+        hi, lo, op, cl = float(row["high"]), float(row["low"]), float(row["open"]), float(row["close"])
+        rng = max(hi - lo, 1e-9)
+        body_ratio = abs(cl - op) / rng
+        close_pos = (cl - lo) / rng
+        if direction == "BULL":
+            if not (cl > op and body_ratio >= 0.55 and close_pos >= 0.70):
+                return False
+        else:
+            if not (cl < op and body_ratio >= 0.55 and close_pos <= 0.30):
+                return False
+    return True
+
+
+def _infer_always_in(
+    channel: ChannelFit,
+    df: pd.DataFrame,
+    ema20: pd.Series,
+    recent_bars: Optional[list[BarMicroDetail]] = None,
+) -> AlwaysInBias:
     if channel.classification in ("SPIKE_BULL", "TIGHT_BULL_CHANNEL"):
         return "ALWAYS_IN_LONG"
     if channel.classification in ("SPIKE_BEAR", "TIGHT_BEAR_CHANNEL"):
         return "ALWAYS_IN_SHORT"
-    if channel.classification == "BROAD_BULL_CHANNEL" and float(df["close"].iloc[-1]) >= float(ema20.iloc[-1]):
+    if channel.classification == "BROAD_BULL_CHANNEL":
+        return "ALWAYS_IN_LONG" if _has_local_always_in_thrust(df, ema20, "BULL", recent_bars) else "NEUTRAL"
+    if channel.classification == "BROAD_BEAR_CHANNEL":
+        return "ALWAYS_IN_SHORT" if _has_local_always_in_thrust(df, ema20, "BEAR", recent_bars) else "NEUTRAL"
+    # Trading Range: only genuine 3-bar give-up thrust qualifies as local Always-In
+    if _has_local_always_in_thrust(df, ema20, "BULL", recent_bars):
         return "ALWAYS_IN_LONG"
-    if channel.classification == "BROAD_BEAR_CHANNEL" and float(df["close"].iloc[-1]) <= float(ema20.iloc[-1]):
+    if _has_local_always_in_thrust(df, ema20, "BEAR", recent_bars):
         return "ALWAYS_IN_SHORT"
     return "NEUTRAL"
 
