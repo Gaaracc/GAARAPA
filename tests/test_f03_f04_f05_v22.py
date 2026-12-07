@@ -399,12 +399,22 @@ def test_tc_f05_all_new_hard_rules_and_clean_room_firewall() -> None:
     assert not v_bad_card.passed
     assert any(i.rule_id == "VAL-005" and i.location == "cited_cards" for i in v_bad_card.issues)
 
-    # TC-F05-B01: Net R:R boundary 1.99 vs 2.01 (zero commission for exact math)
+    # TC-F05-B01: Trader's Equation exact Net R:R boundaries (zero commission for exact math)
+    # With-trend H2 Bull Flag: 0.99R fails (< 1.0R floor), 1.01R passes (>= 1.0R)
     zero_fee_snap = clean_snap.model_copy(update={"commission_bps": 0.0, "spread_estimate": 0.0})
-    rr_fail = good_setup.model_copy(update={"take_profit_1": round(px + 1.99 * risk, 6)})
-    rr_ok = good_setup.model_copy(update={"take_profit_1": round(px + 2.01 * risk, 6)})
-    assert not validator.validate(rr_fail, zero_fee_snap, knowledge_bundle=bundle).passed
-    assert validator.validate(rr_ok, zero_fee_snap, knowledge_bundle=bundle).passed
+    wt_rr_fail = good_setup.model_copy(update={"take_profit_1": round(px + 0.99 * risk, 6)})
+    wt_rr_ok = good_setup.model_copy(update={"take_profit_1": round(px + 1.01 * risk, 6)})
+    assert not validator.validate(wt_rr_fail, zero_fee_snap, knowledge_bundle=bundle).passed
+    assert validator.validate(wt_rr_ok, zero_fee_snap, knowledge_bundle=bundle).passed
+    # Counter-trend / MTR reversal (~40% win rate): 1.99R fails, 2.01R passes
+    mtr_rr_fail = good_setup.model_copy(
+        update={"setup_name": "Major Trend Reversal (MTR)", "take_profit_1": round(px + 1.99 * risk, 6)}
+    )
+    mtr_rr_ok = good_setup.model_copy(
+        update={"setup_name": "Major Trend Reversal (MTR)", "take_profit_1": round(px + 2.01 * risk, 6)}
+    )
+    assert not validator.validate(mtr_rr_fail, zero_fee_snap, knowledge_bundle=bundle).passed
+    assert validator.validate(mtr_rr_ok, zero_fee_snap, knowledge_bundle=bundle).passed
 
     # TC-F05-B02: SPIKE_BULL allows 4.9 ATR stop (<=5.5), BROAD_BULL_CHANNEL rejects 4.0 ATR (>3.8)
     wide_sl_49 = round(px - 4.9 * atr, 4)

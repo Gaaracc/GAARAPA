@@ -47,11 +47,32 @@ CYCLE_DEFAULT_CARDS: dict[str, list[str]] = {
 CYCLE_FALLBACK_TRAPS: dict[str, list[str]] = {
     "SPIKE_BULL": ["CARD-15-02", "CARD-29-01", "CARD-08-04"],
     "SPIKE_BEAR": ["CARD-15-02", "CARD-29-01", "CARD-08-04"],
-    "TIGHT_BULL_CHANNEL": ["CARD-14-03", "CARD-43-04", "CARD-08-04"],
+    "TIGHT_BULL_CHANNEL": ["CARD-43-08", "CARD-14-03", "CARD-08-04"],
     "TIGHT_BEAR_CHANNEL": ["CARD-14-03", "CARD-16-05", "CARD-08-04"],
     "BROAD_BULL_CHANNEL": ["CARD-16-05", "CARD-09-03", "CARD-08-04"],
-    "BROAD_BEAR_CHANNEL": ["CARD-46-03", "CARD-46-06", "CARD-08-04"],
-    "TRADING_RANGE": ["CARD-47-03", "CARD-26-03", "CARD-08-04"],
+    "BROAD_BEAR_CHANNEL": ["CARD-46-09", "CARD-46-06", "CARD-08-04"],
+    "TRADING_RANGE": ["CARD-47-04", "CARD-47-03", "CARD-08-04"],
+}
+
+# Deterministic 0-Token alias bridge from bpa_engine emitted flags -> manifest.yaml trigger flags
+FLAG_ALIAS_EXPANSIONS: dict[str, tuple[str, ...]] = {
+    "NEAR_50PCT_PB": ("PB_50_PCT", "PB_50PCT_PLUS_EMA20_REJECT", "FIFTY_PCT_ONE_THIRD_SHORT"),
+    "PB_50_PCT": ("NEAR_50PCT_PB", "PB_50PCT_PLUS_EMA20_REJECT"),
+    "PB_OVER_66PCT": ("PB_TWO_THIRDS", "DEEP_PB_OVER_50PCT"),
+    "TTR_LOW_SPACE": ("TTR_HEIGHT_2_3X_AVG_BAR", "TTR_HEIGHT_2_3X_MIN_SCALP", "PROFIT_UNIT_MISMATCH"),
+    "BARBWIRE": ("TTR_HEIGHT_2_3X_AVG_BAR", "PRE_ENTRY_TRAP_CHECK"),
+    "ALWAYS_IN_3BARS": ("ALWAYS_IN_LONG", "ALWAYS_IN_SHORT", "GIVE_UP_BAR"),
+    "GIVE_UP_3BAR": ("GIVE_UP_BAR", "NO_PULLBACK_SPIKE"),
+    "EMA20_MAG_20BAR": ("FIRST_EMA_BREAK_EMA_GAP", "AWAY_FROM_EMA_20_FIRST_TOUCH_FAIL", "TREND_GE_20_BARS_FF"),
+    "CLIMAX_EXHAUSTION_RISK": ("LATE_TREND_BIG_BULL_CLIMAX", "LATE_20BAR_EXHAUSTION_CHASE", "EXHAUSTION_GAP_ALERT"),
+    "CHANNEL_20BAR_CLIMAX": ("LATE_20BAR_EXHAUSTION_CHASE", "TREND_GE_20_BARS_FF"),
+    "BO_PB_GAP_OPEN": ("GAPS_STAY_OPEN_NO_OVERLAP", "OPEN_GAP_TREND"),
+    "OPEN_GAP_EXTENDED": ("OVEREXTENDED_OPEN_GAP", "GAP_REVERSAL"),
+    "STAIRS_PATTERN": ("STAIRS_PB_EXCEEDS_BO_POINT", "BROAD_CHANNEL_90PCT_IN_TR"),
+    "CHANNEL_OVERSHOOT_VACUUM": ("CHANNEL_BO_75PCT_FAIL_5BARS", "BROAD_CHANNEL_75PCT_EDGE_BO_FAIL"),
+    "FIRST_MC_BREAK": ("PULLBACK_1_TO_3_BARS", "PRE_ENTRY_TRAP_CHECK"),
+    "TR_MID_ZONE": ("TR_TOP_BOTTOM_ONE_THIRD", "TR_80PCT_BO_FAIL"),
+    "TR_EXTREME_ZONE": ("NEAR_TR_EXTREME", "TR_TOP_BOTTOM_ONE_THIRD", "BLSHS_MODE"),
 }
 
 # Stage-2 dual-category keyword heuristics (HTF anchor bridge vs micro trigger)
@@ -230,16 +251,24 @@ class KnowledgeRouter:
     def _score_card(self, c: _CardMeta, fp: ContextFingerprint) -> tuple[int, list[str]]:
         """F04-P03: Exact 0-Token weighted relevance score."""
         p_in = {p.upper() for p in fp.candidate_patterns}
-        f_in = {f.upper() for f in fp.active_flags}
-        # Normalize common alias flags between bpa_engine and manifest
-        if "NEAR_50PCT_PB" in f_in:
-            f_in.add("PB_50_PCT")
-        if "PB_50_PCT" in f_in:
-            f_in.add("NEAR_50PCT_PB")
+        f_raw = {f.upper() for f in fp.active_flags}
+        f_in = set(f_raw)
+        # Expand canonical alias flags between bpa_engine and manifest.yaml
+        for flag in f_raw:
+            aliases = FLAG_ALIAS_EXPANSIONS.get(flag)
+            if aliases:
+                f_in.update(aliases)
+        if "TTR_LOW_SPACE" in f_raw:
+            p_in.add("TIGHT_TRADING_RANGE")
+        if "BARBWIRE" in f_raw:
+            p_in.add("BARBWIRE_PAUSE")
 
         p_match = sorted(p_in & set(c.trigger_patterns))
         f_match = sorted(f_in & set(c.trigger_flags))
-        m_in_hit = 1 if fp.market_cycle in c.trigger_cycles else 0
+        effective_cycles = {fp.market_cycle}
+        if "TTR_LOW_SPACE" in f_raw or "BARBWIRE" in f_raw:
+            effective_cycles.add("TIGHT_TRADING_RANGE")
+        m_in_hit = 1 if bool(effective_cycles & set(c.trigger_cycles)) else 0
         m_htf_hit = 1 if (fp.htf_market_cycle and fp.htf_market_cycle in c.trigger_cycles) else 0
 
         b_watch = 0

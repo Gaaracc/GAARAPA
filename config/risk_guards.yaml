@@ -1,5 +1,8 @@
-# V2.2.1 全局风控与 Al Brooks 硬校验阈值配置（DD-F10 §3.2）
+# V2.2.1 全局风控与 Al Brooks 交易者方程校验阈值配置（DD-F10 §3.2）
+# - min_with_trend_net_rr: 顺势高胜率结构 (H2/L2/50% PB/BLSHS) 最低净空间 (CARD-09-01/43-06)
+# - min_swing_net_rr: 逆势低胜率反转 (MTR/楔形反转, ~40%胜率) 最低磁体目标空间 (CARD-21-01/22-02)
 
+min_with_trend_net_rr: 1.0
 min_swing_net_rr: 2.0
 allow_scalp: false
 min_sl_atr: 0.3

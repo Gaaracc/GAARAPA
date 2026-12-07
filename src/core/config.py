@@ -218,6 +218,7 @@ class TelegramChannelsConfig(BaseModel):
 class RiskGuardsConfig(BaseModel):
     """Hard bounds strictly matching DD-F10 §3.2."""
 
+    min_with_trend_net_rr: float = Field(default=1.0, ge=0.8, le=3.0)
     min_swing_net_rr: float = Field(default=2.0, ge=1.5)
     allow_scalp: bool = False
     min_sl_atr: float = Field(default=0.3, ge=0.1, le=6.0)

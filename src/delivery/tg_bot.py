@@ -14,7 +14,7 @@ from typing import Awaitable, Callable, Optional
 
 from src.delivery.callbacks import AdminAuthGuard, CallbackRouter
 from src.delivery.commands import AdminCommandRouter
-from src.delivery.formatter import FormattedTelegramMessage, InlineButtonSpec
+from src.delivery.formatter import FormattedTelegramMessage, InlineButtonSpec, truncate_html_safe
 from src.delivery.outbox_dispatcher import (
     AmbiguousDeliveryTimeoutError,
     DefiniteNotSentError,
@@ -153,7 +153,7 @@ def build_telegram_application(
             with open(res.photo_path, "rb") as fh:
                 await update.message.reply_photo(
                     photo=fh,
-                    caption=res.text_html[:950] if res.text_html else None,
+                    caption=truncate_html_safe(res.text_html, 950) if res.text_html else None,
                     parse_mode=ParseMode.HTML,
                     reply_markup=_to_ptb_markup(res.buttons or []),
                 )
@@ -162,7 +162,7 @@ def build_telegram_application(
                 await update.message.reply_document(
                     document=fh,
                     filename=res.document_filename or Path(res.document_path).name,
-                    caption=res.text_html[:950] if res.text_html else None,
+                    caption=truncate_html_safe(res.text_html, 950) if res.text_html else None,
                     parse_mode=ParseMode.HTML,
                     reply_markup=_to_ptb_markup(res.buttons or []),
                 )
@@ -225,7 +225,7 @@ def build_telegram_application(
             from telegram import InputMediaPhoto
 
             markup = _to_ptb_markup(res.locked_buttons or [])
-            cap = res.followup_html[:950] if res.followup_html else None
+            cap = truncate_html_safe(res.followup_html, 950) if res.followup_html else None
             if res.edit_media_photo:
                 try:
                     with open(res.photo_path, "rb") as fh:
@@ -250,7 +250,7 @@ def build_telegram_application(
                     chat_id=update.effective_chat.id,
                     document=fh,
                     filename=res.document_filename or Path(res.document_path).name,
-                    caption=res.followup_html[:950] if res.followup_html else None,
+                    caption=truncate_html_safe(res.followup_html, 950) if res.followup_html else None,
                     parse_mode=ParseMode.HTML,
                 )
         elif res.followup_html:
@@ -303,7 +303,7 @@ def build_telegram_application(
                 with open(res.photo_path, "rb") as fh:
                     await update.message.reply_photo(
                         photo=fh,
-                        caption=res.text_html[:950] if res.text_html else None,
+                        caption=truncate_html_safe(res.text_html, 950) if res.text_html else None,
                         parse_mode=ParseMode.HTML,
                         reply_markup=_to_ptb_markup(res.buttons or []),
                     )
@@ -312,7 +312,7 @@ def build_telegram_application(
                     await update.message.reply_document(
                         document=fh,
                         filename=res.document_filename or Path(res.document_path).name,
-                        caption=res.text_html[:950] if res.text_html else None,
+                        caption=truncate_html_safe(res.text_html, 950) if res.text_html else None,
                         parse_mode=ParseMode.HTML,
                         reply_markup=_to_ptb_markup(res.buttons or []),
                     )

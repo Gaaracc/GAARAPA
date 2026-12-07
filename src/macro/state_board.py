@@ -71,7 +71,7 @@ def synthesize_us_equity_board_deterministic(
             board_scope="us_equity",
             snapshot_version=(prev_board.snapshot_version + 1) if prev_board else 1,
             net_bias=net_bias,
-            dominant_narrative=narrative[:280],
+            dominant_narrative=smart_summarize_sentence(narrative, 275),
             key_drivers=[],
             sector_bias={},
             active_event_ids=[],
