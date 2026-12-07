@@ -143,6 +143,7 @@ class MarketDataRouter:
         force_full_backfill: bool = False,
         run_cross_check: bool = False,
         emit_event: bool = True,
+        emit_only_if_new: bool = False,
     ) -> SymbolSyncResult:
         """Sync one symbol/timeframe to local Parquet + PG16 TBL-06 with split-jump & cross-check guards."""
         now_utc = self.clock.now_utc()
@@ -265,7 +266,17 @@ class MarketDataRouter:
         )
         await self._upsert_instrument_state(symbol, timeframe, latest_close, "HEALTHY")
 
-        if emit_event and self.event_bus is not None and latest_close is not None and not merged.empty:
+        should_emit = emit_event and self.event_bus is not None and latest_close is not None and not merged.empty
+        if should_emit and emit_only_if_new:
+            max_age = timedelta(hours=18) if timeframe == "1H" else timedelta(hours=36)
+            should_emit = (
+                timeframe in ("1H", "1D")
+                and added > 0
+                and not is_cold
+                and (now_utc - latest_close) <= max_age
+            )
+
+        if should_emit and self.event_bus is not None and latest_close is not None:
             self.event_bus.publish(
                 CandleClosedEvent(
                     occurred_at_utc=now_utc,

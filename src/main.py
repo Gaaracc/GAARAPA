@@ -30,6 +30,7 @@ from src.agents.macro_reviewer import (
     DeterministicMacroReviewerBackend,
     MacroFusionService,
     MacroReviewerBackend,
+    find_active_veto_risk_window,
 )
 from src.agents.models import BenchmarkMarketContext
 from src.agents.store import FusionRepository, PostgreSQLFusionRepository
@@ -1133,6 +1134,7 @@ class TradingBotApplication:
         symbols: list[str],
         timeframes: tuple[str, ...] = ("1D", "1H"),
         emit_event: bool = False,
+        emit_only_if_new: bool = False,
     ) -> int:
         """Concurrently catch up only stale `(symbol, tf)` Parquet files without blocking fresh data."""
         if self.config.env.app_env == "test":
@@ -1147,6 +1149,7 @@ class TradingBotApplication:
         ]
         if not stale_pairs:
             return 0
+        bench_set = {b.upper() for b in self.config.watchlist.benchmarks}
         async with self._market_sync_lock:
             now_utc = self.clock.now_utc()
             stale_pairs = [
@@ -1156,17 +1159,26 @@ class TradingBotApplication:
             ]
             if not stale_pairs:
                 return 0
-            results = await asyncio.gather(
-                *[
-                    self.market_router.sync_symbol_timeframe(
-                        s,
-                        tf,  # type: ignore[arg-type]
-                        emit_event=emit_event,
-                    )
-                    for s, tf in stale_pairs
-                ],
-                return_exceptions=True,
-            )
+            # Sync benchmark symbols first so SPY/QQQ/^VIX context is up-to-date before stock scan events fire
+            bench_pairs = [(s, tf) for s, tf in stale_pairs if s in bench_set]
+            stock_pairs = [(s, tf) for s, tf in stale_pairs if s not in bench_set]
+            results: list[Any] = []
+            for batch in (bench_pairs, stock_pairs):
+                if not batch:
+                    continue
+                batch_res = await asyncio.gather(
+                    *[
+                        self.market_router.sync_symbol_timeframe(
+                            s,
+                            tf,  # type: ignore[arg-type]
+                            emit_event=emit_event,
+                            emit_only_if_new=emit_only_if_new,
+                        )
+                        for s, tf in batch
+                    ],
+                    return_exceptions=True,
+                )
+                results.extend(batch_res)
             ok_cnt = sum(1 for r in results if not isinstance(r, Exception) and getattr(r, "success", False))
             if ok_cnt > 0:
                 logger.info(
@@ -1384,7 +1396,10 @@ class TradingBotApplication:
         )
         # Startup catch-up so overnight restarts/sleep never leave Parquet stuck on old trading sessions
         if self.config.env.app_env != "test":
-            await self._sync_stale_market_data(all_syms, timeframes=("1D", "1H", "1W"), emit_event=False)
+            await self._sync_stale_market_data(all_syms, timeframes=("1W",), emit_event=False)
+            await self._sync_stale_market_data(
+                all_syms, timeframes=("1D", "1H"), emit_event=True, emit_only_if_new=True
+            )
         last_catchup_mono = asyncio.get_running_loop().time()
 
         while not stop_event.is_set():
@@ -1392,11 +1407,13 @@ class TradingBotApplication:
             now_et = now_utc.astimezone(NY_TZ)
             today_et = now_et.date()
 
-            # Periodic 5-minute safety-net catch-up for any missed 1H/1D bar closes
+            # Periodic 5-minute safety-net catch-up for any delayed or missed 1H/1D bar closes
             now_mono = asyncio.get_running_loop().time()
             if self.config.env.app_env != "test" and (now_mono - last_catchup_mono) >= 300.0:
                 last_catchup_mono = now_mono
-                await self._sync_stale_market_data(all_syms, timeframes=("1D", "1H"), emit_event=False)
+                await self._sync_stale_market_data(
+                    all_syms, timeframes=("1D", "1H"), emit_event=True, emit_only_if_new=True
+                )
 
             if is_trading_day(today_et):
                 # 08:00 ET Earnings Calendar refresh
@@ -1477,6 +1494,64 @@ class TradingBotApplication:
             ),
             now_utc=now_utc,
         )
+
+    async def _enqueue_auto_conditional_card(
+        self,
+        *,
+        symbol: str,
+        run_id: str,
+        pa_res: Any,
+        chart_paths: Optional[dict[str, str]] = None,
+    ) -> Optional[int]:
+        """Push automated CONDITIONAL (条件埋伏·待触发) alerts with VAL-009 & daily dedup guards."""
+        now_utc = self.clock.now_utc()
+        # Respect VAL-009 macro release blackout window ([-30m, +15m]) just like Node-C P1
+        try:
+            upcoming = await self.macro_repo.list_upcoming_risk_windows(
+                now_utc=now_utc,
+                horizon_hours=1,
+                board_scope="us_equity",
+            )
+            active_veto = find_active_veto_risk_window(upcoming, now_utc)
+            if active_veto is not None:
+                logger.info(
+                    "Suppressing automated CONDITIONAL alert for %s during VAL-009 window (%s)",
+                    symbol,
+                    active_veto.event_name,
+                    extra={"service": "f03_f05_worker", "run_id": run_id},
+                )
+                return None
+        except Exception as exc:
+            logger.debug("Ignoring VAL-009 check error on auto conditional alert: %s", exc)
+
+        cdir = str(getattr(pa_res, "conditional_direction", None) or "SETUP").upper()
+        trade_date_et = now_utc.astimezone(NY_TZ).date().isoformat()
+        # Persistent TBL-15 UNIQUE(dedup_key): at most 1 automatic CONDITIONAL push per (symbol, direction, US trading day)
+        dedup_key = f"cond:{symbol.upper()}:{cdir}:{trade_date_et}"
+        oid = await self.trading_repo.enqueue_outbox(
+            OutboxItem(
+                dedup_key=dedup_key,
+                channel_priority="P3",
+                delivery_semantics="AT_MOST_ONCE",
+                severity="INFO",
+                payload={
+                    "kind": "raw_html_card",
+                    "html": pa_res.html_card,
+                    "chart_paths": chart_paths or {},
+                    "disable_notification": False,
+                },
+                next_retry_at_utc=now_utc,
+            ),
+            now_utc=now_utc,
+        )
+        if oid is None:
+            logger.info(
+                "Dedup-suppressed repeat automated CONDITIONAL alert for %s (%s)",
+                symbol,
+                dedup_key,
+                extra={"service": "f03_f05_worker", "run_id": run_id},
+            )
+        return oid
 
     async def process_symbol_scan_and_pa(
         self,
@@ -1766,6 +1841,13 @@ class TradingBotApplication:
                     tag=f"pa:{s2.run_id}",
                     chart_paths=s2.chart_paths,
                     silent=False,
+                )
+            elif pa_res.verdict_action == "CONDITIONAL":
+                await self._enqueue_auto_conditional_card(
+                    symbol=sym,
+                    run_id=s2.run_id,
+                    pa_res=pa_res,
+                    chart_paths=s2.chart_paths,
                 )
             return None
 

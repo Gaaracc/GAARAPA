@@ -384,6 +384,8 @@ class StockPAAnalysisResult:
     frozen_setup: Optional[FrozenPurePASetup] = None
     computed_net_rr: Optional[float] = None
     attempts_log: list[dict[str, Any]] = field(default_factory=list)
+    conditional_direction: Optional[Literal["LONG", "SHORT"]] = None
+    conditional_trigger_price: Optional[float] = None
 
 
 # ---------------------------------------------------------------------------
@@ -1115,6 +1117,17 @@ class FridayPAAssistant:
             cited_cards=cited,
         )
 
+        cond_dir = (
+            verdict_obj.conditional_plan.direction
+            if final_action == "CONDITIONAL" and verdict_obj.conditional_plan is not None
+            else None
+        )
+        cond_trigger = (
+            float(verdict_obj.conditional_plan.trigger_price)
+            if final_action == "CONDITIONAL" and verdict_obj.conditional_plan is not None
+            else None
+        )
+
         return StockPAAnalysisResult(
             symbol=symbol,
             verdict_action=final_action,
@@ -1128,6 +1141,8 @@ class FridayPAAssistant:
             frozen_setup=frozen_setup,
             computed_net_rr=computed_rr,
             attempts_log=attempts_log,
+            conditional_direction=cond_dir,
+            conditional_trigger_price=cond_trigger,
         )
 
     def _render_stock_card_html(
