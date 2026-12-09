@@ -19,6 +19,23 @@ from src.market.models import CrossCheckResult, EarningsItem, MarketDataError, T
 logger = logging.getLogger(__name__)
 UTC = timezone.utc
 
+# Canonical CME E-mini index futures mapping to free Yahoo Finance continuous contracts
+FUTURES_YFINANCE_MAP: dict[str, str] = {
+    "ES": "ES=F",
+    "NQ": "NQ=F",
+}
+
+
+def is_futures_symbol(symbol: str) -> bool:
+    """Return True if `symbol` is a supported CME index futures ticker (ES / NQ)."""
+    return symbol.strip().upper() in FUTURES_YFINANCE_MAP
+
+
+def resolve_yfinance_symbol(symbol: str) -> str:
+    """Translate logical futures ticker (ES/NQ) to Yahoo Finance continuous contract (ES=F/NQ=F)."""
+    up = symbol.strip().upper()
+    return FUTURES_YFINANCE_MAP.get(up, symbol)
+
 
 class MarketDataProvider(ABC):
     """Unified read-only OHLCV provider contract."""
@@ -51,11 +68,12 @@ class EarningsProvider(ABC):
         return None
 
 
-def _is_rth_bar_open_et(bar_open_utc: datetime) -> bool:
-    """Keep strictly regular trading hours (09:30 <= t < close_et) for 1H bars."""
+def _is_rth_bar_open_et(bar_open_utc: datetime, *, is_futures: bool = False) -> bool:
+    """Keep strictly regular trading hours for 1H bars (futures 60m bars align to 09:00 ET)."""
     et = bar_open_utc.astimezone(NY_TZ)
     close_t = time(13, 0) if is_half_day(et.date()) else time(16, 0)
-    return time(9, 30) <= et.time() < close_t
+    open_t = time(9, 0) if is_futures else time(9, 30)
+    return open_t <= et.time() < close_t
 
 
 class AlpacaEquityProvider(MarketDataProvider):
@@ -159,8 +177,8 @@ class AlpacaEquityProvider(MarketDataProvider):
         start_utc: datetime,
         end_utc: datetime,
     ) -> pd.DataFrame:
-        if symbol.startswith("^"):
-            raise MarketDataError("ERR-F02-001", f"Alpaca stocks endpoint does not serve index {symbol}")
+        if symbol.startswith("^") or is_futures_symbol(symbol):
+            raise MarketDataError("ERR-F02-001", f"Alpaca stocks endpoint does not serve index/futures {symbol}")
 
         if start_utc.tzinfo is None:
             start_utc = start_utc.replace(tzinfo=UTC)
@@ -254,8 +272,8 @@ class PolygonEquityProvider(MarketDataProvider):
         start_utc: datetime,
         end_utc: datetime,
     ) -> pd.DataFrame:
-        if symbol.startswith("^"):
-            raise MarketDataError("ERR-F02-001", f"Polygon stocks agg skips index {symbol}")
+        if symbol.startswith("^") or is_futures_symbol(symbol):
+            raise MarketDataError("ERR-F02-001", f"Polygon stocks agg skips index/futures {symbol}")
         mult, span = self._TF_MAP[timeframe]
         from_str = start_utc.strftime("%Y-%m-%d")
         to_str = end_utc.strftime("%Y-%m-%d")
@@ -289,7 +307,7 @@ class PolygonEquityProvider(MarketDataProvider):
 
 
 class YFinanceEquityProvider(MarketDataProvider):
-    """Fallback OHLCV provider & dedicated `^VIX` index / cross-check secondary source."""
+    """Fallback OHLCV provider & dedicated `^VIX` index / CME futures (`ES=F`, `NQ=F`) source."""
 
     name = "yfinance"
     _TF_MAP: dict[TimeframeV22, str] = {
@@ -317,13 +335,15 @@ class YFinanceEquityProvider(MarketDataProvider):
         import yfinance as yf
 
         interval = self._TF_MAP[timeframe]
+        is_fut = is_futures_symbol(symbol)
+        yf_sym = resolve_yfinance_symbol(symbol)
         # yfinance 60m hard limit is ~730 days
         if timeframe == "1H":
             min_start = datetime.now(UTC) - timedelta(days=700)
             if start_utc < min_start:
                 start_utc = min_start
 
-        ticker = yf.Ticker(symbol)
+        ticker = yf.Ticker(yf_sym)
         raw = ticker.history(
             start=start_utc.strftime("%Y-%m-%d"),
             end=(end_utc + timedelta(days=1)).strftime("%Y-%m-%d"),
@@ -346,7 +366,7 @@ class YFinanceEquityProvider(MarketDataProvider):
             else:
                 ts_val = ts_val.tz_convert(UTC)
             py_ts = ts_val.to_pydatetime()
-            if timeframe == "1H" and not _is_rth_bar_open_et(py_ts):
+            if timeframe == "1H" and not _is_rth_bar_open_et(py_ts, is_futures=is_fut):
                 continue
             rows.append(
                 {

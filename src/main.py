@@ -388,7 +388,7 @@ class TradingBotApplication:
         )
 
         # F08 Post-Entry 0-Token Structural Invalidation Monitor
-        etf_set = {w.symbol for w in config.watchlist.watchlist if w.is_etf} | {"SPY", "QQQ", "SMH"}
+        etf_set = {w.symbol for w in config.watchlist.watchlist if w.is_etf} | {"SPY", "QQQ", "SMH", "ES", "NQ"}
         sector_map = {w.symbol: w.sector for w in config.watchlist.watchlist}
         self.invalidation_monitor = PostEntryInvalidationMonitor(
             repo=self.position_repo,
@@ -1579,7 +1579,7 @@ class TradingBotApplication:
                         f"⚠️ <b>未找到 {escape_html(sym)} 的本地历史行情</b>\n"
                         "━━━━━━━━━━━━━━━━━━\n"
                         f"• 当前自选池支持直接分析：\n<code>{escape_html(wl)}</code>\n"
-                        "• 常用别名已支持：<code>Amazon→AMZN</code>、<code>NQ→QQQ</code>、<code>ES→SPY</code>\n"
+                        "• 常用别名已支持：<code>Amazon→AMZN</code>、<code>SP500→ES</code>、<code>NASDAQ→NQ</code>\n"
                         "• 如需新加标的，可发送 <code>/watchlist add 代码</code> 并同步行情。"
                     ),
                     tag=f"nodata:{sym}",
@@ -1594,7 +1594,7 @@ class TradingBotApplication:
             df_vix_1d=self.parquet_store.load("^VIX", "1D"),
         )
         wl_item = next((w for w in self.config.watchlist.watchlist if w.symbol == sym), None)
-        is_etf = wl_item.is_etf if wl_item else (sym in ("SPY", "QQQ", "SMH"))
+        is_etf = wl_item.is_etf if wl_item else (sym in ("SPY", "QQQ", "SMH", "ES", "NQ"))
 
         s1 = evaluate_stage1(
             symbol=sym,
@@ -1948,10 +1948,26 @@ class TradingBotApplication:
                             ev.symbol, "MANUAL_CMD", force_stage2=ev.force_stage2
                         )
                     elif isinstance(ev, HighImpactMacroEvent):
-                        targets = ev.affected_symbols or [
+                        enabled_syms = {w.symbol.upper() for w in self.config.watchlist.watchlist if w.enabled}
+                        raw_targets = ev.affected_symbols or [
                             w.symbol for w in self.config.watchlist.watchlist if w.enabled
                         ][:5]
+                        index_bridge = {"SPY": "ES", "QQQ": "NQ"}
+                        targets = list(
+                            dict.fromkeys(
+                                (
+                                    index_bridge[s.upper()]
+                                    if s.upper() in index_bridge
+                                    and s.upper() not in enabled_syms
+                                    and index_bridge[s.upper()] in enabled_syms
+                                    else s.upper()
+                                )
+                                for s in raw_targets
+                            )
+                        )
                         for sym in targets:
+                            if sym not in enabled_syms:
+                                continue
                             try:
                                 await self.process_symbol_scan_and_pa(sym, "MACRO_SURGE")
                             except Exception as sym_exc:
@@ -1963,7 +1979,8 @@ class TradingBotApplication:
                                 )
                     elif isinstance(ev, CandleClosedEvent) and ev.timeframe in ("1H", "1D"):
                         trig = "SCHEDULE_1D" if ev.timeframe == "1D" else "SCHEDULE_1H"
-                        if not ev.symbol.startswith("^"):
+                        enabled_syms = {w.symbol.upper() for w in self.config.watchlist.watchlist if w.enabled}
+                        if not ev.symbol.startswith("^") and ev.symbol.upper() in enabled_syms:
                             await self.process_symbol_scan_and_pa(ev.symbol, trig)
                 except Exception as exc:
                     logger.exception(

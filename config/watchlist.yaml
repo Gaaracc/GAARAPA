@@ -25,14 +25,14 @@ cross_check_max_diff_pct: 0.003
 cross_check_max_hl_diff_pct: 0.006
 
 watchlist:
-  # --- 大盘与行业核心 ETF ---
-  - symbol: SPY
-    name: "SPDR S&P 500 ETF"
+  # --- 大盘期指（CME E-mini 连续合约）与行业核心 ETF ---
+  - symbol: ES
+    name: "E-mini S&P 500 Futures (ES=F)"
     is_etf: true
     sector: MACRO_RATES
     enabled: true
-  - symbol: QQQ
-    name: "Invesco QQQ Trust"
+  - symbol: NQ
+    name: "E-mini Nasdaq-100 Futures (NQ=F)"
     is_etf: true
     sector: TECH
     enabled: true
