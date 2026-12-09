@@ -26,6 +26,7 @@ from src.market.equity_provider import (
     YFinanceEarningsProvider,
     YFinanceEquityProvider,
     cross_check_ohlcv,
+    is_futures_symbol,
 )
 from src.market.models import EarningsItem, MarketDataError, SymbolSyncResult, TimeframeV22
 from src.market.parquet_store import ParquetCandleStore, filter_closed_and_validate_ohlcv
@@ -186,13 +187,14 @@ class MarketDataRouter:
                     error_message=str(exc),
                 )
 
+        allow_zero_vol = symbol.startswith("^") or is_futures_symbol(symbol)
         clean_inc, _ = filter_closed_and_validate_ohlcv(
-            raw_df, now_utc=now_utc, timeframe=timeframe, allow_zero_volume=symbol.startswith("^")
+            raw_df, now_utc=now_utc, timeframe=timeframe, allow_zero_volume=allow_zero_vol
         )
 
         # Optional F02-P10 Cross-Provider Sanity Check (mandatory on SPY/QQQ 1D or Stage-2 candidates)
         cc_result = None
-        if run_cross_check and not symbol.startswith("^") and len(self.providers) >= 2 and not clean_inc.empty:
+        if run_cross_check and not allow_zero_vol and len(self.providers) >= 2 and not clean_inc.empty:
             secondary = next((p for p in self.providers if p.name != used_provider), None)
             if secondary is not None:
                 try:
@@ -243,7 +245,7 @@ class MarketDataRouter:
                 timeframe=timeframe,
                 incoming_df=clean_inc,
                 now_utc=now_utc,
-                allow_zero_volume=symbol.startswith("^"),
+                allow_zero_volume=allow_zero_vol,
             )
 
         # F02-P07: If corporate split adjustment jump > 0.5% detected on incremental sync, trigger full resync
@@ -253,7 +255,7 @@ class MarketDataRouter:
                 symbol, timeframe, now_utc - timedelta(days=BACKFILL_LOOKBACK_DAYS[timeframe]), now_utc
             )
             full_clean, _ = filter_closed_and_validate_ohlcv(
-                full_raw, now_utc=now_utc, timeframe=timeframe, allow_zero_volume=symbol.startswith("^")
+                full_raw, now_utc=now_utc, timeframe=timeframe, allow_zero_volume=allow_zero_vol
             )
             if not full_clean.empty:
                 self.store.save_atomic(symbol, timeframe, full_clean)
@@ -302,7 +304,7 @@ class MarketDataRouter:
 
     async def sync_earnings_for_symbol(self, symbol: str, is_etf: bool = False) -> Optional[int]:
         """F02-P08: Sync earnings calendar into PG16 TBL-07 and compute exact trading-day countdown."""
-        if is_etf or symbol.startswith("^"):
+        if is_etf or symbol.startswith("^") or is_futures_symbol(symbol):
             return None
         now_utc = self.clock.now_utc()
         today_et = now_utc.astimezone(NY_TZ).date()

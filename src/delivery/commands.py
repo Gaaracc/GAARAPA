@@ -59,12 +59,14 @@ SYMBOL_ALIASES: dict[str, str] = {
     "SPACEX": "SPCX",
     "ANTHROPIC": "ANT",
     "BROADCOM": "AVGO",
-    "NQ": "QQQ",
-    "NASDAQ": "QQQ",
-    "NDX": "QQQ",
-    "ES": "SPY",
-    "SPX": "SPY",
-    "SP500": "SPY",
+    "NQ": "NQ",
+    "NQ=F": "NQ",
+    "NASDAQ": "NQ",
+    "NDX": "NQ",
+    "ES": "ES",
+    "ES=F": "ES",
+    "SPX": "ES",
+    "SP500": "ES",
 }
 
 _BIAS_ZH_MAP: dict[str, str] = {

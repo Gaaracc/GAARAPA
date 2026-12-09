@@ -195,3 +195,69 @@ async def test_tc_f02_a02_failover_and_cross_check_err_f02_007(tmp_path: Path) -
     assert res_cc.data_health == "STALE"
     assert res_cc.error_code == "ERR-F02-007"
     assert alert_q.qsize() >= 1
+
+
+@pytest.mark.asyncio
+async def test_cme_futures_es_nq_mapping_failover_and_exemptions(tmp_path: Path) -> None:
+    """Verify ES/NQ skip stock endpoints, map to ES=F/NQ=F, tolerate 0 volume, and bypass earnings/headwind."""
+    from src.agents.fusion_gate import evaluate_benchmark_headwind
+    from src.agents.models import BenchmarkMarketContext
+    from src.market.equity_provider import (
+        AlpacaEquityProvider,
+        PolygonEquityProvider,
+        _is_rth_bar_open_et,
+        is_futures_symbol,
+        resolve_yfinance_symbol,
+    )
+    from src.market.models import MarketDataError
+    from src.pa_assistant import extract_symbol_from_question
+
+    assert is_futures_symbol("ES") and is_futures_symbol("nq")
+    assert not is_futures_symbol("NVDA")
+    assert resolve_yfinance_symbol("ES") == "ES=F"
+    assert resolve_yfinance_symbol("NQ") == "NQ=F"
+    assert resolve_yfinance_symbol("NVDA") == "NVDA"
+
+    # CME futures 60m opening bar at 09:00 ET (14:00 UTC in winter EST) is kept for futures
+    bar_0900_et_utc = datetime(2026, 12, 8, 14, 0, tzinfo=UTC)
+    assert _is_rth_bar_open_et(bar_0900_et_utc, is_futures=True) is True
+    assert _is_rth_bar_open_et(bar_0900_et_utc, is_futures=False) is False
+
+    # Stock-only providers MUST reject ES/NQ immediately so Alpaca never fetches Eversource Energy
+    alpaca = AlpacaEquityProvider(api_key="k", secret_key="s")
+    polygon = PolygonEquityProvider(api_key="k")
+    try:
+        for sym in ("ES", "NQ"):
+            with pytest.raises(MarketDataError):
+                await alpaca.fetch_ohlcv(sym, "1D", datetime(2026, 11, 1, tzinfo=UTC), datetime(2026, 12, 1, tzinfo=UTC))
+            with pytest.raises(MarketDataError):
+                await polygon.fetch_ohlcv(sym, "1D", datetime(2026, 11, 1, tzinfo=UTC), datetime(2026, 12, 1, tzinfo=UTC))
+    finally:
+        await alpaca.close()
+        await polygon.close()
+
+    # Router tolerates zero-volume bars on ES/NQ and skips earnings sync
+    clock = SimulatedClock(datetime(2026, 12, 9, 15, 0, tzinfo=UTC))
+    cfg = load_app_config(Path("config"), EnvSettings(app_env="test", data_dir=tmp_path / "data"))
+    store = ParquetCandleStore(tmp_path / "data")
+    fut_df = _make_bars_df(datetime(2026, 12, 1, 14, 0, tzinfo=UTC), 4, price=6100.0, tf="1D")
+    fut_df["volume"] = 0.0
+    router = MarketDataRouter(
+        config=cfg,
+        store=store,
+        clock=clock,
+        providers=[_StubProvider("yfinance", df=fut_df)],
+    )
+    res_es = await router.sync_symbol_timeframe("ES", "1D", run_cross_check=True)
+    assert res_es.data_health == "HEALTHY"
+    assert res_es.bars_total == 4
+    assert await router.sync_earnings_for_symbol("ES", is_etf=False) is None
+    assert await router.sync_earnings_for_symbol("NQ", is_etf=False) is None
+
+    # Headwind & Chinese Q&A alias routing
+    bench = BenchmarkMarketContext(spy_1d_cycle="TIGHT_BEAR_CHANNEL", qqq_1d_cycle="TIGHT_BEAR_CHANNEL")
+    assert evaluate_benchmark_headwind("ES", "LONG", bench) == ("SELF_BENCHMARK_EXEMPT", "APPROVE_FULL")
+    assert evaluate_benchmark_headwind("NQ", "LONG", bench) == ("SELF_BENCHMARK_EXEMPT", "APPROVE_FULL")
+    assert extract_symbol_from_question("帮我看看ES现在能做多吗？", {"ES", "NQ"}) == "ES"
+    assert extract_symbol_from_question("纳指目前1H什么结构？", {"ES", "NQ"}) == "NQ"
+

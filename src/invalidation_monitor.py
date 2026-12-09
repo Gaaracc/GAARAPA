@@ -616,7 +616,7 @@ class PostEntryInvalidationMonitor:
         self._clock = clock or SystemClock()
         self._chart_dir = chart_output_dir
         self._chart_renderer = chart_renderer_fn
-        self._etf_symbols = {s.upper() for s in (etf_symbols or {"SPY", "QQQ", "SMH"})}
+        self._etf_symbols = {s.upper() for s in (etf_symbols or {"SPY", "QQQ", "SMH", "ES", "NQ"})}
         self._symbol_sectors = {k.upper(): v for k, v in (symbol_sectors or {}).items()}
 
     async def bind_entry_position(

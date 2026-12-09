@@ -104,7 +104,7 @@ def evaluate_benchmark_headwind(
 ) -> tuple[HeadwindFlag, FusionVerdict]:
     """F06-P04 (STK-NEV-003): Deterministic SPY/QQQ symmetric headwind decision table."""
     sym_upper = symbol.strip().upper()
-    if sym_upper in ("SPY", "QQQ"):
+    if sym_upper in ("SPY", "QQQ", "ES", "NQ"):
         return "SELF_BENCHMARK_EXEMPT", "APPROVE_FULL"
 
     cycles = (benchmark.spy_1d_cycle, benchmark.qqq_1d_cycle)

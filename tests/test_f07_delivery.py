@@ -435,11 +435,13 @@ async def test_tc_f07_b03_and_all_8_admin_commands() -> None:
     assert "正在扫描" in (await router.dispatch(123456, "/analyze", ["NVDA", "--force"])).text_html
     assert q_ev013.qsize() == 1
     assert "正在扫描中" in (await router.dispatch(123456, "/analyze", ["NVDA"])).text_html
-    # Friendly alias mapping: Amazon -> AMZN, nq -> QQQ
+    # Friendly alias mapping: Amazon -> AMZN, nq -> NQ, sp500 -> ES
     amzn_res = await router.dispatch(123456, "/analyze", ["Amazon"])
     assert "AMZN" in amzn_res.text_html
     nq_res = await router.dispatch(123456, "/analyze", ["nq"])
-    assert "QQQ" in nq_res.text_html
+    assert "NQ" in nq_res.text_html
+    es_res = await router.dispatch(123456, "/analyze", ["sp500"])
+    assert "ES" in es_res.text_html
     assert "无活跃监控持仓" in (await router.dispatch(123456, "/positions", [])).text_html
     assert "7D" in (await router.dispatch(123456, "/review", ["7d"])).text_html
     assert "P2-RED" in (await router.dispatch(123456, "/mute", ["4h"])).text_html

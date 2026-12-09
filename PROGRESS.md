@@ -57,3 +57,9 @@
 
 ## 下一步执行路线（严格按 `SPEC-002`）
 - [ ] **Phase 5（`W5-01` ～ `W5-04`）— 24/7 实盘试运行与复盘调优**：持续观察美股实盘周期中的 `/macro`、`/scan`、`/analyze` 与持仓结构失效预警表现，并完成首期周日双轨 MFE/MAE 复盘验收。
+
+## 待处理技术债 / Backlog（已记录，按需排期）
+- [ ] **Gemini API `503 high demand` & `gemini-4-hydrogen` 每日 20 次 `429` 弹性优化**（2026-12-08 实盘日志定位）：
+  - **现象**：美股盘中 Google `gemini-3.5-flash-lite` / `gemini-3.1-flash-lite` 间歇性 `503 service_unavailable`，导致宏观面板 `board_synth`（20s 防抖，几小时跑 90 版）把 `gemini-4-hydrogen` 免费版 20 次/日配额提前烧光，后续 16h 持续撞 `429`，并波及部分股票 PA 看图与 `ERR-F01-005` 告警。
+  - **待落地 4 项方案**：① 进程内共享模型 429 冷却表 + 将 `gemini-4-hydrogen` 专留给 PA 看图（不让 `board_synth` 消耗）；② 针对 503/超时增加指数退避交错重试（`1.5s→3.0s→4.5s`）并放宽超时；③ `macro_synthesis_debounce_sec` 默认 `20s→90s` 节流；④ `ERR-F01-005` 附带具体原因摘要与阶梯防刷屏（5/15/30 次）并静默 `yfinance` `Pandas4Warning`。
+

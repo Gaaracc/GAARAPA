@@ -54,10 +54,11 @@ def test_tc_f10_n01_simulated_clock_and_real_project_configs(tmp_path: Path) -> 
     # Verify all user-requested tickers are properly mapped (SPCX, ANT, PLTR, ORCL, etc.)
     for expected in (
         "NVDA", "AAPL", "MSFT", "META", "AMZN", "GOOGL", "TSLA",
-        "AMD", "AVGO", "SMH", "SPY", "QQQ", "NBIS", "CRWV",
+        "AMD", "AVGO", "SMH", "ES", "NQ", "NBIS", "CRWV",
         "SPCX", "ANT", "PLTR", "ORCL",
     ):
         assert expected in symbols
+    assert {"SPY", "QQQ", "^VIX"}.issubset(set(cfg.watchlist.benchmarks))
     assert cfg.watchlist.provider_priority == ["alpaca", "polygon", "yfinance"]
     assert cfg.watchlist.earnings_provider_priority == ["finnhub", "nasdaq", "yfinance"]
     assert (tmp_path / "data" / "candles").is_dir()
