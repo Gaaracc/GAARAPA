@@ -29,6 +29,29 @@ def load_valid_rule_ids(rules_path: Path) -> set[str]:
     return set(RULE_ID_PATTERN.findall(text))
 
 
+def is_bpa_nev_003_midrange_blocked(snapshot: BPAStructureSnapshot) -> bool:
+    """Hysteresis-buffered BPA-NEV-003 mid-range chop detector (entry [0.38, 0.62], release <0.32 / >0.68).
+
+    Applies whenever `ltf_market_cycle == "TRADING_RANGE"` OR `cycle_uncertain` is True (conservative).
+    - Core band `[0.38, 0.62]` is ALWAYS blocked.
+    - Outer hysteresis band `[0.32, 0.68]` stays blocked if previous closed bar `B-1` was already
+      inside `[0.35, 0.65]`, preventing 1-tick edge jitter from repeatedly toggling the rule.
+    """
+    if snapshot.ltf_market_cycle != "TRADING_RANGE" and not snapshot.cycle_uncertain:
+        return False
+    pos = float(snapshot.range_position_pct)
+    if 0.38 <= pos <= 0.62:
+        return True
+    if 0.32 <= pos <= 0.68:
+        tr_span = max(snapshot.range_high - snapshot.range_low, 1e-9)
+        if len(snapshot.recent_bars) >= 2:
+            prev_close = float(snapshot.recent_bars[-2].close)
+            prev_pos = (prev_close - snapshot.range_low) / tr_span
+            return 0.35 <= prev_pos <= 0.65
+        return 0.35 <= pos <= 0.65
+    return False
+
+
 class AlBrooksHardValidator:
     """Enforces all 20 deterministic Al Brooks + US Equity hard constraints (DD-F05 F05-P05)."""
 
@@ -239,7 +262,9 @@ class AlBrooksHardValidator:
             if (setup.trade_style == "SCALP" and self.allow_scalp)
             else self.min_with_trend_rr
         )
-        is_reversal_or_ct = self._is_countertrend_or_reversal_setup(setup, snapshot)
+        is_reversal_or_ct = (
+            self._is_countertrend_or_reversal_setup(setup, snapshot) or snapshot.cycle_uncertain
+        )
 
         if net_rr + 1e-9 < floor_rr:
             issues.append(
@@ -483,10 +508,13 @@ class AlBrooksHardValidator:
                     )
                 )
 
-        # [Rule 10] BPA-NEV-003: BLSHS in Trading Range (forbid middle 35%-65% chasing, or buying highs / selling lows)
-        if snapshot.ltf_market_cycle == "TRADING_RANGE":
+        # [Rule 10] BPA-NEV-003: BLSHS in Trading Range (or cycle_uncertain conservative fallback)
+        # Hysteresis band: core entry [0.38, 0.62] always blocked; outer release [0.32, 0.68] stays blocked
+        # if previous closed bar B-1 was already inside [0.35, 0.65] (eliminates boundary jitter flips).
+        if snapshot.ltf_market_cycle == "TRADING_RANGE" or snapshot.cycle_uncertain:
             pos = snapshot.range_position_pct
             tr_span = max(snapshot.range_high - snapshot.range_low, 1e-9)
+            in_midrange_hyst = is_bpa_nev_003_midrange_blocked(snapshot)
             has_extreme_origin_mtr = False
             if "BPA-ENT-004" in setup.matched_rule_ids:
                 for cand in snapshot.candidate_patterns:
@@ -509,16 +537,16 @@ class AlBrooksHardValidator:
                         has_extreme_origin_mtr = True
 
             if not has_extreme_origin_mtr:
-                if 0.35 <= pos <= 0.65:
+                if in_midrange_hyst:
                     issues.append(
                         ValidationIssue(
                             rule_id="BPA-NEV-003",
                             location="has_valid_setup",
-                            expected="In TRADING_RANGE, trade only near extremes (<0.35 for LONG or >0.65 for SHORT)",
+                            expected="In TRADING_RANGE (or UNCERTAIN cycle), trade only near extremes (<0.35 for LONG or >0.65 for SHORT)",
                             saw=f"{setup.direction} at mid-range position {pos:.2f}",
                         )
                     )
-                elif setup.direction == "LONG" and pos > 0.65:
+                elif snapshot.ltf_market_cycle == "TRADING_RANGE" and setup.direction == "LONG" and pos > 0.65:
                     issues.append(
                         ValidationIssue(
                             rule_id="BPA-NEV-003",
@@ -527,7 +555,7 @@ class AlBrooksHardValidator:
                             saw=f"LONG at range position {pos:.2f}",
                         )
                     )
-                elif setup.direction == "SHORT" and pos < 0.35:
+                elif snapshot.ltf_market_cycle == "TRADING_RANGE" and setup.direction == "SHORT" and pos < 0.35:
                     issues.append(
                         ValidationIssue(
                             rule_id="BPA-NEV-003",

@@ -420,13 +420,15 @@ def evaluate_stage1(
             snapshot_1d=snap_1d,
         )
 
-    # Priority 2: TR Mid-zone [0.35, 0.65] without extreme-origin MTR -> BLOCKED_TRAP
+    # Priority 2: TR (or cycle_uncertain) Mid-zone without confirmed extreme-origin MTR -> BLOCKED_TRAP
     has_mtr_cand = any(
         c.pattern_type in ("HEAD_AND_SHOULDERS_TOP", "HEAD_AND_SHOULDERS_BOTTOM", "DOUBLE_TOP", "DOUBLE_BOTTOM")
+        and c.lifecycle_status != "CANDIDATE"
+        and c.direction_hint in ("BULLISH", "BEARISH")
         for c in snap_1d.candidate_patterns
     )
     if (
-        snap_1d.ltf_market_cycle == "TRADING_RANGE"
+        (snap_1d.ltf_market_cycle == "TRADING_RANGE" or snap_1d.cycle_uncertain)
         and 0.35 <= snap_1d.range_position_pct <= 0.65
         and not has_mtr_cand
         and not manual_force
@@ -434,7 +436,7 @@ def evaluate_stage1(
         return Stage1ScanResult(
             symbol=symbol,
             stage1_status="BLOCKED_TRAP",
-            reason=f"Priority 2 禁区拦截: TR 中轴禁区 (range_pos={snap_1d.range_position_pct:.3f})",
+            reason=f"Priority 2 禁区拦截: {'结构未定' if snap_1d.cycle_uncertain else 'TR'} 中轴禁区 (range_pos={snap_1d.range_position_pct:.3f})",
             snapshot_1d=snap_1d,
         )
 
@@ -443,8 +445,8 @@ def evaluate_stage1(
     px = snap_1d.current_price
     ch = snap_1d.active_channel
 
-    # Priority 3: Trend/Channel PB Zone (<= 0.8 * ATR_1D from channel edge / 50%-61.8% PB / EMA20 / gap)
-    if snap_1d.ltf_market_cycle != "TRADING_RANGE":
+    # Priority 3: Trend/Channel PB Zone (never treat cycle_uncertain as a directional trend channel!)
+    if snap_1d.ltf_market_cycle != "TRADING_RANGE" and not snap_1d.cycle_uncertain:
         if abs(px - snap_1d.ema20_ltf) <= 0.8 * atr:
             zones.append("EMA20_TOUCH")
         if snap_1d.pb_50_price is not None and abs(px - snap_1d.pb_50_price) <= 0.8 * atr:

@@ -358,6 +358,7 @@ def test_tc_f05_all_new_hard_rules_and_clean_room_firewall() -> None:
         update={
             "ltf_market_cycle": "BROAD_BULL_CHANNEL",
             "always_in": "ALWAYS_IN_LONG",
+            "cycle_uncertain": False,
             "is_barbwire": False,
             "is_ttr_low_space": False,
             "is_endless_pullback": False,

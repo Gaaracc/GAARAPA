@@ -67,7 +67,11 @@ class BPAEngineError(RuntimeError):
 
 
 def compute_atr(df: pd.DataFrame, period: int = 20) -> pd.Series:
-    """Strictly causal Wilder-style / EMA ATR(20) aligned with Al Brooks' 20-bar reference (no bfill)."""
+    """Strictly causal Wilder ATR(20) seeded by SMA(period) (no bfill, no bar-0 36% seed dominance).
+
+    For bars 0..period-1: causal expanding mean of finite TR values so early bars have equal weight.
+    For bars >= period: exact Wilder recurrence `atr[i] = ((period - 1) * atr[i-1] + tr[i]) / period`.
+    """
     high = df["high"].astype(float)
     low = df["low"].astype(float)
     prev_close = df["close"].astype(float).shift(1)
@@ -79,7 +83,33 @@ def compute_atr(df: pd.DataFrame, period: int = 20) -> pd.Series:
         ],
         axis=1,
     ).max(axis=1)
-    return tr.ewm(alpha=1.0 / period, adjust=False).mean()
+    tr_vals = tr.to_numpy(dtype=float)
+    n = len(tr_vals)
+    out = np.full(n, np.nan, dtype=float)
+    alpha = 1.0 / float(max(period, 1))
+    valid_sum = 0.0
+    valid_cnt = 0
+    seeded = False
+    prev_val = np.nan
+
+    for i in range(n):
+        v = float(tr_vals[i])
+        if not math.isfinite(v):
+            out[i] = prev_val if seeded else np.nan
+            continue
+        if not seeded:
+            valid_sum += v
+            valid_cnt += 1
+            cur = valid_sum / float(valid_cnt)
+            out[i] = cur
+            prev_val = cur
+            if valid_cnt >= period:
+                seeded = True
+        else:
+            prev_val = (1.0 - alpha) * prev_val + alpha * v
+            out[i] = prev_val
+
+    return pd.Series(out, index=df.index, dtype=float)
 
 
 def compute_ema(series: pd.Series, period: int = 20) -> pd.Series:
@@ -400,6 +430,17 @@ def fit_channel_window(
         else:
             cycle = "BROAD_BEAR_CHANNEL"
 
+    # Threshold-distance uncertainty: when two-sided boundary tests exist and efficiency sits
+    # within ±20% of tr_efficiency_max (boundary zone between TR and Broad Channel), mark uncertain.
+    eff_lo_band = 0.80 * thresholds.tr_efficiency_max
+    eff_hi_band = 1.20 * thresholds.tr_efficiency_max
+    cycle_boundary_uncertain = (
+        cycle not in ("SPIKE_BULL", "SPIKE_BEAR")
+        and has_two_sided_tests
+        and (eff_lo_band <= efficiency <= eff_hi_band)
+        and (total_drift_atr >= thresholds.tr_total_drift_atr)
+    )
+
     return ChannelFit(
         window_bars=w,
         start_idx=start_idx,
@@ -418,6 +459,7 @@ def fit_channel_window(
         ema20_side_ratio=ema_side_ratio,
         classification=cycle,
         channel_type_uncertain=channel_type_uncertain,
+        cycle_boundary_uncertain=cycle_boundary_uncertain,
     )
 
 
@@ -2520,7 +2562,7 @@ def analyze_bpa_structure(
     # P2: Long-history warmup for ATR, EMA, and ZigZag so window-edge startup artifacts don't drift
     warmup_bars = min(len(df_ltf), max(context_bars * 2, 300))
     ltf_warm = df_ltf.iloc[-warmup_bars:].copy().reset_index(drop=False)
-    atr_warmup = len(ltf_warm) < 20
+    atr_warmup = len(ltf_warm) < 40
     warm_shift = max(0, len(ltf_warm) - context_bars)
     ltf = ltf_warm.iloc[warm_shift:].copy().reset_index(drop=True)
     htf = df_htf.iloc[-120:].copy().reset_index(drop=False)
@@ -2624,6 +2666,10 @@ def analyze_bpa_structure(
             active_ch = ch_long
         else:
             active_ch = ch_short
+
+    # Merge threshold-distance boundary uncertainty into explicit cycle_uncertain
+    if active_ch.cycle_boundary_uncertain:
+        cycle_uncertain = True
 
     # Sync last segment label if a fresh 4-bar SPIKE overrode it, otherwise verify single-source consistency
     cycle_segment_consistent = True

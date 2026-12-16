@@ -121,6 +121,10 @@ class ChannelFit(BaseModel):
         default=False,
         description="CODE-12-01 binary safety default: uncertain Tight/Broad downgraded to TIGHT_CHANNEL",
     )
+    cycle_boundary_uncertain: bool = Field(
+        default=False,
+        description="True when efficiency sits within ±20% boundary zone of TR/Channel cutoff",
+    )
 
 
 class MarketSegment(BaseModel):

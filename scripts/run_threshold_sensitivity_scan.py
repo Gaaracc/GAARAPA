@@ -189,11 +189,12 @@ def _build_samples(live_symbols: list[str]) -> list[tuple[str, pd.DataFrame, pd.
 
 
 def _signature(df_htf: pd.DataFrame, df_ltf: pd.DataFrame, sym: str, tf: str, th: EngineThresholds) -> dict[str, Any]:
+    from src.validator import is_bpa_nev_003_midrange_blocked
+
     snap = analyze_bpa_structure(df_htf, df_ltf, sym, htf_timeframe="1W", ltf_timeframe=tf, thresholds=th)
     last_seg_reg = snap.segments[-1].local_regime if snap.segments else None
     pats = sorted((p.pattern_type, p.direction_hint, p.lifecycle_status) for p in snap.candidate_patterns)
-    # Decision-level BPA-NEV-003 mid-range chop trigger
-    nev003_active = (snap.ltf_market_cycle == "TRADING_RANGE") and (0.35 <= snap.range_position_pct <= 0.65)
+    nev003_active = is_bpa_nev_003_midrange_blocked(snap)
     return {
         "cycle": snap.ltf_market_cycle,
         "cycle_uncertain": snap.cycle_uncertain,
@@ -281,67 +282,115 @@ def run_sensitivity_scan(live_symbols: list[str], pct: float = 0.20) -> tuple[li
 
     rows.sort(key=lambda r: (-r["nev003_flips"], -r["any_flips"], -r["cont_flips"], r["param"]))
 
-    # ±3 bar start-shift stability & cycle_uncertain capture check
-    shift_checked = shift_flips = uncertain_captured = 0
-    shift_details: list[str] = []
+    # Non-tautological stability metrics:
+    # 1. Total cycle_uncertain share (u / N)
+    # 2. Non-uncertain stability under WIDER start shifts (±5, ±8 bars)
+    # 3. Non-uncertain stability under ENDPOINT shifts (-1, -2 bars)
+    uncertain_count = 0
+    certain_checked = 0
+    certain_flip_pm5 = 0
+    certain_flip_pm8 = 0
+    certain_flip_end12 = 0
+    certain_flip_details: list[str] = []
+
     for name, h, l, tf in samples:
         snap = analyze_bpa_structure(h, l, name, htf_timeframe="1W", ltf_timeframe=tf)
+        if snap.cycle_uncertain:
+            uncertain_count += 1
+            continue
         if not snap.segments:
             continue
         seg_len = snap.segments[-1].end_idx - snap.segments[-1].start_idx + 1
         if seg_len < 20 or snap.ltf_market_cycle in ("SPIKE_BULL", "SPIKE_BEAR"):
             continue
-        shift_checked += 1
+        certain_checked += 1
         ltf = l.iloc[-140:].copy().reset_index(drop=True)
         atr_s = compute_atr(ltf, 20)
         ema_s = compute_ema(ltf["close"], 20)
-        c_set = {
-            fit_channel_window(ltf, atr_s, ema_s, window_bars=max(14, min(len(ltf), seg_len + d))).classification
-            for d in (-3, 0, +3)
-        }
-        if len(c_set) > 1:
-            shift_flips += 1
-            if snap.cycle_uncertain:
-                uncertain_captured += 1
-            shift_details.append(f"{name}: {sorted(c_set)} (cycle_uncertain={snap.cycle_uncertain})")
 
-    shift_summary = {
-        "checked": shift_checked,
-        "flips": shift_flips,
-        "flip_pct": round(100.0 * shift_flips / max(shift_checked, 1), 1),
-        "uncertain_captured": uncertain_captured,
-        "details": shift_details,
+        c_pm5 = {
+            fit_channel_window(ltf, atr_s, ema_s, window_bars=max(14, min(len(ltf), seg_len + d))).classification
+            for d in (-5, 0, +5)
+        }
+        c_pm8 = {
+            fit_channel_window(ltf, atr_s, ema_s, window_bars=max(14, min(len(ltf), seg_len + d))).classification
+            for d in (-8, 0, +8)
+        }
+        # Endpoint shift: remove last 1 or 2 bars and re-run full analyze_bpa_structure
+        c_end = {snap.ltf_market_cycle}
+        for trim in (1, 2):
+            if len(l) - trim >= 25:
+                s_trim = analyze_bpa_structure(h, l.iloc[:-trim], name, htf_timeframe="1W", ltf_timeframe=tf)
+                c_end.add(s_trim.ltf_market_cycle)
+
+        if len(c_pm5) > 1:
+            certain_flip_pm5 += 1
+            certain_flip_details.append(f"[±5 start] {name}: {sorted(c_pm5)}")
+        if len(c_pm8) > 1:
+            certain_flip_pm8 += 1
+            certain_flip_details.append(f"[±8 start] {name}: {sorted(c_pm8)}")
+        if len(c_end) > 1:
+            certain_flip_end12 += 1
+            certain_flip_details.append(f"[-1/-2 end] {name}: {sorted(c_end)}")
+
+    # Ablation for OR-paired TR criteria (disable tr_overlap_min vs disable tr_pullback_min)
+    th_no_overlap = replace(DEFAULT_THRESHOLDS, tr_overlap_min=1.01)
+    th_no_pb = replace(DEFAULT_THRESHOLDS, tr_pullback_min=1.01)
+    ablate_overlap = sum(
+        1 for name, h, l, tf in samples if _signature(h, l, name, tf, th_no_overlap)["cycle"] != base_sigs[name]["cycle"]
+    )
+    ablate_pb = sum(
+        1 for name, h, l, tf in samples if _signature(h, l, name, tf, th_no_pb)["cycle"] != base_sigs[name]["cycle"]
+    )
+
+    stability_summary = {
+        "n_samples": n_samples,
+        "uncertain_count": uncertain_count,
+        "certain_checked": certain_checked,
+        "certain_flip_pm5": certain_flip_pm5,
+        "certain_flip_pm8": certain_flip_pm8,
+        "certain_flip_end12": certain_flip_end12,
+        "ablate_overlap_cycle_flips": ablate_overlap,
+        "ablate_pullback_cycle_flips": ablate_pb,
+        "details": certain_flip_details,
     }
-    return rows, shift_summary
+    return rows, stability_summary
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run P3 sensitivity, decision-level, plumbing & ±3 shift audit.")
+    parser = argparse.ArgumentParser(description="Run P3 sensitivity, decision-level, plumbing, non-tautological shift & ablation audit.")
     parser.add_argument("--live-symbols", default="", help="Optional comma-separated live Yahoo symbols (e.g. ES=F,NQ=F,TSLA)")
     parser.add_argument("--pct", type=float, default=0.20, help="Perturbation fraction (default: 0.20 = ±20%%)")
     args = parser.parse_args()
     live_syms = [s.strip() for s in args.live_symbols.split(",") if s.strip()]
 
-    results, shift_sum = run_sensitivity_scan(live_syms, pct=args.pct)
-    n = results[0]["n_samples"] if results else 0
+    results, stab = run_sensitivity_scan(live_syms, pct=args.pct)
+    n = stab["n_samples"]
     print(f"=== P3 Sensitivity & Plumbing Audit (±{int(args.pct * 100)}%, n={n} charts) ===")
     print(
-        f"{'Parameter':<22} {'Base':>5} {'Cyc':>4} {'Seg':>4} {'Pat':>4} "
-        f"{'NEV003':>6} {'Cont':>5} {'MaxΔrp':>7} {'x0.3/3':>6} {'Flip%':>6}"
+        f"{'Parameter':<22} {'Base':>5} {'Cyc':>6} {'Seg':>6} {'Pat':>6} "
+        f"{'NEV003':>7} {'Cont':>6} {'MaxΔrp':>7} {'x0.3/3':>6}"
     )
-    print("-" * 80)
+    print("-" * 82)
     for r in results:
         print(
-            f"{r['param']:<22} {r['base']:>5.2f} {r['cycle_flips']:>4d} {r['seg_flips']:>4d} {r['pat_flips']:>4d} "
-            f"{r['nev003_flips']:>6d} {r['cont_flips']:>5d} {r['max_drp']:>7.4f} {r['extreme_hits']:>6d} {r['flip_rate_pct']:>5.1f}%"
+            f"{r['param']:<22} {r['base']:>5.2f} "
+            f"{r['cycle_flips']:>2d}/{n:<3d} {r['seg_flips']:>2d}/{n:<3d} {r['pat_flips']:>2d}/{n:<3d} "
+            f"{r['nev003_flips']:>2d}/{n:<4d} {r['cont_flips']:>2d}/{n:<3d} {r['max_drp']:>7.4f} {r['extreme_hits']:>6d}"
         )
+
+    cc = stab["certain_checked"]
+    print(f"\n=== Non-Tautological Stability Audit (n={n} total) ===")
+    print(f"  - cycle_uncertain share: {stab['uncertain_count']}/{n} ({100.0 * stab['uncertain_count'] / max(n, 1):.1f}%)")
+    print(f"  - Non-uncertain ±5 start-shift flips: {stab['certain_flip_pm5']}/{cc}")
+    print(f"  - Non-uncertain ±8 start-shift flips: {stab['certain_flip_pm8']}/{cc}")
+    print(f"  - Non-uncertain -1/-2 endpoint flips: {stab['certain_flip_end12']}/{cc}")
     print(
-        f"\n=== ±3 Bar Start-Shift Stability: {shift_sum['flips']}/{shift_sum['checked']} "
-        f"({shift_sum['flip_pct']}%) flipped | captured as cycle_uncertain: "
-        f"{shift_sum['uncertain_captured']}/{shift_sum['flips']} ==="
+        f"  - Ablation (disable tr_overlap_min -> {stab['ablate_overlap_cycle_flips']}/{n} cycle flips | "
+        f"disable tr_pullback_min -> {stab['ablate_pullback_cycle_flips']}/{n} cycle flips)"
     )
-    for line in shift_sum["details"]:
-        print(f"  - {line}")
+    for line in stab["details"]:
+        print(f"    * {line}")
 
 
 if __name__ == "__main__":

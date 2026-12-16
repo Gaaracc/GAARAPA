@@ -164,3 +164,70 @@ def test_validator_traders_equation_with_trend_vs_countertrend_mtr() -> None:
     res_mtr_ok = val.validate(mtr_ok, snap)
     assert res_mtr_ok.passed, f"MTR with >=2.0R TP2 should pass: {res_mtr_ok.issues}"
 
+
+def test_validator_bpa_nev_003_hysteresis_and_cycle_uncertain_conservative_guard() -> None:
+    """Verify BPA-NEV-003 entry/exit hysteresis band and cycle_uncertain conservative fallback."""
+    from src.validator import is_bpa_nev_003_midrange_blocked
+
+    cases = {m.case_id: (h, l) for m, h, l in generate_poc1_golden_cases()}
+    h9, l9 = cases["case_09_trap_tr_midline_chop"]
+    snap_tr = analyze_bpa_structure(h9, l9, "TR_HYST")
+    r_lo = snap_tr.range_low
+    r_span = snap_tr.range_high - r_lo
+    assert r_span > 0
+
+    def _with_pos(pos_b0: float, pos_b1: float) -> object:
+        bars = [b.model_copy() for b in snap_tr.recent_bars]
+        bars[-2] = bars[-2].model_copy(update={"close": r_lo + pos_b1 * r_span})
+        bars[-1] = bars[-1].model_copy(update={"close": r_lo + pos_b0 * r_span})
+        return snap_tr.model_copy(
+            update={
+                "ltf_market_cycle": "TRADING_RANGE",
+                "cycle_uncertain": False,
+                "range_position_pct": pos_b0,
+                "recent_bars": bars,
+            }
+        )
+
+    # 1. Core band [0.38, 0.62]: blocked regardless of B-1 position
+    assert is_bpa_nev_003_midrange_blocked(_with_pos(0.40, 0.15)) is True
+    assert is_bpa_nev_003_midrange_blocked(_with_pos(0.60, 0.85)) is True
+
+    # 2. Outer hysteresis band [0.32, 0.68]: blocked when B-1 was inside [0.35, 0.65], allowed when B-1 was outside
+    assert is_bpa_nev_003_midrange_blocked(_with_pos(0.35, 0.48)) is True
+    assert is_bpa_nev_003_midrange_blocked(_with_pos(0.35, 0.20)) is False
+    assert is_bpa_nev_003_midrange_blocked(_with_pos(0.65, 0.52)) is True
+    assert is_bpa_nev_003_midrange_blocked(_with_pos(0.65, 0.82)) is False
+
+    # 3. Outside [0.32, 0.68]: never blocked
+    assert is_bpa_nev_003_midrange_blocked(_with_pos(0.28, 0.50)) is False
+    assert is_bpa_nev_003_midrange_blocked(_with_pos(0.75, 0.50)) is False
+
+    # 4. cycle_uncertain=True on a nominal channel MUST:
+    #    (a) enforce BPA-NEV-003 mid-range block even though ltf_market_cycle == BROAD_BULL_CHANNEL
+    #    (b) require >=2.0R (never relax to 1.0R with-trend!)
+    h2, l2 = cases["case_02_bull_channel_h2_pullback"]
+    snap_h2 = analyze_bpa_structure(h2, l2, "H2_UNC")
+    p = snap_h2.current_price
+    atr = snap_h2.atr_20_ltf
+    val = AlBrooksHardValidator(valid_rule_ids=load_valid_rule_ids(RULES_PATH), min_swing_rr=2.0, min_with_trend_rr=1.0)
+
+    # Edge position (0.20) + 1.50R setup: passes when certain, FAILS BPA-EXT-002 when cycle_uncertain=True
+    snap_cert_edge = snap_h2.model_copy(update={"cycle_uncertain": False, "range_position_pct": 0.20})
+    snap_unc_edge = snap_h2.model_copy(update={"cycle_uncertain": True, "range_position_pct": 0.20})
+    setup_15r = _valid_long_setup(p, atr).model_copy(
+        update={"stop_loss": round(p - 1.0 * atr, 4), "take_profit_1": round(p + 1.60 * atr, 4)}
+    )
+    assert val.validate(setup_15r, snap_cert_edge).passed
+    res_unc_rr = val.validate(setup_15r, snap_unc_edge)
+    assert not res_unc_rr.passed
+    assert any(i.rule_id == "BPA-EXT-002" for i in res_unc_rr.issues)
+
+    # Mid-range position (0.48) + 2.50R setup: blocked by BPA-NEV-003 when cycle_uncertain=True
+    snap_unc_mid = snap_h2.model_copy(update={"cycle_uncertain": True, "range_position_pct": 0.48})
+    setup_25r = _valid_long_setup(p, atr)
+    res_unc_mid = val.validate(setup_25r, snap_unc_mid)
+    assert not res_unc_mid.passed
+    assert any(i.rule_id == "BPA-NEV-003" for i in res_unc_mid.issues)
+
+

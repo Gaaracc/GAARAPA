@@ -296,26 +296,41 @@ def test_tr_full_swing_ratio_triggers_independently_when_neck_below_range_high()
 
 
 def test_atr_warmup_true_on_short_history_suppresses_swing_patterns() -> None:
-    """History < 20 bars sets atr_warmup=True and suppresses ATR-thresholded geometric swing patterns."""
+    """History < 40 bars sets atr_warmup=True (suppressing swing patterns); SMA-seeded Wilder ATR eliminates bar-0 36% bias."""
     from datetime import datetime, timedelta, timezone
+    from src.bpa_engine import compute_atr
 
     cur_dt = datetime(2026, 6, 1, 20, 0, tzinfo=timezone.utc)
     rows = [
         {
             "bar_close_utc": cur_dt + timedelta(days=i),
             "open": 100.0 + i,
-            "high": 102.0 + i,
-            "low": 99.0 + i,
+            "high": (130.0 if i == 0 else 102.0 + i),  # Huge bar-0 spike to test SMA seed vs raw ewm bar-0 bias
+            "low": (70.0 if i == 0 else 99.0 + i),
             "close": 101.0 + i,
             "volume": 1000,
         }
-        for i in range(12)
+        for i in range(50)
     ]
-    df12 = pd.DataFrame(rows)
-    snap = analyze_bpa_structure(df12.iloc[:6], df12, "IPO12", htf_timeframe="1W", ltf_timeframe="1D")
-    assert snap.atr_warmup is True
-    assert snap.to_compact_prompt_dict()["flags"]["atr_warmup"] is True
-    assert all(p.pattern_type not in ("DOUBLE_BOTTOM", "DOUBLE_TOP", "WEDGE_BOTTOM", "WEDGE_TOP") for p in snap.candidate_patterns)
+    df50 = pd.DataFrame(rows)
+    df30 = df50.iloc[:30].reset_index(drop=True)
+
+    # 30 bars (< 40) -> atr_warmup=True, no swing patterns
+    snap30 = analyze_bpa_structure(df30.iloc[:6], df30, "IPO30", htf_timeframe="1W", ltf_timeframe="1D")
+    assert snap30.atr_warmup is True
+    assert snap30.to_compact_prompt_dict()["flags"]["atr_warmup"] is True
+    assert all(p.pattern_type not in ("DOUBLE_BOTTOM", "DOUBLE_TOP", "WEDGE_BOTTOM", "WEDGE_TOP") for p in snap30.candidate_patterns)
+
+    # 50 bars (>= 40) -> atr_warmup=False
+    snap50 = analyze_bpa_structure(df50.iloc[::5].reset_index(drop=True), df50, "IPO50", htf_timeframe="1W", ltf_timeframe="1D")
+    assert snap50.atr_warmup is False
+
+    # SMA(20)-seeded Wilder ATR: bar 19 is exact mean of bars 0..19 (weight of bar 0 is 5%, NOT 36%!) and strictly causal
+    atr_full = compute_atr(df50, period=20)
+    assert not atr_full.isna().any()
+    assert float(atr_full.iloc[19]) < 8.0, f"Bar-0 spike dominated SMA seed: {atr_full.iloc[19]}"
+    atr_prefix = compute_atr(df30, period=20)
+    assert (atr_full.iloc[:30].to_numpy() == atr_prefix.to_numpy()).all()
 
 
 def test_cycle_uncertain_flagged_on_boundary_flip_and_no_live_swings() -> None:

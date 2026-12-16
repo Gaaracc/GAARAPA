@@ -81,6 +81,7 @@ _CYCLE_ZH: dict[str, str] = {
     "BROAD_BEAR_CHANNEL": "空头宽通道",
     "TIGHT_BEAR_CHANNEL": "空头窄通道",
     "SPIKE_BEAR": "空头强突破",
+    "UNCERTAIN": "结构未定",
 }
 
 
@@ -999,7 +1000,9 @@ class FridayPAAssistant:
         if snapshot_1d is not None:
             d1_dict: dict[str, Any] = {
                 "close": round(snapshot_1d.current_price, 2),
-                "cycle": snapshot_1d.ltf_market_cycle,
+                "cycle": "UNCERTAIN" if snapshot_1d.cycle_uncertain else snapshot_1d.ltf_market_cycle,
+                "cycle_uncertain": snapshot_1d.cycle_uncertain,
+                "atr_warmup": snapshot_1d.atr_warmup,
                 "always_in": snapshot_1d.always_in,
                 "ema20": round(snapshot_1d.ema20_ltf, 2),
                 "range_high": round(snapshot_1d.range_high, 2),
@@ -1540,7 +1543,7 @@ class FridayPAAssistant:
                 if dynamic_added >= 3:
                     break
         elif snapshot_1d is not None:
-            if snapshot_1d.ltf_market_cycle == "TRADING_RANGE":
+            if snapshot_1d.ltf_market_cycle == "TRADING_RANGE" or snapshot_1d.cycle_uncertain:
                 anchor_bits.append(f"区间 {snapshot_1d.range_low:.2f}~{snapshot_1d.range_high:.2f}")
             else:
                 if should_plot_pb50(snapshot_1d) and snapshot_1d.pb_50_price is not None:
@@ -1563,9 +1566,16 @@ class FridayPAAssistant:
         else:
             conclusion_text = _clean_display_prose(verdict.one_line_verdict_zh)
 
+        d1_cycle_code = (
+            "UNCERTAIN"
+            if (snapshot_1d is not None and snapshot_1d.cycle_uncertain)
+            else snapshot_1h.htf_market_cycle
+        )
+        h1_cycle_code = "UNCERTAIN" if snapshot_1h.cycle_uncertain else snapshot_1h.ltf_market_cycle
+
         lines: list[str] = [
             f"📐 <b>{escape_html(symbol)} · {badge}</b>",
-            f"日线 {_cycle_zh(snapshot_1h.htf_market_cycle)} → 1H {_cycle_zh(snapshot_1h.ltf_market_cycle)}",
+            f"日线 {_cycle_zh(d1_cycle_code)} → 1H {_cycle_zh(h1_cycle_code)}",
             f"📍 {' ｜ '.join(anchor_bits)}",
             "━━━━━━━━━━━━━━━━━━",
             f"<b>结论</b>：{escape_html(conclusion_text)}",

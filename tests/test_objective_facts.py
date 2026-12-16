@@ -220,16 +220,16 @@ def test_layer1a_gap_three_states_and_cme_roll_warning() -> None:
     rows = [
         # Bar 0: baseline 6000..6004
         {"bar_close_utc": base_ts[0], "open": 6001.0, "high": 6004.0, "low": 6000.0, "close": 6003.0},
-        # Bar 1: big UP open gap (6004 -> 6020 = 16 pts >> 1.5*ATR) -> will be TOUCHED by Bar 2
-        {"bar_close_utc": base_ts[1], "open": 6021.0, "high": 6025.0, "low": 6020.0, "close": 6024.0},
-        # Bar 2: dips to 6012 (inside 6004..6020 -> TOUCHED, NOT FILLED!)
-        {"bar_close_utc": base_ts[2], "open": 6023.0, "high": 6024.0, "low": 6012.0, "close": 6022.0},
-        # Bar 3: UP open gap (6024 -> 6030) -> will be FILLED by Bar 4
-        {"bar_close_utc": base_ts[3], "open": 6031.0, "high": 6034.0, "low": 6030.0, "close": 6033.0},
-        # Bar 4: plunges to 6022 (<= 6024 -> FILLED!)
-        {"bar_close_utc": base_ts[4], "open": 6032.0, "high": 6033.0, "low": 6022.0, "close": 6023.0},
-        # Bar 5: UP open gap (6033 -> 6040) on last bar -> OPEN!
-        {"bar_close_utc": base_ts[5], "open": 6041.0, "high": 6045.0, "low": 6040.0, "close": 6044.0},
+        # Bar 1: big UP open gap (6004 -> 6044 = 40 pts >> 1.5*unbiased ATR) -> will be TOUCHED by Bar 2
+        {"bar_close_utc": base_ts[1], "open": 6045.0, "high": 6049.0, "low": 6044.0, "close": 6048.0},
+        # Bar 2: dips to 6030 (inside 6004..6044 -> TOUCHED, NOT FILLED!)
+        {"bar_close_utc": base_ts[2], "open": 6047.0, "high": 6048.0, "low": 6030.0, "close": 6046.0},
+        # Bar 3: UP open gap (6048 -> 6054) -> will be FILLED by Bar 4
+        {"bar_close_utc": base_ts[3], "open": 6055.0, "high": 6058.0, "low": 6054.0, "close": 6057.0},
+        # Bar 4: plunges to 6046 (<= 6048 -> FILLED!)
+        {"bar_close_utc": base_ts[4], "open": 6056.0, "high": 6057.0, "low": 6046.0, "close": 6047.0},
+        # Bar 5: UP open gap (6057 -> 6064) on last bar -> OPEN!
+        {"bar_close_utc": base_ts[5], "open": 6065.0, "high": 6069.0, "low": 6064.0, "close": 6068.0},
     ]
     df = pd.DataFrame(rows)
 

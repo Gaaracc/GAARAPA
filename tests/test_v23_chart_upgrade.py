@@ -39,6 +39,7 @@ class _DummyRunner:
     def __init__(self, verdict: _FridayStockChartVerdict) -> None:
         self._verdict = verdict
         self.last_system_instruction: str = ""
+        self.last_inputs: list[dict[str, Any]] = []
 
     async def run_structured(
         self,
@@ -49,6 +50,7 @@ class _DummyRunner:
         run_id: str = "",
     ) -> tuple[Any, str, int]:
         self.last_system_instruction = system_instruction
+        self.last_inputs = inputs
         return self._verdict, "gemini-test", 120
 
 
@@ -514,5 +516,117 @@ def test_bilingual_mhl_mlh_preserved_and_neutral_never_maps_to_short() -> None:
     snap_tr_mod = snap_tr.model_copy(update={"candidate_patterns": [neutral_db]})
     setup, _ = OfflineHeuristicAnalyst().analyze("rules", snap_tr_mod, [])
     assert setup.direction != "SHORT", f"NEUTRAL pattern must never map to SHORT; got {setup}"
+
+
+@pytest.mark.asyncio
+async def test_analyze_stock_charts_end_to_end_smoke_with_cycle_uncertain(tmp_path: Path) -> None:
+    """End-to-end /analyze smoke test with cycle_uncertain=True:
+    1. No Pydantic/runtime exception in chart render, router, Pass-2 prompt packing, or HTML card.
+    2. Pass-2 receives UNCERTAIN (never a hard directional channel) and Telegram header displays 结构未定.
+    3. Real AlBrooksHardValidator refuses to relax R:R to 1.0R and blocks mid-range setups into WAIT.
+    """
+    import json
+    from src.chart_renderer import render_four_scale_charts
+    from src.pa_assistant import _FridayStockSetupPlan
+    from src.validator import AlBrooksHardValidator, load_valid_rule_ids
+
+    root = Path(__file__).resolve().parents[1]
+    rules_path = root / "rules" / "al_brooks_core.md"
+    cases = {meta.case_id: (meta, htf, ltf) for meta, htf, ltf in generate_poc1_golden_cases()}
+    _, df_htf, df_ltf = cases["case_03_wide_hl_double_bottom"]
+    snap_1d = analyze_bpa_structure(df_htf, df_ltf, "ES", htf_timeframe="1W", ltf_timeframe="1D")
+    assert snap_1d.cycle_uncertain is True
+
+    htf_anc = _extract_1d_anchors(
+        symbol="ES",
+        df_1d=df_ltf,
+        snap_1d=snap_1d,
+        candidate_zone_types=["TR_EXTREME"],
+        benchmark_ctx=BenchmarkContext(),
+        days_to_earnings=None,
+    )
+    # Build a cycle_uncertain 1H snapshot with mid-range position (0.48) and nominal BROAD_BULL_CHANNEL
+    # to prove validator NEVER treats cycle_uncertain as a directional channel!
+    _, h2_htf, h2_ltf = cases["case_02_bull_channel_h2_pullback"]
+    snap_1h_raw = analyze_bpa_structure(df_ltf, h2_ltf, "ES", htf_timeframe="1D", ltf_timeframe="1H", htf_anchors=htf_anc)
+    snap_1h = snap_1h_raw.model_copy(
+        update={
+            "ltf_market_cycle": "BROAD_BULL_CHANNEL",
+            "cycle_uncertain": True,
+            "range_position_pct": 0.48,
+        }
+    )
+    chart_paths = render_four_scale_charts(df_htf, df_ltf, h2_ltf, snap_1d, snap_1h, tmp_path, "es_uncertain", htf_anchors=htf_anc)
+    assert len(chart_paths) == 4
+
+    px = snap_1h.current_price
+    atr = snap_1h.atr_20_ltf
+    # Aggressive LONG with 1.50R in mid-range: would pass on certain channel, MUST be blocked on cycle_uncertain!
+    aggressive_verdict = _FridayStockChartVerdict(
+        verdict_action="LONG",
+        one_line_verdict_zh="尝试顺势低吸做多。",
+        chart_facts_zh="价格在日线大区间中游横盘震荡，短周期出现局部反弹阳线。",
+        brooks_breakdown=[
+            "结构边界尚未彻底明朗，需以保守风控评估盈亏比与区间位置。",
+            "若处于震荡中部或无法满足高盈亏比空间，应由硬校验直接拦回观望。",
+        ],
+        setup_plan=_FridayStockSetupPlan(
+            setup_name="Bull H2",
+            entry_type="STOP",
+            entry_price=round(px, 4),
+            entry_zone_low=round(px - 0.05 * atr, 4),
+            entry_zone_high=round(px + 0.05 * atr, 4),
+            stop_loss=round(px - 1.0 * atr, 4),
+            take_profit_1=round(px + 1.55 * atr, 4),
+            invalidation_condition_zh=f"1H 收破 {px - 1.0 * atr:.2f} 失效",
+        ),
+        bull_trigger_zh="站稳区间上沿外侧并出现强跟随阳线。",
+        bear_trigger_zh="跌破区间下沿并出现连续阴线实体。",
+        discipline_note_zh="结构未定时按震荡保守标准执行，绝不降低盈亏比门槛。",
+        matched_rule_ids=["BPA-EXT-002"],
+        cited_cards=[],
+    )
+
+    dummy_runner = _DummyRunner(aggressive_verdict)
+    validator = AlBrooksHardValidator(valid_rule_ids=load_valid_rule_ids(rules_path), min_swing_rr=2.0, min_with_trend_rr=1.0)
+    assistant = FridayPAAssistant(
+        api_key="test-key",
+        runner=dummy_runner,  # type: ignore[arg-type]
+        knowledge_router=KnowledgeRouter(root),
+        validator=validator,
+    )
+    bundle = KnowledgeBundle(
+        bundle_id="v3-uncertain-smoke",
+        operating_mode="STAGE2_1H_DRILLDOWN",
+        constitution_text="test",
+        selected_cards=[],
+        visual_cases=[],
+        total_tokens_est=0,
+    )
+
+    res = await assistant.analyze_stock_charts(
+        symbol="ES",
+        run_id="run-uncertain-smoke",
+        snapshot_1d=snap_1d,
+        snapshot_1h=snap_1h,
+        stage1_status="CANDIDATE_ACTIVE",
+        stage1_reason="uncertain smoke",
+        forbidden_directions=[],
+        chart_paths=chart_paths,
+        knowledge_bundle=bundle,
+    )
+    # 1. Prompt payload sent to Pass-2 carries UNCERTAIN cleanly
+    inputs_blob = "\n".join(str(item.get("text", "")) for item in dummy_runner.last_inputs if item.get("type") == "text")
+    assert '"cycle": "UNCERTAIN"' in inputs_blob
+    assert '"ltf_market_cycle": "UNCERTAIN"' in inputs_blob
+    # 2. Layer-3 validator blocks BOTH mid-range chase & sub-2R relaxation -> forced downgrade to WAIT
+    assert res.verdict_action == "WAIT"
+    assert res.validator_downgraded is True
+    issues_joined = " | ".join(res.validator_issues)
+    assert "BPA-NEV-003" in issues_joined
+    assert "BPA-EXT-002" in issues_joined
+    assert "结构未定" in res.html_card
+    assert "原拟做多结构未通过 Layer-3 硬校验" in res.html_card
+
 
 
