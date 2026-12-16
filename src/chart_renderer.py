@@ -30,6 +30,7 @@ import numpy as np
 import pandas as pd
 
 from src.bpa_engine import compute_ema
+from src.chart_protocol import VerifiedAnnotation, parse_bar_offset
 from src.objective_facts import ObjectiveFactsBundle, PriceLevelItem, merge_same_price_levels
 from src.schemas import (
     AnchorLine,
@@ -582,6 +583,101 @@ def render_three_scale_charts(
     return paths
 
 
+def _draw_verified_layer2_annotations(
+    ax: plt.Axes,
+    m: int,
+    verified_annotations: Optional[list[VerifiedAnnotation]],
+    atr: float,
+) -> None:
+    """Layer 4 defense-in-depth renderer: draws ONLY PASS + CLEAR LAYER_2_VERIFIED annotations."""
+    if not verified_annotations:
+        return
+    pad = max(atr * 0.35, 1e-6)
+    for ann in verified_annotations:
+        if not (
+            ann.drawable
+            and ann.status == "PASS"
+            and ann.grade == "CLEAR"
+            and ann.layer == "LAYER_2_VERIFIED"
+        ):
+            continue
+
+        pts: list[tuple[int, float]] = []
+        for anc in ann.anchors:
+            try:
+                off = parse_bar_offset(anc.resolved_bar_id)
+            except ValueError:
+                continue
+            loc_i = (m - 1) + off
+            if 0 <= loc_i < m:
+                pts.append((loc_i, float(anc.price)))
+        if len(pts) < 2:
+            continue
+
+        if ann.type == "micro_double_top":
+            (x1, y1), (x2, y2) = pts[0], pts[1]
+            col = "#BE123C"
+            ax.plot([x1, x2], [y1, y2], color=col, linestyle="-", linewidth=1.6, alpha=0.92, zorder=9)
+            ax.scatter([x1, x2], [y1, y2], color=col, marker="v", s=46, zorder=10)
+            ax.text(
+                0.5 * (x1 + x2),
+                max(y1, y2) + pad,
+                "[已验] 微双顶",
+                ha="center",
+                va="bottom",
+                fontsize=7.6,
+                fontweight="bold",
+                color=col,
+                bbox=dict(boxstyle="round,pad=0.16", facecolor="#FFF1F2", edgecolor=col, linewidth=0.8),
+                zorder=11,
+            )
+        elif ann.type == "micro_double_bottom":
+            (x1, y1), (x2, y2) = pts[0], pts[1]
+            col = "#047857"
+            ax.plot([x1, x2], [y1, y2], color=col, linestyle="-", linewidth=1.6, alpha=0.92, zorder=9)
+            ax.scatter([x1, x2], [y1, y2], color=col, marker="^", s=46, zorder=10)
+            ax.text(
+                0.5 * (x1 + x2),
+                min(y1, y2) - pad,
+                "[已验] 微双底",
+                ha="center",
+                va="top",
+                fontsize=7.6,
+                fontweight="bold",
+                color=col,
+                bbox=dict(boxstyle="round,pad=0.16", facecolor="#ECFDF5", edgecolor=col, linewidth=0.8),
+                zorder=11,
+            )
+        elif ann.type == "trendline":
+            xs = [p[0] for p in pts]
+            ys = [p[1] for p in pts]
+            is_validated = ann.sub_classification == "validated_trendline"
+            col = "#7C3AED" if is_validated else "#9333EA"
+            ls = "-" if is_validated else "-."
+            lw = 1.7 if is_validated else 1.2
+            # Project modestly forward to B0 (m - 1) if close
+            slope = (ys[-1] - ys[0]) / max(xs[-1] - xs[0], 1e-9)
+            x_end = min(m - 1, xs[-1] + 6)
+            y_end = ys[0] + slope * (x_end - xs[0])
+            ax.plot([xs[0], x_end], [ys[0], y_end], color=col, linestyle=ls, linewidth=lw, alpha=0.90, zorder=9)
+            ax.scatter(xs, ys, color=col, marker="o", s=26, zorder=10)
+            lbl = "[已验] 趋势线" if is_validated else "[候选] 趋势线"
+            va = "top" if ann.anchors[0].field == "low" else "bottom"
+            y_lbl = y_end - pad * 0.6 if va == "top" else y_end + pad * 0.6
+            ax.text(
+                x_end,
+                y_lbl,
+                lbl,
+                ha="right",
+                va=va,
+                fontsize=7.4,
+                fontweight="bold" if is_validated else "normal",
+                color=col,
+                bbox=dict(boxstyle="round,pad=0.15", facecolor="#F5F3FF", edgecolor=col, linewidth=0.7),
+                zorder=11,
+            )
+
+
 def _plot_1h_drilldown_panel(
     ax: plt.Axes,
     df_1h: pd.DataFrame,
@@ -590,8 +686,9 @@ def _plot_1h_drilldown_panel(
     plan: Optional[PurePASetup] = None,
     bars_to_show: int = 80,
     objective_facts: Optional[ObjectiveFactsBundle] = None,
+    verified_annotations: Optional[list[VerifiedAnnotation]] = None,
 ) -> None:
-    """Render UI-IMG-04: 1H drill-down chart with Layer-1A deterministic facts, Layer-1B 1D anchors & B-15..B0."""
+    """Render UI-IMG-04: 1H drill-down chart with Layer-1A facts, Layer-1B candidates, Layer-2 verified & B-15..B0."""
     full_ema = compute_ema(df_1h["close"], 20).to_numpy(dtype=float)
     n_total = len(df_1h)
     start_idx = max(0, n_total - bars_to_show)
@@ -836,6 +933,9 @@ def _plot_1h_drilldown_panel(
                 zorder=8,
             )
 
+    # Layer 2 Verified Annotations (drawn ONLY when PASS + CLEAR + drawable)
+    _draw_verified_layer2_annotations(ax, m, verified_annotations, snapshot_1h.atr_20_ltf)
+
     if plan and plan.has_valid_setup:
         entry_ref = plan.effective_entry_ref()
         if entry_ref and plan.stop_loss and plan.take_profit_1:
@@ -867,6 +967,7 @@ def render_four_scale_charts(
     htf_anchors: Optional[HTFAnchors] = None,
     plan: Optional[PurePASetup] = None,
     objective_facts: Optional[ObjectiveFactsBundle] = None,
+    verified_annotations: Optional[list[VerifiedAnnotation]] = None,
 ) -> dict[str, Path]:
     """DD-F03 F03-P09: Render 4-scale US equity charts (UI-IMG-01..04) at 150 DPI with size verification."""
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -972,6 +1073,7 @@ def render_four_scale_charts(
             htf_anchors=htf_anchors,
             plan=plan,
             objective_facts=objective_facts,
+            verified_annotations=verified_annotations,
         )
         fig.tight_layout()
         fig.savefig(p_1h, facecolor=BG_COLOR)
@@ -997,6 +1099,38 @@ def render_four_scale_charts(
             except OSError:
                 pass
         raise RuntimeError(f"[ERR-F03-005] 4-scale chart rendering failed: {exc}") from exc
+
+
+def render_1h_verified_drilldown_chart(
+    df_1h: pd.DataFrame,
+    snapshot_1h: BPAStructureSnapshot,
+    output_path: Path,
+    *,
+    htf_anchors: Optional[HTFAnchors] = None,
+    plan: Optional[PurePASetup] = None,
+    objective_facts: Optional[ObjectiveFactsBundle] = None,
+    verified_annotations: Optional[list[VerifiedAnnotation]] = None,
+) -> Path:
+    """Fast re-render of ONLY the 1H drilldown PNG overlaid with Layer-1A + 1B + Layer-2 Verified."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig, ax = plt.subplots(figsize=(1600 / 150, 760 / 150), dpi=150)
+    try:
+        _plot_1h_drilldown_panel(
+            ax,
+            df_1h,
+            snapshot_1h,
+            htf_anchors=htf_anchors,
+            plan=plan,
+            objective_facts=objective_facts,
+            verified_annotations=verified_annotations,
+        )
+        fig.tight_layout()
+        fig.savefig(output_path, facecolor=BG_COLOR)
+    finally:
+        plt.close(fig)
+    if not output_path.exists() or output_path.stat().st_size <= 10_240:
+        raise RuntimeError(f"Verified 1H chart failed size check: {output_path}")
+    return output_path
 
 
 # ==============================================================================

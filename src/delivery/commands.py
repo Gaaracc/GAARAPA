@@ -674,15 +674,18 @@ class AdminCommandRouter:
             return CommandResponse(
                 authorized=True,
                 text_html=(
-                    "<b>用法</b>：<code>/analyze &lt;代码&gt; [--force]</code>\n"
+                    "<b>用法</b>：<code>/analyze &lt;代码&gt; [--force] [--fresh]</code>\n"
                     "• 常规扫描：<code>/analyze NVDA</code>（未进战区时直接告知观望原因）\n"
-                    "• 强制出图：<code>/analyze NVDA --force</code>（无论是否观望都输出 4 张高清图）"
+                    "• 强制出图：<code>/analyze NVDA --force</code>（无论是否观望都输出 4 张高清图）\n"
+                    "• 强制重算：<code>/analyze ES --fresh</code>（跳过同 K 线缓存重新识别并保留旧审计记录）"
                 ),
             )
         raw_input = args[0].strip().upper()
         sym = SYMBOL_ALIASES.get(raw_input, raw_input)
         alias_note = f"（已自动识别 {escape_html(raw_input)} → <b>{sym}</b>）" if sym != raw_input else ""
-        force = "--force" in [a.lower() for a in args[1:]]
+        flags = {a.lower() for a in args[1:]}
+        force = "--force" in flags
+        fresh = "--fresh" in flags
         if not ANALYZE_SYM_RE.match(sym):
             return CommandResponse(
                 authorized=True,
@@ -705,6 +708,7 @@ class AdminCommandRouter:
                 request_id=req_id,
                 symbol=sym,
                 force_stage2=force,
+                fresh_rerun=fresh,
                 requested_by_chat_id=self._auth.admin_chat_id,
             )
         )

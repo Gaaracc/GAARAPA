@@ -59,6 +59,10 @@ class EnvSettings(BaseSettings):
     pa_vision_enabled: bool = True
     pa_vision_model: str = "gemini-3.5-flash-lite"
     pa_vision_fallback_model: str = "gemini-4-hydrogen"
+    # V3.1 M3/M5 Governance Switches (7x24 auto-scan stays 100% deterministic by default)
+    pa_v3_annotation_mode: Literal["off", "manual_only"] = "manual_only"
+    pa_pass2_vision_mode: Literal["data_only", "verified_chart"] = "data_only"
+    pa_auto_scan_verified_types: list[str] = Field(default_factory=list)
 
     @property
     def effective_gemini_api_key(self) -> Optional[str]:

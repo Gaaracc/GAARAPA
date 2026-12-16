@@ -304,7 +304,9 @@ class VerifiedAnnotation(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    annotation_id: str = Field(default="", max_length=32)
     type: StructureType
+    sub_classification: Optional[str] = Field(default=None, max_length=40)
     layer: ChartLayer
     status: VerifierStatus
     drawable: bool
@@ -314,7 +316,7 @@ class VerifiedAnnotation(BaseModel):
     counter_evidence: list[str] = Field(default_factory=list)
     context: str = ""
     reason_codes: list[ReasonCode] = Field(default_factory=list)
-    verifier_rules_version: str = Field(default="v3.0.0-frozen", max_length=32)
+    verifier_rules_version: str = Field(default="v3.1.0-alpha1", max_length=32)
     source_labels: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -327,3 +329,166 @@ class VerifiedAnnotation(BaseModel):
             if self.type == "unknown_structure":
                 raise ValueError("unknown_structure must NEVER be drawable")
         return self
+
+
+# ---------------------------------------------------------------------------
+# V3.1 §5.2: Verified Structure Registry & Pass-2 Anti-Resurrection Gate
+# ---------------------------------------------------------------------------
+
+
+class ClaimedPatternRef(BaseModel):
+    """Structured pattern reference that Pass-2 MUST emit when citing a verified structure."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    annotation_id: str = Field(min_length=1, max_length=32)
+    type: StructureType
+    interpretation: str = Field(default="", max_length=200)
+
+
+class RegistryCheckResult(BaseModel):
+    """Result of validating Pass-2 claimed_patterns & prose against VerifiedStructureRegistry."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    passed: bool
+    violations: list[str] = Field(default_factory=list)
+    resurrected_types: list[str] = Field(default_factory=list)
+    valid_claimed_ids: list[str] = Field(default_factory=list)
+
+
+# Whitelisted pattern prose keywords for anti-resurrection checks (checked only for enabled_types)
+_PATTERN_PROSE_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "micro_double_top": ("微双顶", "微型双顶", "micro double top", "micro_double_top"),
+    "micro_double_bottom": ("微双底", "微型双底", "micro double bottom", "micro_double_bottom"),
+    "trendline": ("已验趋势线", "有效趋势线", "支撑趋势线", "阻力趋势线", "validated_trendline"),
+}
+_NEGATION_PREFIXES = ("无", "没有", "未见", "未形成", "不存在", "并非", "不是", "拒绝", "未通过", "未确认")
+
+
+class VerifiedStructureRegistry(BaseModel):
+    """Single-snapshot whitelist of verifier-PASS structures handed to Pass-2 (blocks resurrection)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    snapshot_hash: str = Field(min_length=8)
+    verifier_rules_version: str = Field(default="v3.1.0-alpha1", max_length=32)
+    enabled_types: tuple[str, ...] = ("micro_double_top", "micro_double_bottom", "trendline")
+    entries: dict[str, VerifiedAnnotation] = Field(default_factory=dict)
+
+    @property
+    def allowed_structure_ids(self) -> list[str]:
+        return sorted(self.entries.keys())
+
+    @property
+    def allowed_types(self) -> list[str]:
+        return sorted({ann.type for ann in self.entries.values()})
+
+    def registry_hash(self) -> str:
+        payload = {
+            "snapshot_hash": self.snapshot_hash,
+            "verifier_rules_version": self.verifier_rules_version,
+            "entries": [
+                {
+                    "id": aid,
+                    "type": ann.type,
+                    "sub": ann.sub_classification,
+                    "anchors": [(a.resolved_bar_id, a.field, round(a.price, 6)) for a in ann.anchors],
+                }
+                for aid, ann in sorted(self.entries.items())
+            ],
+        }
+        raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+        return hashlib.sha256(raw).hexdigest()[:24]
+
+    def to_pass2_prompt_text(self) -> str:
+        """Render ONLY verified PASS structures for Pass-2; rejected proposals are NEVER exposed."""
+        if not self.entries:
+            return (
+                "[Verified Structure Registry: 空]\n"
+                "- 本次没有任何主观形态通过 Python 几何验真；\n"
+                "- 严禁在正文中声称图上存在微双顶、微双底或已验趋势线，claimed_patterns 必须输出空列表 []。"
+            )
+        lines = [
+            f"[Verified Structure Registry | snapshot={self.snapshot_hash[:12]} | rules={self.verifier_rules_version}]",
+            "以下为本次唯一通过独立 Python 几何验真的结构（引用时必须在 claimed_patterns 填入对应 annotation_id；严禁编造列表之外的任何形态）：",
+        ]
+        for aid, ann in sorted(self.entries.items()):
+            anc_desc = ", ".join(
+                f"{a.role}={a.resolved_bar_id}.{a.field}({a.price:.2f})" for a in ann.anchors
+            )
+            sub_tag = f" [{ann.sub_classification}]" if ann.sub_classification else ""
+            lines.append(f"- {aid}: type={ann.type}{sub_tag} | anchors=[{anc_desc}]")
+        return "\n".join(lines)
+
+    def validate_claimed_patterns(
+        self,
+        claimed_patterns: list[ClaimedPatternRef],
+        *,
+        prose_text: str = "",
+        expected_snapshot_hash: Optional[str] = None,
+    ) -> RegistryCheckResult:
+        """Enforce all 5 V3.1 §5.2 registry checks + prose anti-resurrection check."""
+        violations: list[str] = []
+        resurrected: list[str] = []
+        valid_ids: list[str] = []
+
+        # Check 2: snapshot ownership
+        if expected_snapshot_hash is not None and expected_snapshot_hash != self.snapshot_hash:
+            violations.append(
+                f"REG-002: registry snapshot_hash ({self.snapshot_hash[:12]}) != current ({expected_snapshot_hash[:12]})"
+            )
+
+        for ref in claimed_patterns:
+            ann = self.entries.get(ref.annotation_id)
+            # Check 1: ID exists
+            if ann is None:
+                violations.append(f"REG-001: unknown or unverified annotation_id '{ref.annotation_id}' ({ref.type})")
+                resurrected.append(ref.type)
+                continue
+            # Check 3: PASS status & drawable
+            if ann.status != "PASS" or not ann.drawable:
+                violations.append(f"REG-003: annotation '{ref.annotation_id}' is not PASS/drawable ({ann.status})")
+                resurrected.append(ref.type)
+                continue
+            # Check 4: type consistency
+            if ann.type != ref.type:
+                violations.append(
+                    f"REG-004: annotation '{ref.annotation_id}' type mismatch (claimed={ref.type}, actual={ann.type})"
+                )
+                resurrected.append(ref.type)
+                continue
+            # Check 5: still in enabled whitelist
+            if ann.type not in self.enabled_types:
+                violations.append(f"REG-005: annotation '{ref.annotation_id}' type '{ann.type}' not in enabled_types")
+                resurrected.append(ref.type)
+                continue
+            valid_ids.append(ref.annotation_id)
+
+        # Prose anti-resurrection check: if Pass-2 affirmatively claims an enabled pattern type
+        # that is NOT present in the verified registry, flag it!
+        if prose_text:
+            low_text = prose_text.lower()
+            allowed_type_set = set(self.allowed_types)
+            for ptype in self.enabled_types:
+                if ptype in allowed_type_set:
+                    continue
+                for kw in _PATTERN_PROSE_KEYWORDS.get(ptype, ()):
+                    idx = low_text.find(kw.lower())
+                    if idx == -1:
+                        continue
+                    prefix = prose_text[max(0, idx - 8) : idx]
+                    if any(neg in prefix for neg in _NEGATION_PREFIXES):
+                        continue
+                    violations.append(
+                        f"REG-PROSE: Pass-2 prose affirmatively claimed unverified whitelisted pattern '{ptype}' via '{kw}'"
+                    )
+                    resurrected.append(ptype)
+                    break
+
+        return RegistryCheckResult(
+            passed=len(violations) == 0,
+            violations=violations,
+            resurrected_types=sorted(set(resurrected)),
+            valid_claimed_ids=valid_ids,
+        )

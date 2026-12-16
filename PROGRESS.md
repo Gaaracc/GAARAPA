@@ -55,12 +55,14 @@
   - [x] **Friday 风格多模态 PA 看图与 112 卡实盘问答引擎**：[src/pa_assistant.py](src/pa_assistant.py) 落地 `/analyze`（含 `CONDITIONAL` 条件埋伏态与 1 轮自修复）、`/scan` Top 5、直接传图看图/复盘、直接文字/`/ask` 实盘精答、`/watchlist add|remove` 持久化与 `E:\WORK\PriceAction\data\logs\pa_card_audit.jsonl` 后端审计解耦。
   - [x] **实时行情同步、时区换算与稳定性修复**：补齐过期 `1W/1D/1H` 自动同步、短连接 `genai.Client` 消除假死、中文频道正文“北京时间”准确转 `Asia/Tokyo (JST)`、修复 `f08_invalidation_monitor` 财报同步方法名拼写与异常隔离。
 
-- [x] **PA 读图引擎 V3.1 演进 — M1（确定性底座 + 协议冻结）& M2（Layer 0/1A 确定性计算事实层 + 三级知识路由）完工（`128 passed` + `6/6` 不变量审计全绿）**：
+- [x] **PA 读图引擎 V3.1 演进 — M1（确定性底座 + 协议冻结）& M2（Layer 0/1A 确定性计算事实层 + 三级知识路由）& M3（独立几何裁判 + 两阶段严格隔离 + 三段缓存与审计）全部完工（`136 passed` + `6/6` 不变量审计全绿）**：
   - [x] **M1 (`bab287a`)**：彻底剥离旧自由价格坐标原型；冻结零价格协议 [src/chart_protocol.py](src/chart_protocol.py)（`StandardizedBarWindow`、`pa_annotation_v1`、`PASS/REJECT/INCONCLUSIVE` 三态与 11 个 `ReasonCode`）。
-  - [x] **M2**：落地 [src/objective_facts.py](src/objective_facts.py)（Layer 0 严格已收盘 `B-N..B0` + Tick 归一化 SHA-256 哈希 + 完整数据源/合约/换月口径元信息；Layer 1A `Deterministic Facts`：`PDH/PDL/PDO/PDC`、分周期隔离 OR、`OPEN/TOUCHED/FILLED` 三态缺口、CME 季月换月警示、`ATR/ADR` 与同价位双源合并防挤出）；升级 [src/knowledge/router.py](src/knowledge/router.py)（三级检索：常驻核心规则 + 全 112 卡动态检索含 0 匹配 `NO_MATCH` 与动态扩容 + 形态概念关联图补充检索与 4 态 `coverage_status`）；贯通 [src/scanner.py](src/scanner.py)、[src/chart_renderer.py](src/chart_renderer.py)（Layer 1A 实线事实 vs Layer 1B 虚线候选分层渲染）、[src/pa_assistant.py](src/pa_assistant.py) 与 [src/main.py](src/main.py)；完整记录 V3.1 架构决策至 [docs/PA_CHART_ANNOTATION_ARCHITECTURE_OPTIONS.md](docs/PA_CHART_ANNOTATION_ARCHITECTURE_OPTIONS.md)。
+  - [x] **M2 (`2fc93b7`)**：落地 [src/objective_facts.py](src/objective_facts.py)（Layer 0 严格已收盘 `B-N..B0` + Tick 归一化 SHA-256 哈希 + 完整数据源/合约/换月口径元信息；Layer 1A `Deterministic Facts`：`PDH/PDL/PDO/PDC`、分周期隔离 OR、`OPEN/TOUCHED/FILLED` 三态缺口、CME 季月换月警示、`ATR/ADR` 与同价位双源合并防挤出）；升级 [src/knowledge/router.py](src/knowledge/router.py)（三级检索：常驻核心规则 + 全 112 卡动态检索含 0 匹配 `NO_MATCH` 与动态扩容 + 形态概念关联图补充检索与 4 态 `coverage_status`）；贯通 [src/scanner.py](src/scanner.py)、[src/chart_renderer.py](src/chart_renderer.py)、[src/pa_assistant.py](src/pa_assistant.py) 与 [src/main.py](src/main.py)。
+  - [x] **M3**：落地 [src/structure_verifier.py](src/structure_verifier.py)（独立纯 Python 几何裁判，首批开放 `micro_double_top`、`micro_double_bottom`、`trendline` 区分 `validated_trendline` vs `candidate_trendline`，含极值簇 Pivot Cluster 唯一解、ATR 吸附跳变上限、显著性去噪与图文方向一致性仲裁）、[src/annotation_cache.py](src/annotation_cache.py)（Pass-1 / Verifier / Pass-2 三段独立版本哈希缓存、`--fresh` 保留历史归档与全量 `pa_annotation_audit.jsonl`）、[src/chart_protocol.py](src/chart_protocol.py)（`VerifiedStructureRegistry` 5 项校验 + 正文反复活拦截），以及 [src/pa_assistant.py](src/pa_assistant.py) / [src/chart_renderer.py](src/chart_renderer.py) / [src/main.py](src/main.py)（严格仅限手动 `/analyze` 的两阶段物理隔离、`PA_PASS2_VISION_MODE=data_only` 默认关图反复活、Pass-1 超时/503 无缝降级 `1A+1B` 确定性成品图）。
 
 ## 下一步执行路线（严格按 `SPEC-002` 与 `PA V3.1` 路线）
-- [ ] **PA V3.1 M3（独立 Python 几何裁判 + 两轮 AI 物理隔离 + `Verified Structure Registry` + 三阶段独立缓存）**：接入首批 `micro_double_top` / `micro_double_bottom` / `trendline`（区分 `candidate` vs `validated`），防 Pass-2 复活假形态。
+- [ ] **PA V3.1 M4（ES/NQ 历史样本校准与独立验收评估）**：导出按行情事件/交易日严格隔离的 `dev_calibration` 与 `holdout_eval` 样本包（含困难负例）与一键离线评估脚本，按形态单独统计 `TP / FP / FN / Precision / Recall` 与置信下限，校准参数后再逐类扩展 B/C 类形态。
+- [ ] **PA V3.1 M5（Shadow Mode 影子运行 → 单类白名单灰度开放自动扫描）**：默认 `PA_AUTO_SCAN_VERIFIED_TYPES=[]` 保持 7×24 纯确定性图层，达标后再按影子运行 + 自动回滚护栏逐步开放。
 - [ ] **Phase 5（`W5-01` ～ `W5-04`）— 24/7 实盘试运行与复盘调优**：持续观察美股实盘周期中的 `/macro`、`/scan`、`/analyze` 与持仓结构失效预警表现，并完成首期周日双轨 MFE/MAE 复盘验收。
 
 ## 待处理技术债 / Backlog（已记录，按需排期）

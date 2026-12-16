@@ -184,6 +184,7 @@ class ManualAnalyzeRequestEvent(BaseEvent):
     request_id: str
     symbol: str
     force_stage2: bool = False
+    fresh_rerun: bool = False
     requested_by_chat_id: int
 
 

@@ -349,6 +349,8 @@ class TradingBotApplication:
             and config.env.effective_gemini_api_key
             and config.env.app_env != "test"
         ):
+            from src.annotation_cache import AnnotationAuditLogger, AnnotationStageCache
+
             self._pa_ai_enabled = True
             self.pa_assistant = FridayPAAssistant(
                 api_key=config.env.effective_gemini_api_key,
@@ -362,11 +364,21 @@ class TradingBotApplication:
                 stock_context_provider=self._build_stock_qa_context,
                 known_symbols_provider=self._list_known_symbols,
                 audit_log_path=config.env.data_dir / "logs" / "pa_card_audit.jsonl",
+                v3_annotation_mode=config.env.pa_v3_annotation_mode,
+                pass2_vision_mode=config.env.pa_pass2_vision_mode,
+                stage_cache=AnnotationStageCache(
+                    cache_path=config.env.data_dir / "cache" / "pa_v3_stage_cache.json"
+                ),
+                annotation_audit_logger=AnnotationAuditLogger(
+                    log_path=config.env.data_dir / "logs" / "pa_annotation_audit.jsonl"
+                ),
             )
             logger.info(
-                "Friday-style PA vision & 112-card Q&A engine enabled (primary=%s, fallback=%s)",
+                "Friday-style PA vision & 112-card Q&A engine enabled (primary=%s, fallback=%s, v3_mode=%s, pass2_vision=%s)",
                 config.env.pa_vision_model,
                 config.env.pa_vision_fallback_model,
+                config.env.pa_v3_annotation_mode,
+                config.env.pa_pass2_vision_mode,
                 extra={"service": "runtime_init"},
             )
         self.pa_pipeline = PurePAPipeline(
@@ -1558,6 +1570,7 @@ class TradingBotApplication:
         symbol: str,
         trigger_source: str,
         force_stage2: bool = False,
+        fresh_rerun: bool = False,
     ) -> Optional[PASetupFrozenEvent]:
         """Execute Stage-1 -> Stage-2 -> F04 Router -> F05 Clean-Room Node-B for one symbol."""
         sym = symbol.upper()
@@ -1773,6 +1786,9 @@ class TradingBotApplication:
                     knowledge_bundle=bundle,
                     macro_overlay_line_zh=macro_overlay,
                     objective_facts_text=facts_1h_text,
+                    bar_window_1h=s2.bar_window_1h,
+                    enable_v3_two_stage=is_manual,
+                    fresh_rerun=fresh_rerun,
                 )
             except Exception as exc:
                 logger.warning(
@@ -1791,6 +1807,22 @@ class TradingBotApplication:
                         chart_paths=s2.chart_paths,
                     )
                 return None
+
+            # V3.1 Layer-2 Verified overlay: re-render ONLY 1H drilldown chart when verified annotations exist
+            if pa_res.verified_annotations and "1h_drill" in chart_paths_obj:
+                try:
+                    from src.chart_renderer import render_1h_verified_drilldown_chart
+
+                    render_1h_verified_drilldown_chart(
+                        df_1h=df_1h,
+                        snapshot_1h=snap_1h,
+                        output_path=chart_paths_obj["1h_drill"],
+                        htf_anchors=anchors,
+                        objective_facts=s2.objective_facts_1h,
+                        verified_annotations=pa_res.verified_annotations,
+                    )
+                except Exception as exc:
+                    logger.debug("Verified 1H re-render skipped, keeping deterministic 1A+1B chart: %s", exc)
 
             # Actionable LONG/SHORT -> write back TBL-08 analysis_runs & enter F06/F07(P1)/F08/F09 closed loop!
             if pa_res.verdict_action in ("LONG", "SHORT") and pa_res.frozen_setup is not None:
@@ -1955,7 +1987,10 @@ class TradingBotApplication:
                 try:
                     if isinstance(ev, ManualAnalyzeRequestEvent):
                         await self.process_symbol_scan_and_pa(
-                            ev.symbol, "MANUAL_CMD", force_stage2=ev.force_stage2
+                            ev.symbol,
+                            "MANUAL_CMD",
+                            force_stage2=ev.force_stage2,
+                            fresh_rerun=ev.fresh_rerun,
                         )
                     elif isinstance(ev, HighImpactMacroEvent):
                         enabled_syms = {w.symbol.upper() for w in self.config.watchlist.watchlist if w.enabled}

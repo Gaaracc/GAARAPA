@@ -33,6 +33,21 @@ from typing import Any, Awaitable, Callable, Literal, Optional
 
 from pydantic import BaseModel, Field
 
+from src.annotation_cache import (
+    AnnotationAuditLogger,
+    AnnotationStageCache,
+    compute_pass1_cache_key,
+    compute_pass2_cache_key,
+    compute_selected_cards_hash,
+    compute_verifier_cache_key,
+)
+from src.chart_protocol import (
+    AnnotationProposalBatch,
+    ClaimedPatternRef,
+    StandardizedBarWindow,
+    VerifiedAnnotation,
+    VerifiedStructureRegistry,
+)
 from src.core.budget import BudgetExceededError, BudgetGuard
 from src.core.clock import Clock, SystemClock
 from src.delivery.formatter import escape_html
@@ -47,6 +62,13 @@ from src.schemas import (
     compute_frozen_pa_sha256,
 )
 from src.storage.repositories import LLMUsageEntry, TradingRepository
+from src.structure_verifier import (
+    VERIFIER_RULES_VERSION,
+    VerificationBatchResult,
+    VerifierRuleConfig,
+    enforce_direction_consistency,
+    verify_proposal_batch,
+)
 from src.validator import AlBrooksHardValidator, format_expected_vs_saw
 
 logger = logging.getLogger(__name__)
@@ -162,6 +184,11 @@ class _FridayStockChartVerdict(BaseModel):
     cited_cards: list[_CitedCardRef] = Field(
         default_factory=list,
         max_length=8,
+    )
+    claimed_patterns: list[ClaimedPatternRef] = Field(
+        default_factory=list,
+        max_length=6,
+        description="仅当引用 Verified Structure Registry 中已通过 Python 验真的形态时填写对应 annotation_id 与 type，否则留空 []。",
     )
 
 
@@ -391,6 +418,12 @@ class StockPAAnalysisResult:
     conditional_invalidation_level: Optional[float] = None
     conditional_target_1: Optional[float] = None
     conditional_target_2: Optional[float] = None
+    verified_annotations: list[VerifiedAnnotation] = field(default_factory=list)
+    registry_violations: list[str] = field(default_factory=list)
+    direction_conflicts: list[str] = field(default_factory=list)
+    pass1_cache_hit: bool = False
+    pass2_cache_hit: bool = False
+    pass1_fallback_error: Optional[str] = None
 
 
 # ---------------------------------------------------------------------------
@@ -647,13 +680,28 @@ class FridayPAAssistant:
         stock_context_provider: Optional[Callable[[str], Awaitable[Optional[dict[str, Any]]]]] = None,
         known_symbols_provider: Optional[Callable[[], set[str]]] = None,
         audit_log_path: Optional[Path] = None,
+        v3_annotation_mode: Literal["off", "manual_only"] = "manual_only",
+        pass2_vision_mode: Literal["data_only", "verified_chart"] = "data_only",
+        stage_cache: Optional[AnnotationStageCache] = None,
+        annotation_audit_logger: Optional[AnnotationAuditLogger] = None,
+        verifier_config: Optional[VerifierRuleConfig] = None,
     ):
         self.knowledge_router = knowledge_router
         self.validator = validator
         self._clock = clock or SystemClock()
+        self._primary_model = primary_model
         self._stock_context_provider = stock_context_provider
         self._known_symbols_provider = known_symbols_provider
         self._audit_log_path = Path(audit_log_path) if audit_log_path is not None else None
+        self.v3_annotation_mode = v3_annotation_mode
+        self.pass2_vision_mode = pass2_vision_mode
+        self._stage_cache = stage_cache or AnnotationStageCache()
+        self._annotation_audit_logger = annotation_audit_logger or AnnotationAuditLogger(
+            log_path=(self._audit_log_path.parent / "pa_annotation_audit.jsonl")
+            if self._audit_log_path is not None
+            else None
+        )
+        self._verifier_config = verifier_config or VerifierRuleConfig()
         self._runner = runner or _GeminiPARunner(
             api_key=api_key,
             primary_model=primary_model,
@@ -662,6 +710,86 @@ class FridayPAAssistant:
             budget_guard=budget_guard,
             clock=self._clock,
         )
+
+    async def run_pass1_structure_detective(
+        self,
+        *,
+        symbol: str,
+        run_id: str,
+        bar_window_1h: StandardizedBarWindow,
+        knowledge_bundle: KnowledgeBundle,
+        objective_facts_text: Optional[str] = None,
+        clean_chart_path: Optional[Path] = None,
+        fresh_rerun: bool = False,
+        objective_facts_version: str = "v3.1-m2",
+    ) -> tuple[AnnotationProposalBatch, bool, Optional[str]]:
+        """V3.1 Pass-1 (Detective): strictly zero-price `pa_annotation_v1` hypothesis extractor.
+
+        Returns `(proposal_batch, cache_hit, fallback_error)`. Never raises on timeout/503/invalid
+        schema; returns empty batch so caller degrades cleanly to Layer 1A+1B deterministic chart.
+        """
+        selected_ids = [c.card_id for c in knowledge_bundle.selected_cards]
+        cards_hash = compute_selected_cards_hash(selected_ids)
+        p1_key = compute_pass1_cache_key(
+            symbol=symbol,
+            timeframe=bar_window_1h.timeframe,
+            session_mode=bar_window_1h.session_mode,
+            closed_bar_data_hash=bar_window_1h.closed_bar_data_hash,
+            selected_cards_hash=cards_hash,
+            objective_facts_version=objective_facts_version,
+            data_normalization_version=bar_window_1h.data_normalization_version,
+            model_version=self._primary_model,
+        )
+        cached = self._stage_cache.get("pass1", p1_key, fresh=fresh_rerun)
+        if cached is not None:
+            try:
+                return AnnotationProposalBatch.model_validate(cached), True, None
+            except Exception:
+                pass
+
+        packed_cards = pack_cards_for_prompt(knowledge_bundle.selected_cards, max_total_chars=14_000)
+        enabled_str = ", ".join(self._verifier_config.enabled_types)
+        p1_system = (
+            "你是 Al Brooks Price Action 形态侦探（Pass-1），只负责从干净图和 B-40..B0 OHLC 编号表中提出候选结构假设，"
+            "不做交易建议、不给价格。\n"
+            "【铁律】\n"
+            "1. 严禁输出任何价格、像素坐标或百分比置信度；每个 anchor 只能报 bar_id（如 'B-8'、'B0'）、field（open/high/low/close）和 role。\n"
+            f"2. 当前白名单可验证形态：{enabled_str}。其它无法归类但明显异常的结构可输出 type='unknown_structure', grade='UNCERTAIN'。\n"
+            "3. 离散证据等级只能选 CLEAR / BORDERLINE / UNCERTAIN；同时必须写清 evidence（支持依据）和 counter_evidence（反对依据）。\n"
+            "4. 宁缺毋滥：若盘面没有清晰形态证据，直接输出空列表 annotations: []；严禁为了匹配参考卡片硬凑形态！\n\n"
+            f"=== 参考卡片（仅作辅助，不代表图上必然存在）===\n{packed_cards}"
+        )
+        facts_sec = f"\n\n{objective_facts_text.strip()}" if objective_facts_text else ""
+        p1_user = (
+            f"请检查 {symbol} {bar_window_1h.timeframe} 最新已收盘窗口，按 pa_annotation_v1 协议输出候选结构假设。\n"
+            f"=== B-40..B0 OHLC 编号数据表 ===\n{bar_window_1h.to_ohlc_table_text(41)}"
+            f"{facts_sec}"
+        )
+        p1_inputs: list[dict[str, Any]] = [{"type": "text", "text": p1_user}]
+        if clean_chart_path is not None and clean_chart_path.exists():
+            b64 = base64.b64encode(clean_chart_path.read_bytes()).decode("utf-8")
+            p1_inputs.append({"type": "image", "data": b64, "mime_type": "image/png"})
+
+        try:
+            batch_obj, _, _ = await self._runner.run_structured(
+                system_instruction=p1_system,
+                inputs=p1_inputs,
+                schema_cls=AnnotationProposalBatch,
+                run_id=f"{run_id}:p1",
+            )
+            if not isinstance(batch_obj, AnnotationProposalBatch):
+                raise TypeError(f"Expected AnnotationProposalBatch, got {type(batch_obj).__name__}")
+            self._stage_cache.put(
+                "pass1",
+                p1_key,
+                batch_obj.model_dump(mode="json"),
+                fresh_rerun=fresh_rerun,
+            )
+            return batch_obj, False, None
+        except Exception as exc:
+            err_msg = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+            logger.warning("V3.1 Pass-1 detective degraded cleanly for %s: %s", symbol, err_msg)
+            return AnnotationProposalBatch(annotations=[]), False, err_msg
 
     def _record_card_audit(
         self,
@@ -761,14 +889,79 @@ class FridayPAAssistant:
         knowledge_bundle: KnowledgeBundle,
         macro_overlay_line_zh: Optional[str] = None,
         objective_facts_text: Optional[str] = None,
+        bar_window_1h: Optional[StandardizedBarWindow] = None,
+        enable_v3_two_stage: bool = False,
+        fresh_rerun: bool = False,
+        clean_chart_path: Optional[Path] = None,
+        pass2_vision_mode_override: Optional[Literal["data_only", "verified_chart"]] = None,
     ) -> StockPAAnalysisResult:
-        """Run Clean-Room Node-B multimodal PA analysis + Layer-3 check + post-freeze macro note."""
-        # STRICT CLEAN-ROOM: `macro_overlay_line_zh` is NEVER passed into the Gemini prompt!
+        """Run Clean-Room Node-B PA analysis (V3.1 two-stage isolated when enabled) + Layer-3 check."""
+        # STRICT CLEAN-ROOM: `macro_overlay_line_zh` is NEVER passed into any Gemini prompt!
         from src.chart_renderer import should_plot_pb50
+
+        v3_active = (
+            enable_v3_two_stage
+            and self.v3_annotation_mode != "off"
+            and bar_window_1h is not None
+        )
+        effective_vision_mode = pass2_vision_mode_override or self.pass2_vision_mode
+
+        # V3.1 Stage 1: Pass-1 Detective -> Independent Python Verifier
+        pass1_batch: Optional[AnnotationProposalBatch] = None
+        pass1_cache_hit = False
+        pass1_fallback_error: Optional[str] = None
+        verif_res: Optional[VerificationBatchResult] = None
+        registry: Optional[VerifiedStructureRegistry] = None
+        drawable_annotations: list[VerifiedAnnotation] = []
+
+        if v3_active and bar_window_1h is not None:
+            p1_clean = clean_chart_path or chart_paths.get("clean_1h") or chart_paths.get("1h_drill")
+            pass1_batch, pass1_cache_hit, pass1_fallback_error = await self.run_pass1_structure_detective(
+                symbol=symbol,
+                run_id=run_id,
+                bar_window_1h=bar_window_1h,
+                knowledge_bundle=knowledge_bundle,
+                objective_facts_text=objective_facts_text,
+                clean_chart_path=p1_clean,
+                fresh_rerun=fresh_rerun,
+            )
+            v_key = compute_verifier_cache_key(
+                closed_bar_data_hash=bar_window_1h.closed_bar_data_hash,
+                pass1_batch=pass1_batch,
+                verifier_rules_version=self._verifier_config.rules_version,
+            )
+            v_cached = self._stage_cache.get("verifier", v_key, fresh=fresh_rerun)
+            if v_cached is not None:
+                try:
+                    verif_res = VerificationBatchResult.model_validate(v_cached)
+                except Exception:
+                    verif_res = None
+            if verif_res is None:
+                verif_res = verify_proposal_batch(
+                    bar_window_1h,
+                    pass1_batch,
+                    cfg=self._verifier_config,
+                )
+                self._stage_cache.put(
+                    "verifier",
+                    v_key,
+                    verif_res.model_dump(mode="json"),
+                    fresh_rerun=fresh_rerun,
+                )
+            registry = verif_res.registry
+            drawable_annotations = list(verif_res.drawable_annotations)
 
         packed_cards = pack_cards_for_prompt(knowledge_bundle.selected_cards, max_total_chars=22_000)
         min_wt_rr = float(self.validator.min_with_trend_rr) if self.validator is not None else 1.0
         min_rev_rr = float(self.validator.min_swing_rr) if self.validator is not None else 2.0
+
+        registry_rule_clause = (
+            "\n8. 【Verified Structure Registry 防复活铁律】你只能引用下方 `Verified Structure Registry` 中明确列出的已验真结构，"
+            "并在 claimed_patterns 中填入对应的 annotation_id 和 type；若 Registry 为空，严禁在正文中宣称图上存在微双顶、微双底或已验趋势线，"
+            "claimed_patterns 必须为空列表 []。仍须基于整体价格位置和周期独立判断大势。"
+            if registry is not None
+            else ""
+        )
 
         system_prompt = (
             "你是精通 Al Brooks Price Action（阿布价格行为学）的资深机构交易员，你的分析风格对标顶级 PA 助手 Friday：\n"
@@ -789,7 +982,8 @@ class FridayPAAssistant:
             "   - 【WAIT】：处于 TR 中部、Barbwire/TTR 铁丝网、空间不足 1:1 负期望或方向完全混乱时，输出 WAIT 并在 bull_trigger_zh / bear_trigger_zh 写清等待条件。\n"
             "   - 若 forbidden_directions 禁止了某方向，无论 LONG/SHORT 还是 CONDITIONAL 都严禁给出该方向计划。\n"
             "   - 人工门禁：所有价位仅作结构参考，严禁使用“自动下单/自动止损/自动平仓”等措辞。\n"
-            "7. 【反确认偏误铁律】下方召回的参考卡片仅作为核对清单，绝不代表当前图表必然存在对应形态；若图上没有清晰客观证据，直接忽略无关卡片，严禁为了匹配卡片硬凑或脑补不存在的形态！\n\n"
+            "7. 【反确认偏误铁律】下方召回的参考卡片仅作为核对清单，绝不代表当前图表必然存在对应形态；若图上没有清晰客观证据，直接忽略无关卡片，严禁为了匹配卡片硬凑或脑补不存在的形态！"
+            f"{registry_rule_clause}\n\n"
             "=== 本次精准路由的《Price Action 笔记》无损卡片正文 ===\n"
             f"{packed_cards}"
         )
@@ -829,28 +1023,56 @@ class FridayPAAssistant:
                 ]
             facts_payload["1d_anchors"] = d1_dict
 
-        import json
-
         layer1a_block = (
             f"\n\n=== Layer 1A 确定性计算事实（请直接引用下方精确数值，勿凭空估算或重画）===\n{objective_facts_text.strip()}"
             if objective_facts_text and objective_facts_text.strip()
             else ""
         )
+        # STRICT ISOLATION: Pass-2 receives ONLY verified PASS structures (NEVER rejected Pass-1 proposals!)
+        registry_block = (
+            f"\n\n=== Layer 3 独立验真白名单（仅允许引用下方 PASS 结构）===\n{registry.to_pass2_prompt_text()}"
+            if registry is not None
+            else ""
+        )
+        ohlc_tail_block = (
+            f"\n\n=== 最近已收盘 1H K 线数据表 ===\n{bar_window_1h.to_ohlc_table_text(20)}"
+            if (v3_active and bar_window_1h is not None and effective_vision_mode == "data_only")
+            else ""
+        )
         user_text = (
-            f"请结合附带的 {symbol} 多尺度图表与下方零未来函数结构数据，"
-            "先完成左→中→右真实状态分段，再按 Friday 极简实战风格完成深度 Al Brooks 价格行为研判。\n"
+            f"请结合 {symbol} 的零未来函数结构数据"
+            + ("（纯结构化数据模式，严格遵守 Verified Structure Registry）" if (v3_active and effective_vision_mode == "data_only") else "与附带的多尺度图表")
+            + "，先完成左→中→右真实状态分段，再按 Friday 极简实战风格完成深度 Al Brooks 价格行为研判。\n"
             "数据快照：\n"
             f"{json.dumps(facts_payload, ensure_ascii=False, indent=2)}"
             f"{layer1a_block}"
+            f"{registry_block}"
+            f"{ohlc_tail_block}"
         )
 
+        # V3.1 §5.2: In `data_only` mode, Pass-2 does NOT receive raw candlestick images (blocks pixel resurrection)
         inputs: list[dict[str, Any]] = [{"type": "text", "text": user_text}]
-        preferred_keys = ("1w_macro", "1d_ctx", "1d_micro", "1h_drill", "macro", "context", "micro")
-        for key in preferred_keys:
-            p = chart_paths.get(key)
-            if p is not None and p.exists():
-                b64 = base64.b64encode(p.read_bytes()).decode("utf-8")
-                inputs.append({"type": "image", "data": b64, "mime_type": "image/png"})
+        attach_images = (not v3_active) or (effective_vision_mode == "verified_chart")
+        if attach_images:
+            preferred_keys = ("1w_macro", "1d_ctx", "1d_micro", "1h_drill", "macro", "context", "micro")
+            for key in preferred_keys:
+                p = chart_paths.get(key)
+                if p is not None and p.exists():
+                    b64 = base64.b64encode(p.read_bytes()).decode("utf-8")
+                    inputs.append({"type": "image", "data": b64, "mime_type": "image/png"})
+
+        def _check_registry(v: _FridayStockChartVerdict) -> list[str]:
+            if registry is None or bar_window_1h is None:
+                return []
+            prose = " ".join(
+                [v.one_line_verdict_zh, v.chart_facts_zh] + list(v.brooks_breakdown)
+            )
+            chk = registry.validate_claimed_patterns(
+                v.claimed_patterns,
+                prose_text=prose,
+                expected_snapshot_hash=bar_window_1h.closed_bar_data_hash,
+            )
+            return list(chk.violations)
 
         def _validate_verdict(
             v: _FridayStockChartVerdict,
@@ -960,17 +1182,62 @@ class FridayPAAssistant:
                 return "WAIT", msgs, fb, val_res.computed_net_rr
             return act, [], "", val_res.computed_net_rr
 
-        # Bounded 2-attempt loop: Attempt 1 + at most 1 Expected-vs-Saw repair pass
-        verdict_obj, model_used, latency_ms = await self._runner.run_structured(
-            system_instruction=system_prompt,
-            inputs=inputs,
-            schema_cls=_FridayStockChartVerdict,
-            run_id=run_id,
-        )
-        assert isinstance(verdict_obj, _FridayStockChartVerdict)
+        def _validate_with_registry(
+            v: _FridayStockChartVerdict,
+        ) -> tuple[Literal["LONG", "SHORT", "CONDITIONAL", "WAIT"], list[str], str, Optional[float], list[str]]:
+            reg_viols = _check_registry(v)
+            if reg_viols:
+                fb_reg = (
+                    "VerifiedStructureRegistry 反复活拦截：\n"
+                    + "\n".join(f"- {rv}" for rv in reg_viols)
+                    + f"\n允许引用的 annotation_id 仅限：{registry.allowed_structure_ids if registry else []}。"
+                )
+                return "WAIT", list(reg_viols[:3]), fb_reg, None, reg_viols
+            act_v, msgs_v, fb_v, rr_v = _validate_verdict(v)
+            return act_v, msgs_v, fb_v, rr_v, []
+
+        # V3.1 Stage 2: Pass-2 cache lookup + Bounded 2-attempt loop
+        pass2_cache_hit = False
+        p2_cache_key: Optional[str] = None
+        verdict_obj: Optional[_FridayStockChartVerdict] = None
+        model_used = self._primary_model
+        latency_ms = 0
+
+        if v3_active and bar_window_1h is not None and registry is not None and pass1_fallback_error is None:
+            p2_cache_key = compute_pass2_cache_key(
+                symbol=symbol,
+                timeframe=bar_window_1h.timeframe,
+                session_mode=bar_window_1h.session_mode,
+                closed_bar_data_hash=bar_window_1h.closed_bar_data_hash,
+                verified_registry_hash=registry.registry_hash(),
+                selected_cards_hash=compute_selected_cards_hash(
+                    [c.card_id for c in knowledge_bundle.selected_cards]
+                ),
+                objective_facts_version="v3.1-m2",
+                model_version=self._primary_model,
+                vision_mode=effective_vision_mode,
+            )
+            cached_p2 = self._stage_cache.get("pass2", p2_cache_key, fresh=fresh_rerun)
+            if cached_p2 is not None:
+                try:
+                    verdict_obj = _FridayStockChartVerdict.model_validate(cached_p2["verdict"])
+                    model_used = str(cached_p2.get("model_used", self._primary_model))
+                    latency_ms = 0
+                    pass2_cache_hit = True
+                except Exception:
+                    verdict_obj = None
+
+        if verdict_obj is None:
+            verdict_obj, model_used, latency_ms = await self._runner.run_structured(
+                system_instruction=system_prompt,
+                inputs=inputs,
+                schema_cls=_FridayStockChartVerdict,
+                run_id=run_id,
+            )
+            assert isinstance(verdict_obj, _FridayStockChartVerdict)
 
         initial_proposed_action = verdict_obj.verdict_action
-        final_action, val_issue_msgs, repair_fb, computed_rr = _validate_verdict(verdict_obj)
+        final_action, val_issue_msgs, repair_fb, computed_rr, reg_violations = _validate_with_registry(verdict_obj)
         downgraded = bool(val_issue_msgs)
         attempts_log: list[dict[str, Any]] = [
             {
@@ -981,14 +1248,17 @@ class FridayPAAssistant:
                 "validated_action": final_action,
                 "computed_net_rr": computed_rr,
                 "issues": list(val_issue_msgs),
+                "registry_violations": list(reg_violations),
+                "pass2_cache_hit": pass2_cache_hit,
             }
         ]
 
-        # Single targeted repair pass if Attempt 1 failed geometric / R:R check (skip hard Barbwire/forbidden-dir)
-        is_hard_unrepairable = snapshot_1h.is_barbwire or any(
-            "BPA-NEV-001" in m or "大周期纪律禁止" in m for m in val_issue_msgs
+        # Single targeted repair pass if Attempt 1 failed geometric / R:R / Registry anti-resurrection check
+        is_hard_unrepairable = (not reg_violations) and (
+            snapshot_1h.is_barbwire
+            or any("BPA-NEV-001" in m or "大周期纪律禁止" in m for m in val_issue_msgs)
         )
-        if downgraded and repair_fb and not is_hard_unrepairable:
+        if downgraded and repair_fb and not is_hard_unrepairable and not pass2_cache_hit:
             repair_inputs = list(inputs)
             repair_inputs[0] = {
                 "type": "text",
@@ -996,7 +1266,8 @@ class FridayPAAssistant:
                     user_text
                     + "\n\n=== 硬校验反馈（请做 1 次定向复核修正）===\n"
                     + repair_fb
-                    + f"\n请严格按交易者方程复核真实结构位（顺势净空间 >= {min_wt_rr:.1f}R，逆势反转/MTR 目标空间 >= {min_rev_rr:.1f}R）；"
+                    + f"\n请严格按交易者方程复核真实结构位（顺势净空间 >= {min_wt_rr:.1f}R，逆势反转/MTR 目标空间 >= {min_rev_rr:.1f}R），"
+                    "并严格只引用 Verified Structure Registry 内已通过 Python 验真的形态 ID；"
                     "若存在更合理的真实触发价/磁体目标请修正（或改用 CONDITIONAL 条件埋伏）；"
                     "若真实盘面空间确实不足或违背纪律，请诚实返回 verdict_action='WAIT'，并同步把 one_line_verdict_zh 改写为观望等待结论。"
                 ),
@@ -1012,7 +1283,7 @@ class FridayPAAssistant:
                 verdict_obj = repaired_obj
                 model_used = model_used2
                 latency_ms += latency_ms2
-                final_action, val_issue_msgs, _, computed_rr = _validate_verdict(verdict_obj)
+                final_action, val_issue_msgs, _, computed_rr, reg_violations = _validate_with_registry(verdict_obj)
                 downgraded = bool(val_issue_msgs)
                 attempts_log.append(
                     {
@@ -1023,10 +1294,61 @@ class FridayPAAssistant:
                         "validated_action": final_action,
                         "computed_net_rr": computed_rr,
                         "issues": list(val_issue_msgs),
+                        "registry_violations": list(reg_violations),
                     }
                 )
             except Exception as exc:
                 logger.debug("Optional PA repair pass failed cleanly, keeping downgraded WAIT: %s", exc)
+
+        # Persist verified Pass-2 output into independent Pass-2 stage cache
+        if p2_cache_key is not None and not pass2_cache_hit:
+            self._stage_cache.put(
+                "pass2",
+                p2_cache_key,
+                {
+                    "verdict": verdict_obj.model_dump(mode="json"),
+                    "model_used": model_used,
+                },
+                fresh_rerun=fresh_rerun,
+            )
+
+        # Chart-vs-Verdict Direction Consistency Arbitration (risk validator wins conflicts)
+        cond_plan = verdict_obj.conditional_plan if final_action == "CONDITIONAL" else None
+        cond_dir = cond_plan.direction if cond_plan is not None else None
+        final_drawable, direction_conflicts = enforce_direction_consistency(
+            drawable_annotations,
+            final_action,
+            conditional_direction=cond_dir,
+        )
+        if direction_conflicts:
+            conflict_tail = " ".join(direction_conflicts)
+            verdict_obj = verdict_obj.model_copy(
+                update={
+                    "discipline_note_zh": f"{verdict_obj.discipline_note_zh.rstrip('。')}。{conflict_tail}"[:300]
+                }
+            )
+
+        # Full append-only V3.1 JSONL audit (CLEAR_PASS/CLEAR_REJECT/BORDERLINE/INCONCLUSIVE/UNKNOWN/FALLBACK)
+        if v3_active and bar_window_1h is not None:
+            self._annotation_audit_logger.log_run(
+                run_id=run_id,
+                symbol=symbol,
+                timeframe=bar_window_1h.timeframe,
+                session_mode=bar_window_1h.session_mode,
+                closed_bar_data_hash=bar_window_1h.closed_bar_data_hash,
+                verifier_rules_version=self._verifier_config.rules_version,
+                vision_mode=effective_vision_mode,
+                pass1_cache_hit=pass1_cache_hit,
+                pass1_fallback_error=pass1_fallback_error,
+                fresh_rerun=fresh_rerun,
+                raw_proposals=pass1_batch,
+                verified_results=verif_res.all_results if verif_res is not None else [],
+                selected_cards=[c.card_id for c in knowledge_bundle.selected_cards],
+                omitted_cards=list(knowledge_bundle.omitted_cards),
+                coverage_status=knowledge_bundle.coverage_status,
+                registry_violations=reg_violations,
+                direction_conflicts=direction_conflicts,
+            )
 
         # Render crisp, upright Friday-style Telegram HTML card
         pure_pa_html_card = self._render_stock_card_html(
@@ -1146,8 +1468,6 @@ class FridayPAAssistant:
             cited_cards=cited,
         )
 
-        cond_plan = verdict_obj.conditional_plan if final_action == "CONDITIONAL" else None
-        cond_dir = cond_plan.direction if cond_plan is not None else None
         cond_trigger = float(cond_plan.trigger_price) if cond_plan is not None else None
         cond_inv = float(cond_plan.invalidation_level) if cond_plan is not None else None
         cond_tp1 = float(cond_plan.target_1) if cond_plan is not None else None
@@ -1171,6 +1491,12 @@ class FridayPAAssistant:
             conditional_invalidation_level=cond_inv,
             conditional_target_1=cond_tp1,
             conditional_target_2=cond_tp2,
+            verified_annotations=final_drawable,
+            registry_violations=reg_violations,
+            direction_conflicts=direction_conflicts,
+            pass1_cache_hit=pass1_cache_hit,
+            pass2_cache_hit=pass2_cache_hit,
+            pass1_fallback_error=pass1_fallback_error,
         )
 
     def _render_stock_card_html(
