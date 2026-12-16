@@ -40,6 +40,11 @@ AnchorKind = Literal[
     "1D_GAP_EDGE",
     "1D_MAJOR_HL",
     "1D_MAJOR_LH",
+    "1D_TR_HIGH",
+    "1D_TR_LOW",
+    "1D_TR_MID",
+    "1D_BO_POINT",
+    "1D_MM_TARGET",
     "PREV_DAY_HIGH",
     "PREV_DAY_LOW",
     "PREV_DAY_OPEN",
@@ -118,12 +123,41 @@ class ChannelFit(BaseModel):
     )
 
 
+class MarketSegment(BaseModel):
+    """A causally segmented regime slice within the active analysis window."""
+
+    start_idx: int = Field(ge=0)
+    end_idx: int = Field(ge=0)
+    cycle: MarketCycle
+    label_zh: str = Field(max_length=24)
+
+
+class StructuralLine(BaseModel):
+    """A causal structural line anchored on real confirmed swings or breakout edges."""
+
+    kind: Literal[
+        "TRENDLINE",
+        "CHANNEL_LINE",
+        "WEDGE_UPPER",
+        "WEDGE_LOWER",
+        "BREAKOUT_LEVEL",
+        "NECKLINE",
+    ]
+    start_idx: int = Field(ge=0)
+    start_price: float
+    end_idx: int = Field(ge=0)
+    end_price: float
+    label: str = Field(default="", max_length=32)
+
+
 class CandidatePattern(BaseModel):
     """A geometric Al Brooks candidate pattern detected by Layer 1."""
 
     pattern_type: Literal[
         "BREAKOUT_BULL",
         "BREAKOUT_BEAR",
+        "BREAKOUT_PULLBACK_BULL",
+        "BREAKOUT_PULLBACK_BEAR",
         "DOUBLE_BOTTOM",
         "DOUBLE_TOP",
         "WEDGE_BOTTOM",
@@ -132,6 +166,10 @@ class CandidatePattern(BaseModel):
         "HEAD_AND_SHOULDERS_BOTTOM",
         "MTR_BULL",
         "MTR_BEAR",
+        "FINAL_FLAG_BULL",
+        "FINAL_FLAG_BEAR",
+        "CLIMAX_REVERSAL_BULL",
+        "CLIMAX_REVERSAL_BEAR",
         "TRADING_RANGE_FAILED_BO_BULL",
         "TRADING_RANGE_FAILED_BO_BEAR",
     ]
@@ -230,6 +268,13 @@ class BPAStructureSnapshot(BaseModel):
     active_flags: list[str] = Field(default_factory=list)
     htf_anchors: Optional[HTFAnchors] = None
 
+    # --- V2.3 De-mechanized Causal Structure & Rendering Fields ---
+    segments: list[MarketSegment] = Field(default_factory=list)
+    structural_lines: list[StructuralLine] = Field(default_factory=list)
+    climax_bars: list[int] = Field(default_factory=list)
+    ttr_box: Optional[tuple[int, int, float, float]] = None
+    mag20_span: Optional[tuple[int, int]] = None
+
     def to_compact_prompt_dict(self) -> dict:
         """Compact JSON view for Layer-2 prompt to save attention budget (pure PA, zero macro/TG)."""
         payload: dict = {
@@ -314,6 +359,29 @@ class BPAStructureSnapshot(BaseModel):
                 for b in self.recent_bars[-12:]
             ],
         }
+        if self.segments:
+            payload["market_segments"] = [
+                {
+                    "start_idx": s.start_idx,
+                    "end_idx": s.end_idx,
+                    "cycle": s.cycle,
+                    "label_zh": s.label_zh,
+                }
+                for s in self.segments
+            ]
+        if self.open_gap_edges:
+            payload["open_gap_edges"] = [round(g, 4) for g in self.open_gap_edges[-4:]]
+        if self.climax_bars:
+            payload["climax_bars"] = list(self.climax_bars[-4:])
+        if self.ttr_box is not None:
+            payload["ttr_box"] = {
+                "start_idx": self.ttr_box[0],
+                "end_idx": self.ttr_box[1],
+                "low": round(self.ttr_box[2], 4),
+                "high": round(self.ttr_box[3], 4),
+            }
+        if self.mag20_span is not None:
+            payload["mag20_span"] = {"start_idx": self.mag20_span[0], "end_idx": self.mag20_span[1]}
         if self.days_to_earnings is not None:
             payload["days_to_earnings"] = self.days_to_earnings
         if self.opening_bar_index is not None:

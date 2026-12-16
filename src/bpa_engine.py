@@ -22,7 +22,9 @@ from src.schemas import (
     GapClassification,
     HTFAnchors,
     MarketCycle,
+    MarketSegment,
     MeasuredMoveLevel,
+    StructuralLine,
     SwingPoint,
 )
 
@@ -593,7 +595,7 @@ def _detect_swing_patterns(
     current_close = float(df["close"].iloc[-1])
     current_low = float(df["low"].iloc[-1])
     current_high = float(df["high"].iloc[-1])
-    recency_limit = 18 if scale == "MESO" else 30
+    recency_limit = 22 if scale == "MESO" else 34
 
     # Include an unconfirmed live leg endpoint as virtual latest swing candidate
     # so patterns completing RIGHT NOW (at B0/B-1) are immediately detected!
@@ -605,7 +607,7 @@ def _detect_swing_patterns(
             min_pos = int(np.argmin(tail["low"].to_numpy(dtype=float)))
             live_idx = last_s.bar_idx + 1 + min_pos
             live_price = float(df["low"].iloc[live_idx])
-            if last_s.price - live_price >= 0.9 * atr_val:
+            if last_s.price - live_price >= 0.85 * atr_val:
                 live_swings.append(
                     SwingPoint(
                         bar_idx=live_idx,
@@ -620,7 +622,7 @@ def _detect_swing_patterns(
             max_pos = int(np.argmax(tail["high"].to_numpy(dtype=float)))
             live_idx = last_s.bar_idx + 1 + max_pos
             live_price = float(df["high"].iloc[live_idx])
-            if live_price - last_s.price >= 0.9 * atr_val:
+            if live_price - last_s.price >= 0.85 * atr_val:
                 live_swings.append(
                     SwingPoint(
                         bar_idx=live_idx,
@@ -635,18 +637,18 @@ def _detect_swing_patterns(
     highs = [s for s in live_swings if s.kind == "HIGH"]
     lows = [s for s in live_swings if s.kind == "LOW"]
 
-    # 1. Double Bottom (including HL DB and LL fakeout DB)
+    # 1. Double Bottom (including HL DB and LL fakeout DB flags)
     if len(lows) >= 2:
         p1, p2 = lows[-2], lows[-1]
         span = p2.bar_idx - p1.bar_idx
         between_highs = [s for s in highs if p1.bar_idx < s.bar_idx < p2.bar_idx]
-        if between_highs and 5 <= span <= 140 and (n - 1 - p2.bar_idx) <= recency_limit:
+        if between_highs and 6 <= span <= 140 and (n - 1 - p2.bar_idx) <= recency_limit:
             neck = max(between_highs, key=lambda x: x.price)
             leg_height = max(neck.price - min(p1.price, p2.price), 1e-9)
             price_diff = abs(p2.price - p1.price)
-            # Fuzzy Brooks tolerance: <= max(0.9*ATR, 22% of leg height)
-            if leg_height >= 1.5 * atr_val and price_diff <= max(0.95 * atr_val, 0.22 * leg_height):
-                if current_close >= p2.price and current_close <= neck.price + 1.0 * atr_val:
+            # Fuzzy Brooks tolerance: <= max(1.1*ATR, 28% of leg height)
+            if leg_height >= 1.1 * atr_val and price_diff <= max(1.1 * atr_val, 0.28 * leg_height):
+                if current_close >= p2.price - 0.15 * atr_val and current_close <= neck.price + 1.2 * atr_val:
                     variant = "HL DB" if p2.price > p1.price + 0.1 * atr_val else ("LL DB" if p2.price < p1.price - 0.1 * atr_val else "Exact DB")
                     mm = float(neck.price + leg_height)
                     patterns.append(
@@ -655,7 +657,7 @@ def _detect_swing_patterns(
                             scale=scale,
                             direction_hint="BULLISH",
                             span_bars=span,
-                            confidence_geom=float(max(0.55, 0.90 - 0.25 * (price_diff / max(atr_val, 1e-9)))),
+                            confidence_geom=float(max(0.55, 0.90 - 0.22 * (price_diff / max(atr_val, 1e-9)))),
                             key_points=[
                                 (p1.bar_idx, p1.price, "DB1"),
                                 (neck.bar_idx, neck.price, "NECK"),
@@ -667,17 +669,17 @@ def _detect_swing_patterns(
                         )
                     )
 
-    # 2. Double Top (including LH DT and HH fakeout DT)
+    # 2. Double Top (including LH DT and HH fakeout DT flags)
     if len(highs) >= 2:
         p1, p2 = highs[-2], highs[-1]
         span = p2.bar_idx - p1.bar_idx
         between_lows = [s for s in lows if p1.bar_idx < s.bar_idx < p2.bar_idx]
-        if between_lows and 5 <= span <= 140 and (n - 1 - p2.bar_idx) <= recency_limit:
+        if between_lows and 6 <= span <= 140 and (n - 1 - p2.bar_idx) <= recency_limit:
             neck = min(between_lows, key=lambda x: x.price)
             leg_height = max(max(p1.price, p2.price) - neck.price, 1e-9)
             price_diff = abs(p2.price - p1.price)
-            if leg_height >= 1.5 * atr_val and price_diff <= max(0.95 * atr_val, 0.22 * leg_height):
-                if current_close <= p2.price and current_close >= neck.price - 1.0 * atr_val:
+            if leg_height >= 1.1 * atr_val and price_diff <= max(1.1 * atr_val, 0.28 * leg_height):
+                if current_close <= p2.price + 0.15 * atr_val and current_close >= neck.price - 1.2 * atr_val:
                     variant = "LH DT" if p2.price < p1.price - 0.1 * atr_val else ("HH DT" if p2.price > p1.price + 0.1 * atr_val else "Exact DT")
                     mm = float(neck.price - leg_height)
                     patterns.append(
@@ -686,7 +688,7 @@ def _detect_swing_patterns(
                             scale=scale,
                             direction_hint="BEARISH",
                             span_bars=span,
-                            confidence_geom=float(max(0.55, 0.90 - 0.25 * (price_diff / max(atr_val, 1e-9)))),
+                            confidence_geom=float(max(0.55, 0.90 - 0.22 * (price_diff / max(atr_val, 1e-9)))),
                             key_points=[
                                 (p1.bar_idx, p1.price, "DT1"),
                                 (neck.bar_idx, neck.price, "NECK"),
@@ -703,15 +705,15 @@ def _detect_swing_patterns(
         p1, p2, p3 = lows[-3], lows[-2], lows[-1]
         span = p3.bar_idx - p1.bar_idx
         if (
-            8 <= span <= 150
+            6 <= span <= 150
             and (n - 1 - p3.bar_idx) <= recency_limit
             and p1.price > p2.price
-            and p2.price >= p3.price - 0.15 * atr_val  # allow truncated 3rd push
+            and p2.price >= p3.price - 0.25 * atr_val  # allow truncated 3rd push
             and p3.price < p1.price
         ):
             push12 = p1.price - p2.price
             push23 = max(0.0, p2.price - p3.price)
-            if push12 > 0.3 * atr_val and push23 <= 1.25 * push12 and current_close >= current_low:
+            if push12 > 0.25 * atr_val and push23 <= 1.35 * push12 and current_close >= current_low:
                 patterns.append(
                     CandidatePattern(
                         pattern_type="WEDGE_BOTTOM",
@@ -733,15 +735,15 @@ def _detect_swing_patterns(
         p1, p2, p3 = highs[-3], highs[-2], highs[-1]
         span = p3.bar_idx - p1.bar_idx
         if (
-            8 <= span <= 150
+            6 <= span <= 150
             and (n - 1 - p3.bar_idx) <= recency_limit
             and p1.price < p2.price
-            and p2.price <= p3.price + 0.15 * atr_val
+            and p2.price <= p3.price + 0.25 * atr_val
             and p3.price > p1.price
         ):
             push12 = p2.price - p1.price
             push23 = max(0.0, p3.price - p2.price)
-            if push12 > 0.3 * atr_val and push23 <= 1.25 * push12 and current_close <= current_high:
+            if push12 > 0.25 * atr_val and push23 <= 1.35 * push12 and current_close <= current_high:
                 patterns.append(
                     CandidatePattern(
                         pattern_type="WEDGE_TOP",
@@ -1702,6 +1704,458 @@ def _infer_always_in(
     return "NEUTRAL"
 
 
+_SEGMENT_LABEL_ZH: dict[str, str] = {
+    "SPIKE_BULL": "多头急速",
+    "SPIKE_BEAR": "空头急速",
+    "TIGHT_BULL_CHANNEL": "多头窄通道",
+    "TIGHT_BEAR_CHANNEL": "空头窄通道",
+    "BROAD_BULL_CHANNEL": "多头宽通道",
+    "BROAD_BEAR_CHANNEL": "空头宽通道",
+    "TRADING_RANGE": "震荡区间",
+}
+
+
+def segment_market_structure(
+    df: pd.DataFrame,
+    atr: pd.Series,
+    ema20: pd.Series,
+    max_segments: int = 4,
+) -> list[MarketSegment]:
+    """Causally partition the active window [0..n-1] into 1..4 non-overlapping market-cycle segments."""
+    n = len(df)
+    if n < 16:
+        ch = fit_channel_window(df, atr, ema20, window_bars=n)
+        return [
+            MarketSegment(
+                start_idx=0,
+                end_idx=max(0, n - 1),
+                cycle=ch.classification,
+                label_zh=_SEGMENT_LABEL_ZH.get(ch.classification, "震荡区间"),
+            )
+        ]
+
+    # Divide into 3-4 causal chunks of ~28-38 bars, classify each chunk, then merge same-regime neighbors
+    num_chunks = 4 if n >= 100 else (3 if n >= 60 else 2)
+    edges = [int(round(i * n / num_chunks)) for i in range(num_chunks + 1)]
+    raw_segs: list[MarketSegment] = []
+    for k in range(num_chunks):
+        s_idx = edges[k]
+        e_idx = max(s_idx + 1, edges[k + 1] - 1)
+        if e_idx >= n:
+            e_idx = n - 1
+        sub_df = df.iloc[s_idx : e_idx + 1]
+        sub_atr = atr.iloc[s_idx : e_idx + 1]
+        sub_ema = ema20.iloc[s_idx : e_idx + 1]
+        if len(sub_df) < 5:
+            continue
+        ch = fit_channel_window(sub_df, sub_atr, sub_ema, window_bars=len(sub_df))
+        raw_segs.append(
+            MarketSegment(
+                start_idx=s_idx,
+                end_idx=e_idx,
+                cycle=ch.classification,
+                label_zh=_SEGMENT_LABEL_ZH.get(ch.classification, "震荡区间"),
+            )
+        )
+
+    if not raw_segs:
+        return []
+
+    merged: list[MarketSegment] = [raw_segs[0]]
+    for seg in raw_segs[1:]:
+        prev = merged[-1]
+        if seg.cycle == prev.cycle:
+            merged[-1] = MarketSegment(
+                start_idx=prev.start_idx,
+                end_idx=seg.end_idx,
+                cycle=prev.cycle,
+                label_zh=prev.label_zh,
+            )
+        else:
+            merged.append(seg)
+
+    # Ensure last segment extends strictly to n - 1
+    if merged[-1].end_idx != n - 1:
+        last = merged[-1]
+        merged[-1] = MarketSegment(
+            start_idx=last.start_idx,
+            end_idx=n - 1,
+            cycle=last.cycle,
+            label_zh=last.label_zh,
+        )
+    return merged[-max_segments:]
+
+
+def fit_swing_structural_lines(
+    df: pd.DataFrame,
+    swings: list[SwingPoint],
+    atr_val: float,
+    cycle: MarketCycle,
+    range_low: float,
+    range_high: float,
+) -> list[StructuralLine]:
+    """Fit causal structural lines on confirmed SwingPoints (NO forced parallel lines on TR)."""
+    n = len(df)
+    if n < 12:
+        return []
+
+    lines: list[StructuralLine] = []
+    # Never draw diagonal parallel channel lines inside a Trading Range
+    if cycle == "TRADING_RANGE":
+        return lines
+
+    win_min_low = float(df["low"].min())
+    win_max_high = float(df["high"].max())
+    y_lo_cap = win_min_low - 2.5 * atr_val
+    y_hi_cap = win_max_high + 2.5 * atr_val
+
+    # Use confirmed swings within the recent 75% of the visible window
+    min_bar = max(0, int(n * 0.15))
+    recent_swings = [s for s in swings if s.bar_idx >= min_bar]
+    highs = [s for s in recent_swings if s.kind == "HIGH"]
+    lows = [s for s in recent_swings if s.kind == "LOW"]
+
+    # For SPIKE / BREAKOUT regimes, anchor a horizontal breakout level at the prior swing edge
+    if cycle == "SPIKE_BULL" and len(highs) >= 1:
+        ref_h = highs[-1]
+        if ref_h.bar_idx < n - 2:
+            lines.append(
+                StructuralLine(
+                    kind="BREAKOUT_LEVEL",
+                    start_idx=ref_h.bar_idx,
+                    start_price=round(ref_h.price, 4),
+                    end_idx=n - 1,
+                    end_price=round(ref_h.price, 4),
+                    label=f"BO Level {ref_h.price:.2f}",
+                )
+            )
+    elif cycle == "SPIKE_BEAR" and len(lows) >= 1:
+        ref_l = lows[-1]
+        if ref_l.bar_idx < n - 2:
+            lines.append(
+                StructuralLine(
+                    kind="BREAKOUT_LEVEL",
+                    start_idx=ref_l.bar_idx,
+                    start_price=round(ref_l.price, 4),
+                    end_idx=n - 1,
+                    end_price=round(ref_l.price, 4),
+                    label=f"BO Level {ref_l.price:.2f}",
+                )
+            )
+
+    def _project_pair(p1: SwingPoint, p2: SwingPoint) -> Optional[tuple[int, float, int, float, float]]:
+        dx = p2.bar_idx - p1.bar_idx
+        if dx < 5:
+            return None
+        slope = (p2.price - p1.price) / float(dx)
+        end_idx = n - 1
+        end_price = p1.price + slope * float(end_idx - p1.bar_idx)
+        if not (y_lo_cap <= end_price <= y_hi_cap):
+            # Clip endpoint back to p2 if projection explodes off-screen
+            end_idx = p2.bar_idx
+            end_price = p2.price
+        return (p1.bar_idx, p1.price, end_idx, float(end_price), float(slope))
+
+    upper_proj = _project_pair(highs[-2], highs[-1]) if len(highs) >= 2 else None
+    lower_proj = _project_pair(lows[-2], lows[-1]) if len(lows) >= 2 else None
+
+    if upper_proj is not None and lower_proj is not None:
+        u_s, u_sp, u_e, u_ep, u_slope = upper_proj
+        l_s, l_sp, l_e, l_ep, l_slope = lower_proj
+        # Check convergence (wedge / triangle): width shrinks >= 25% or slopes oppose
+        common_start = max(u_s, l_s)
+        u_at_start = u_sp + u_slope * (common_start - u_s)
+        l_at_start = l_sp + l_slope * (common_start - l_s)
+        start_width = u_at_start - l_at_start
+        end_width = u_ep - l_ep
+        is_converging = (
+            start_width > 0.5 * atr_val
+            and end_width > 0.0
+            and (end_width <= 0.75 * start_width or (u_slope < 0 and l_slope > 0))
+        )
+        if is_converging:
+            lines.append(
+                StructuralLine(
+                    kind="WEDGE_UPPER",
+                    start_idx=u_s,
+                    start_price=round(u_sp, 4),
+                    end_idx=u_e,
+                    end_price=round(u_ep, 4),
+                    label="Wedge Upper",
+                )
+            )
+            lines.append(
+                StructuralLine(
+                    kind="WEDGE_LOWER",
+                    start_idx=l_s,
+                    start_price=round(l_sp, 4),
+                    end_idx=l_e,
+                    end_price=round(l_ep, 4),
+                    label="Wedge Lower",
+                )
+            )
+        else:
+            is_bull_ctx = cycle in ("SPIKE_BULL", "TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL")
+            lines.append(
+                StructuralLine(
+                    kind="CHANNEL_LINE" if is_bull_ctx else "TRENDLINE",
+                    start_idx=u_s,
+                    start_price=round(u_sp, 4),
+                    end_idx=u_e,
+                    end_price=round(u_ep, 4),
+                    label="Channel Upper" if is_bull_ctx else "Bear Trendline",
+                )
+            )
+            lines.append(
+                StructuralLine(
+                    kind="TRENDLINE" if is_bull_ctx else "CHANNEL_LINE",
+                    start_idx=l_s,
+                    start_price=round(l_sp, 4),
+                    end_idx=l_e,
+                    end_price=round(l_ep, 4),
+                    label="Bull Trendline" if is_bull_ctx else "Channel Lower",
+                )
+            )
+    elif lower_proj is not None and cycle in ("SPIKE_BULL", "TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL"):
+        l_s, l_sp, l_e, l_ep, _ = lower_proj
+        lines.append(
+            StructuralLine(
+                kind="TRENDLINE",
+                start_idx=l_s,
+                start_price=round(l_sp, 4),
+                end_idx=l_e,
+                end_price=round(l_ep, 4),
+                label="Bull Trendline",
+            )
+        )
+    elif upper_proj is not None and cycle in ("SPIKE_BEAR", "TIGHT_BEAR_CHANNEL", "BROAD_BEAR_CHANNEL"):
+        u_s, u_sp, u_e, u_ep, _ = upper_proj
+        lines.append(
+            StructuralLine(
+                kind="TRENDLINE",
+                start_idx=u_s,
+                start_price=round(u_sp, 4),
+                end_idx=u_e,
+                end_price=round(u_ep, 4),
+                label="Bear Trendline",
+            )
+        )
+
+    return lines[:4]
+
+
+def detect_ttr_box_and_mag20_span(
+    df: pd.DataFrame,
+    atr: pd.Series,
+    ema20: pd.Series,
+    is_ttr: bool,
+    is_barbwire: bool,
+    is_mag: bool,
+) -> tuple[Optional[tuple[int, int, float, float]], Optional[tuple[int, int]], list[int]]:
+    """Extract causal coordinates for TTR/Barbwire box, 20-bar MAG span, and climax bars."""
+    n = len(df)
+    highs = df["high"].to_numpy(dtype=float)
+    lows = df["low"].to_numpy(dtype=float)
+    opens = df["open"].to_numpy(dtype=float)
+    closes = df["close"].to_numpy(dtype=float)
+    ema_arr = ema20.to_numpy(dtype=float)
+    atr_arr = np.maximum(atr.to_numpy(dtype=float), 1e-9)
+
+    ttr_box: Optional[tuple[int, int, float, float]] = None
+    if (is_ttr or is_barbwire) and n >= 8:
+        w = min(14, n)
+        s_idx = n - w
+        ttr_box = (s_idx, n - 1, float(np.min(lows[s_idx:])), float(np.max(highs[s_idx:])))
+
+    mag20_span: Optional[tuple[int, int]] = None
+    if n >= 21:
+        # Check uninterrupted streak on one side of EMA20 ending at n-2 (touch at n-1) or n-1
+        for end_anchor in (n - 2, n - 1):
+            if end_anchor < 20:
+                continue
+            bull_streak = 0
+            bear_streak = 0
+            for idx in range(end_anchor, -1, -1):
+                if lows[idx] > ema_arr[idx]:
+                    if bear_streak > 0:
+                        break
+                    bull_streak += 1
+                elif highs[idx] < ema_arr[idx]:
+                    if bull_streak > 0:
+                        break
+                    bear_streak += 1
+                else:
+                    break
+            streak = max(bull_streak, bear_streak)
+            if streak >= 20:
+                mag20_span = (max(0, end_anchor - streak + 1), n - 1)
+                break
+        if mag20_span is None and is_mag:
+            mag20_span = (max(0, n - 21), n - 1)
+
+    climax_bars: list[int] = []
+    scan_start = max(5, n - 25)
+    for idx in range(scan_start, n):
+        bar_rng = highs[idx] - lows[idx]
+        body = abs(closes[idx] - opens[idx])
+        if bar_rng >= 2.2 * atr_arr[idx] and (body / max(bar_rng, 1e-9)) >= 0.60:
+            is_bull_bar = closes[idx] > opens[idx]
+            prev_closes = closes[idx - 5 : idx]
+            prior_aligned = (
+                int(np.sum(prev_closes > ema_arr[idx - 5 : idx])) >= 4
+                if is_bull_bar
+                else int(np.sum(prev_closes < ema_arr[idx - 5 : idx])) >= 4
+            )
+            if prior_aligned:
+                climax_bars.append(idx)
+
+    return ttr_box, mag20_span, climax_bars[-3:]
+
+
+def _detect_bo_pullback_and_climax_patterns(
+    df: pd.DataFrame,
+    swings: list[SwingPoint],
+    atr_val: float,
+    cycle: MarketCycle,
+    trend_bars_count: int,
+    is_ttr: bool,
+    climax_bars: list[int],
+    recent_bars: list[BarFeature],
+) -> list[CandidatePattern]:
+    """Detect high-frequency Brooks setups: Breakout Pullback Test, Final Flag, and Climax Reversal."""
+    patterns: list[CandidatePattern] = []
+    n = len(df)
+    if n < 15:
+        return patterns
+
+    closes = df["close"].to_numpy(dtype=float)
+    highs = df["high"].to_numpy(dtype=float)
+    lows = df["low"].to_numpy(dtype=float)
+    opens = df["open"].to_numpy(dtype=float)
+
+    # 1. Breakout Pullback (BO + PB Test): confirmed swing broken 3-14 bars ago, retested within +/-0.6 ATR & holding
+    highs_sw = [s for s in swings if s.kind == "HIGH" and s.bar_idx < n - 4]
+    lows_sw = [s for s in swings if s.kind == "LOW" and s.bar_idx < n - 4]
+
+    if highs_sw:
+        ref_h = max(highs_sw[-3:], key=lambda s: s.price)
+        bo_idx: Optional[int] = None
+        for idx in range(max(ref_h.bar_idx + 1, n - 14), n - 2):
+            if closes[idx] > ref_h.price + 0.35 * atr_val:
+                bo_idx = idx
+                break
+        if bo_idx is not None:
+            tail_low = float(np.min(lows[bo_idx + 1 :]))
+            if (
+                abs(tail_low - ref_h.price) <= 0.65 * atr_val
+                and closes[-1] > ref_h.price
+                and closes[-1] >= opens[-1]
+            ):
+                leg_h = max(float(np.max(highs[bo_idx:])) - ref_h.price, atr_val)
+                patterns.append(
+                    CandidatePattern(
+                        pattern_type="BREAKOUT_PULLBACK_BULL",
+                        scale="MESO",
+                        direction_hint="BULLISH",
+                        span_bars=int((n - 1) - ref_h.bar_idx),
+                        confidence_geom=0.79,
+                        key_points=[
+                            (ref_h.bar_idx, ref_h.price, "BO_REF"),
+                            (bo_idx, float(closes[bo_idx]), "BO"),
+                            (n - 1, float(lows[-1]), "PB_TEST"),
+                        ],
+                        neckline_price=ref_h.price,
+                        measured_move_target=round(float(ref_h.price + leg_h), 4),
+                        description=f"Bull Breakout Pullback holding prior breakout level {ref_h.price:.4f}",
+                    )
+                )
+
+    if lows_sw:
+        ref_l = min(lows_sw[-3:], key=lambda s: s.price)
+        bo_idx = None
+        for idx in range(max(ref_l.bar_idx + 1, n - 14), n - 2):
+            if closes[idx] < ref_l.price - 0.35 * atr_val:
+                bo_idx = idx
+                break
+        if bo_idx is not None:
+            tail_high = float(np.max(highs[bo_idx + 1 :]))
+            if (
+                abs(tail_high - ref_l.price) <= 0.65 * atr_val
+                and closes[-1] < ref_l.price
+                and closes[-1] <= opens[-1]
+            ):
+                leg_h = max(ref_l.price - float(np.min(lows[bo_idx:])), atr_val)
+                patterns.append(
+                    CandidatePattern(
+                        pattern_type="BREAKOUT_PULLBACK_BEAR",
+                        scale="MESO",
+                        direction_hint="BEARISH",
+                        span_bars=int((n - 1) - ref_l.bar_idx),
+                        confidence_geom=0.79,
+                        key_points=[
+                            (ref_l.bar_idx, ref_l.price, "BO_REF"),
+                            (bo_idx, float(closes[bo_idx]), "BO"),
+                            (n - 1, float(highs[-1]), "PB_TEST"),
+                        ],
+                        neckline_price=ref_l.price,
+                        measured_move_target=round(float(ref_l.price - leg_h), 4),
+                        description=f"Bear Breakout Pullback rejecting prior breakdown level {ref_l.price:.4f}",
+                    )
+                )
+
+    # 2. Final Flag Risk (trend >= 20 bars + TTR / ii compression)
+    has_micro_flag = is_ttr or any("ii" in b.micro_tags or "iii" in b.micro_tags for b in recent_bars[-3:])
+    if trend_bars_count >= 20 and has_micro_flag:
+        if cycle in ("SPIKE_BULL", "TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL"):
+            patterns.append(
+                CandidatePattern(
+                    pattern_type="FINAL_FLAG_BULL",
+                    scale="MICRO",
+                    direction_hint="BEARISH",
+                    span_bars=min(10, n - 1),
+                    confidence_geom=0.70,
+                    key_points=[(n - 1, float(highs[-1]), "FINAL_FLAG")],
+                    description=f"Late bull trend ({trend_bars_count} bars) tight flag / ii — watch Final Flag exhaustion",
+                )
+            )
+        elif cycle in ("SPIKE_BEAR", "TIGHT_BEAR_CHANNEL", "BROAD_BEAR_CHANNEL"):
+            patterns.append(
+                CandidatePattern(
+                    pattern_type="FINAL_FLAG_BEAR",
+                    scale="MICRO",
+                    direction_hint="BULLISH",
+                    span_bars=min(10, n - 1),
+                    confidence_geom=0.70,
+                    key_points=[(n - 1, float(lows[-1]), "FINAL_FLAG")],
+                    description=f"Late bear trend ({trend_bars_count} bars) tight flag / ii — watch Final Flag exhaustion",
+                )
+            )
+
+    # 3. Climax Reversal Warning (recent climax bar within last 4 bars followed by failed FT / opposite bar)
+    if climax_bars:
+        cb = climax_bars[-1]
+        if (n - 1) - cb in (1, 2, 3):
+            cb_is_bull = closes[cb] > opens[cb]
+            curr_is_opp = (closes[-1] < opens[-1]) if cb_is_bull else (closes[-1] > opens[-1])
+            if curr_is_opp:
+                patterns.append(
+                    CandidatePattern(
+                        pattern_type="CLIMAX_REVERSAL_BEAR" if cb_is_bull else "CLIMAX_REVERSAL_BULL",
+                        scale="MICRO",
+                        direction_hint="BEARISH" if cb_is_bull else "BULLISH",
+                        span_bars=max(2, (n - 1) - cb + 1),
+                        confidence_geom=0.72,
+                        key_points=[
+                            (cb, float(highs[cb] if cb_is_bull else lows[cb]), "CLIMAX"),
+                            (n - 1, float(closes[-1]), "REV"),
+                        ],
+                        description=f"{'Buy' if cb_is_bull else 'Sell'} climax exhaustion with failed follow-through",
+                    )
+                )
+
+    return patterns
+
+
 def analyze_bpa_structure(
     df_htf: pd.DataFrame,
     df_ltf: pd.DataFrame,
@@ -1815,6 +2269,36 @@ def analyze_bpa_structure(
     measured_moves.extend(gap_mms)
     buy_score, sell_score, streak_flags = compute_pressure_and_streaks(ltf)
     opening_bar_idx = infer_opening_bar_index(ltf, ltf_timeframe)
+
+    # V2.3 Causal segments, real swing lines, TTR box, MAG20 span, climax bars & expanded setups
+    segments = segment_market_structure(ltf, atr_ltf, ema_ltf)
+    structural_lines = fit_swing_structural_lines(
+        ltf,
+        meso_swings if len(meso_swings) >= 3 else macro_swings,
+        atr_val,
+        active_ch.classification,
+        range_low,
+        range_high,
+    )
+    ttr_box, mag20_span, climax_bars = detect_ttr_box_and_mag20_span(
+        ltf, atr_ltf, ema_ltf, is_ttr=is_ttr, is_barbwire=is_barbwire, is_mag=is_mag
+    )
+    extra_patterns = _detect_bo_pullback_and_climax_patterns(
+        df=ltf,
+        swings=meso_swings if len(meso_swings) >= 2 else macro_swings,
+        atr_val=atr_val,
+        cycle=active_ch.classification,
+        trend_bars_count=pb_metrics["trend_bars_count"],
+        is_ttr=is_ttr,
+        climax_bars=climax_bars,
+        recent_bars=recent_bars,
+    )
+    for cand in extra_patterns:
+        existing = dedup.get(cand.pattern_type)
+        if existing is None or cand.confidence_geom > existing.confidence_geom:
+            dedup[cand.pattern_type] = cand
+    final_candidates = list(dedup.values())
+
     p1_flags, p1_mms = compute_p1_enhanced_flags_and_mms(
         df=ltf,
         atr=atr_ltf,
@@ -1879,11 +2363,21 @@ def analyze_bpa_structure(
         active_flags.append("FINAL_FLAG_RISK")
 
     # CODE-24-01: Bad Wedge Continuation inside Tight Channel / Small Pullback Trend
-    if any(c.pattern_type in ("WEDGE_TOP", "WEDGE_BOTTOM") for c in final_candidates) and (
-        active_ch.classification in ("SPIKE_BULL", "SPIKE_BEAR", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL")
-        or has_cont_gaps
-    ):
-        active_flags.append("BAD_WEDGE_CONTINUATION")
+    if any(c.pattern_type in ("WEDGE_TOP", "WEDGE_BOTTOM") for c in final_candidates):
+        active_flags.append("WEDGE_3PUSH")
+        if (
+            active_ch.classification in ("SPIKE_BULL", "SPIKE_BEAR", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL")
+            or has_cont_gaps
+        ):
+            active_flags.append("BAD_WEDGE_CONTINUATION")
+
+    # V2.3 pattern flags feeding F04 112-card router
+    if any(c.pattern_type in ("BREAKOUT_PULLBACK_BULL", "BREAKOUT_PULLBACK_BEAR") for c in final_candidates):
+        active_flags.append("BREAKOUT_PULLBACK")
+    if open_gap_edges:
+        active_flags.append("OPEN_GAP_MAGNET")
+    if climax_bars:
+        active_flags.append("CLIMAX_BAR_DETECTED")
 
     if recent_bars:
         for tag in ("ii", "ioi", "iii", "OB_TRAP", "BAD_FT", "IMPLIED_PB_BULL", "IMPLIED_PB_BEAR", "SURPRISE_BAR"):
@@ -1961,4 +2455,9 @@ def analyze_bpa_structure(
         opening_bar_index=opening_bar_idx,
         active_flags=active_flags,
         htf_anchors=htf_anchors,
+        segments=segments,
+        structural_lines=structural_lines,
+        climax_bars=climax_bars,
+        ttr_box=ttr_box,
+        mag20_span=mag20_span,
     )

@@ -119,7 +119,7 @@ class _FridayStockChartVerdict(BaseModel):
         ...,
         min_length=12,
         max_length=600,
-        description="2~3句极简客观描述1D到1H图中已发生的事实：左侧趋势、TR区间边界、EMA20位置、关键前高前低与末端K线状态。",
+        description="2~3句极简客观描述1D到1H图中已发生的事实：按左→中→右状态切换还原趋势/区间/突破/推数/磁体与末端K线状态。",
     )
     brooks_breakdown: list[str] = Field(
         ...,
@@ -388,6 +388,9 @@ class StockPAAnalysisResult:
     attempts_log: list[dict[str, Any]] = field(default_factory=list)
     conditional_direction: Optional[Literal["LONG", "SHORT"]] = None
     conditional_trigger_price: Optional[float] = None
+    conditional_invalidation_level: Optional[float] = None
+    conditional_target_1: Optional[float] = None
+    conditional_target_2: Optional[float] = None
 
 
 # ---------------------------------------------------------------------------
@@ -760,6 +763,8 @@ class FridayPAAssistant:
     ) -> StockPAAnalysisResult:
         """Run Clean-Room Node-B multimodal PA analysis + Layer-3 check + post-freeze macro note."""
         # STRICT CLEAN-ROOM: `macro_overlay_line_zh` is NEVER passed into the Gemini prompt!
+        from src.chart_renderer import should_plot_pb50
+
         packed_cards = pack_cards_for_prompt(knowledge_bundle.selected_cards, max_total_chars=22_000)
         min_wt_rr = float(self.validator.min_with_trend_rr) if self.validator is not None else 1.0
         min_rev_rr = float(self.validator.min_swing_rr) if self.validator is not None else 2.0
@@ -768,19 +773,22 @@ class FridayPAAssistant:
             "你是精通 Al Brooks Price Action（阿布价格行为学）的资深机构交易员，你的分析风格对标顶级 PA 助手 Friday：\n"
             "【核心写作铁律】\n"
             "1. 极简、克制、零废话、直击 K 线事实与交易逻辑，一眼能扫完；绝不写客套话、鸡汤或“AI 回答不构成投资建议”。\n"
-            "2. 必须深度运用下方提供的《Price Action 笔记》无损卡片正文里的具体量化标准（例如：信号 K 实体≥50%、下/上影占 1/3-1/2、"
+            "2. 【反机械读图铁律】必须先从左到右读出真实的状态切换故事线（如：急速突破 → 回调通道/楔形三推 → 交易区间测试 / 高潮耗尽），"
+            "明确当前控制权归属与对手盘被套位置；**严禁动辄套用“宽通道 + 50% 回调”模板**——处于交易区间就聚焦上下沿/中轴/失败突破，处于突破就聚焦突破点/回测/等距运动，只有真实处于回调且临近 50% 位时才讨论 50% 回调。\n"
+            "3. 必须深度运用下方提供的《Price Action 笔记》无损卡片正文里的具体量化标准（例如：信号 K 实体≥50%、下/上影占 1/3-1/2、"
             "与前 K 重叠度、跟随柱 FT 质量、80-20 惯性、TR 中部不追、三不原则、第二入场点 DT/DB、MTR 二次测试、未破 EMA20 不逆势摸顶抄底、"
-            "Final Flag、50% 回调等），直接把细则落到图上的具体价位和末端 K 线上。正文中不要插入页码括号（如 (p.4)）或 Markdown 反引号，实际引用的卡片仅写入 cited_cards 字段供后台留痕。\n"
-            "3. 严禁把卡片标题当目录罗列（禁止出现“[机会] K线角色分类...”这种生硬目录），必须把卡片知识化为实盘研判语言！\n"
-            "4. 严格区分周期术语（对齐 CARD-13-01 / CARD-46-01）：Always-In（AIL / AIS）仅用于强突破模式、窄通道或连续 3 根实体强趋势柱的局部单边腿；"
+            "20 均线缺口、Final Flag、等距目标 AB=CD 等），直接把细则落到图上的具体价位和末端 K 线上。正文中不要插入页码括号（如 (p.4)）或 Markdown 反引号，实际引用的卡片仅写入 cited_cards 字段供后台留痕。\n"
+            "4. 严禁把卡片标题当目录罗列（禁止出现“[机会] K线角色分类...”这种生硬目录），必须把卡片知识化为实盘研判语言！\n"
+            "5. 严格区分周期术语（对齐 CARD-13-01 / CARD-46-01）：Always-In（AIL / AIS）仅用于强突破模式、窄通道或连续 3 根实体强趋势柱的局部单边腿；"
             "当快照中 cycle 为 BROAD_BEAR_CHANNEL / BROAD_BULL_CHANNEL 且 always_in 为 NEUTRAL 时，严禁写成“Always-In-Short/Long 持续压制”，"
             "须准确表述为宽通道（90% 时间呈震荡区间特征，逢高位反弹空 / 低位回调多或等明确突破）。\n"
-            "5. 严格尊重大周期背景、Al Brooks 交易者方程（先找真实结构机会与真实 SL/TP1/TP2，再由系统客观算 R:R，绝不为了凑盈亏比编造虚假目标）与三档清晰分级：\n"
+            "6. 严格尊重大周期背景、Al Brooks 交易者方程（先找真实结构机会与真实 SL/TP1/TP2，保证止损与目标逻辑自洽：宽损配远目标 AB=CD、窄损配原极值测试；左侧通道/磁体反转按低胜率~40% 搏 ≥2R，右侧突破回调按高胜率~60% 搏 ≥1R，绝不为了凑盈亏比编造虚假目标）与三档清晰分级：\n"
             f"   - 【LONG / SHORT】：最新闭合 1H K 线已经走出合格强信号 K + 结构确认、不违背 forbidden_directions，按真实结构标出入场位、结构失效位（SL）与第一/第二磁体目标位（TP1/TP2）；顺势高胜率机会净空间 >= {min_wt_rr:.1f}R 即成立，逆势低胜率反转（MTR/楔形反转，胜率约 40%）须至少有合理磁体目标（TP1 或 TP2）>= {min_rev_rr:.1f}R。\n"
-            f"   - 【CONDITIONAL（条件埋伏·待触发）】：大周期已经进入高价值战区（如回踩 1D EMA20、50% 回调、通道沿、双顶/双底/MTR 测试、区间极值），方向符合大周期纪律，只差明确突破/跌破某关键 K 线价位即可挂 Stop Order 触发时，果断选 CONDITIONAL 并填写 conditional_plan（给出精确触发价、预估结构失效位、真实磁体目标位，确保几何顺序合理且预估空间 >= {min_wt_rr:.1f}R）。\n"
-            "   - 【WAIT】：处于 TR 中部、Barbwire 铁丝网、空间不足 1:1 负期望或方向完全混乱时，输出 WAIT 并在 bull_trigger_zh / bear_trigger_zh 写清等待条件。\n"
+            f"   - 【CONDITIONAL（条件埋伏·待触发）】：大周期已经进入高价值战区（如回踩 1D EMA20、通道/区间极值、突破回测点、双顶/双底/楔形/MTR 测试、未补缺口磁体），方向符合大周期纪律，只差明确突破/跌破某关键 K 线价位即可挂 Stop Order 触发时，果断选 CONDITIONAL 并填写 conditional_plan（给出精确触发价、预估结构失效位、真实磁体目标位，确保几何顺序合理且预估空间 >= {min_wt_rr:.1f}R）。\n"
+            "   - 【WAIT】：处于 TR 中部、Barbwire/TTR 铁丝网、空间不足 1:1 负期望或方向完全混乱时，输出 WAIT 并在 bull_trigger_zh / bear_trigger_zh 写清等待条件。\n"
             "   - 若 forbidden_directions 禁止了某方向，无论 LONG/SHORT 还是 CONDITIONAL 都严禁给出该方向计划。\n"
-            "   - 人工门禁：所有价位仅作结构参考，严禁使用“自动下单/自动止损/自动平仓”等措辞。\n\n"
+            "   - 人工门禁：所有价位仅作结构参考，严禁使用“自动下单/自动止损/自动平仓”等措辞。\n"
+            "7. 【反确认偏误铁律】下方召回的参考卡片仅作为核对清单，绝不代表当前图表必然存在对应形态；若图上没有清晰客观证据，直接忽略无关卡片，严禁为了匹配卡片硬凑或脑补不存在的形态！\n\n"
             "=== 本次精准路由的《Price Action 笔记》无损卡片正文 ===\n"
             f"{packed_cards}"
         )
@@ -794,25 +802,37 @@ class FridayPAAssistant:
             "1h_snapshot": snapshot_1h.to_compact_prompt_dict(),
         }
         if snapshot_1d is not None:
-            facts_payload["1d_anchors"] = {
+            d1_dict: dict[str, Any] = {
                 "close": round(snapshot_1d.current_price, 2),
                 "cycle": snapshot_1d.ltf_market_cycle,
                 "always_in": snapshot_1d.always_in,
                 "ema20": round(snapshot_1d.ema20_ltf, 2),
-                "pb_50_price": round(snapshot_1d.pb_50_price, 2) if snapshot_1d.pb_50_price else None,
-                "major_hl": round(snapshot_1d.major_hl_price, 2) if snapshot_1d.major_hl_price else None,
-                "major_lh": round(snapshot_1d.major_lh_price, 2) if snapshot_1d.major_lh_price else None,
                 "range_high": round(snapshot_1d.range_high, 2),
                 "range_low": round(snapshot_1d.range_low, 2),
                 "is_barbwire": snapshot_1d.is_barbwire,
                 "active_flags": list(snapshot_1d.active_flags),
             }
+            if should_plot_pb50(snapshot_1d) and snapshot_1d.pb_50_price is not None:
+                d1_dict["pb_50_price"] = round(snapshot_1d.pb_50_price, 2)
+            if snapshot_1d.major_hl_price is not None:
+                d1_dict["major_hl"] = round(snapshot_1d.major_hl_price, 2)
+            if snapshot_1d.major_lh_price is not None:
+                d1_dict["major_lh"] = round(snapshot_1d.major_lh_price, 2)
+            if snapshot_1d.segments:
+                d1_dict["segments"] = [s.label_zh for s in snapshot_1d.segments]
+            if snapshot_1d.open_gap_edges:
+                d1_dict["open_gap_edges"] = [round(g, 2) for g in snapshot_1d.open_gap_edges[-2:]]
+            if snapshot_1d.measured_moves:
+                d1_dict["measured_moves"] = [
+                    {"name": m.name, "price": round(m.price, 2)} for m in snapshot_1d.measured_moves[:2]
+                ]
+            facts_payload["1d_anchors"] = d1_dict
 
         import json
 
         user_text = (
-            f"请结合附带的 {symbol} 多尺度图表（顺序：1W 宏观 → 1D 背景 → 1D 微观 → 1H 下钻）与下方零未来函数结构数据，"
-            "按 Friday 极简实战风格完成深度 Al Brooks 价格行为研判。\n"
+            f"请结合附带的 {symbol} 多尺度图表与下方零未来函数结构数据，"
+            "先完成左→中→右真实状态分段，再按 Friday 极简实战风格完成深度 Al Brooks 价格行为研判。\n"
             "数据快照：\n"
             f"{json.dumps(facts_payload, ensure_ascii=False, indent=2)}"
         )
@@ -1119,16 +1139,12 @@ class FridayPAAssistant:
             cited_cards=cited,
         )
 
-        cond_dir = (
-            verdict_obj.conditional_plan.direction
-            if final_action == "CONDITIONAL" and verdict_obj.conditional_plan is not None
-            else None
-        )
-        cond_trigger = (
-            float(verdict_obj.conditional_plan.trigger_price)
-            if final_action == "CONDITIONAL" and verdict_obj.conditional_plan is not None
-            else None
-        )
+        cond_plan = verdict_obj.conditional_plan if final_action == "CONDITIONAL" else None
+        cond_dir = cond_plan.direction if cond_plan is not None else None
+        cond_trigger = float(cond_plan.trigger_price) if cond_plan is not None else None
+        cond_inv = float(cond_plan.invalidation_level) if cond_plan is not None else None
+        cond_tp1 = float(cond_plan.target_1) if cond_plan is not None else None
+        cond_tp2 = float(cond_plan.target_2) if (cond_plan is not None and cond_plan.target_2 is not None) else None
 
         return StockPAAnalysisResult(
             symbol=symbol,
@@ -1145,6 +1161,9 @@ class FridayPAAssistant:
             attempts_log=attempts_log,
             conditional_direction=cond_dir,
             conditional_trigger_price=cond_trigger,
+            conditional_invalidation_level=cond_inv,
+            conditional_target_1=cond_tp1,
+            conditional_target_2=cond_tp2,
         )
 
     def _render_stock_card_html(
@@ -1160,6 +1179,8 @@ class FridayPAAssistant:
         val_issue_msgs: list[str],
         macro_overlay_line_zh: Optional[str],
     ) -> str:
+        from src.chart_renderer import should_plot_pb50
+
         if final_action == "CONDITIONAL" and verdict.conditional_plan is not None:
             cdir_zh = "做多" if verdict.conditional_plan.direction == "LONG" else "做空"
             badge = f"⚡ 条件埋伏{cdir_zh}（待触发）"
@@ -1171,16 +1192,30 @@ class FridayPAAssistant:
                 "WAIT": "⏸️ 观望等待（WAIT）",
             }[final_action]
 
-        # Compact price & key-level header strip (clean, readable in 1 line)
+        # Dynamic cycle-aware key-level header strip (no more hardcoded 50%PB on every chart!)
         anchor_bits = [f"收盘 {snapshot_1h.current_price:.2f}"]
         if snapshot_1d is not None:
             anchor_bits.append(f"日线EMA20 {snapshot_1d.ema20_ltf:.2f}")
-            if snapshot_1d.pb_50_price is not None:
-                anchor_bits.append(f"50%回调 {snapshot_1d.pb_50_price:.2f}")
-            if snapshot_1d.major_hl_price is not None:
-                anchor_bits.append(f"MHL {snapshot_1d.major_hl_price:.2f}")
-            if snapshot_1d.major_lh_price is not None:
-                anchor_bits.append(f"MLH {snapshot_1d.major_lh_price:.2f}")
+        dynamic_added = 0
+        if snapshot_1h.htf_anchors is not None and snapshot_1h.htf_anchors.anchor_lines:
+            for anc in snapshot_1h.htf_anchors.anchor_lines:
+                if anc.kind == "1D_EMA20":
+                    continue
+                lbl_clean = anc.label.replace("1D ", "", 1)
+                anchor_bits.append(lbl_clean)
+                dynamic_added += 1
+                if dynamic_added >= 3:
+                    break
+        elif snapshot_1d is not None:
+            if snapshot_1d.ltf_market_cycle == "TRADING_RANGE":
+                anchor_bits.append(f"区间 {snapshot_1d.range_low:.2f}~{snapshot_1d.range_high:.2f}")
+            else:
+                if should_plot_pb50(snapshot_1d) and snapshot_1d.pb_50_price is not None:
+                    anchor_bits.append(f"50%回调 {snapshot_1d.pb_50_price:.2f}")
+                if snapshot_1d.major_hl_price is not None:
+                    anchor_bits.append(f"MHL {snapshot_1d.major_hl_price:.2f}")
+                if snapshot_1d.major_lh_price is not None:
+                    anchor_bits.append(f"MLH {snapshot_1d.major_lh_price:.2f}")
 
         # State-machine invariant: when Layer-3 forces a downgrade to WAIT, NEVER emit
         # the stale rejected LONG/SHORT/CONDITIONAL entry verdict as the headline conclusion.

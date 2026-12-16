@@ -23,7 +23,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.bpa_engine import BPAEngineError, analyze_bpa_structure
-from src.chart_renderer import render_four_scale_charts
+from src.chart_renderer import render_four_scale_charts, should_plot_pb50
 from src.core.event_bus import EventBus
 from src.core.events import ScanCandidateReadyEvent
 from src.schemas import (
@@ -107,11 +107,14 @@ def _extract_1d_anchors(
     benchmark_ctx: BenchmarkContext,
     days_to_earnings: Optional[int],
 ) -> HTFAnchors:
-    """F03-P06: Extract <= 8 prioritized 1D AnchorLines + hard directional constraints."""
+    """F03-P06 (V2.3): Cycle-aware + proximity-scored extraction of <= 5 actionable 1D AnchorLines."""
     anchors: list[AnchorLine] = []
     ch = snap_1d.active_channel
+    c1d = snap_1d.ltf_market_cycle
+    px = float(snap_1d.current_price)
+    atr_1d = max(float(snap_1d.atr_20_ltf), 1e-6)
 
-    # Priority 1 structural lines
+    # Always include 1D EMA20 as core dynamic magnet
     anchors.append(
         AnchorLine(
             kind="1D_EMA20",
@@ -120,61 +123,153 @@ def _extract_1d_anchors(
             priority=1,
         )
     )
-    anchors.append(
-        AnchorLine(
-            kind="1D_CHANNEL_UPPER",
-            price=round(ch.upper_end, 4),
-            label=f"1D ChHi {ch.upper_end:.2f}",
-            priority=1,
-        )
-    )
-    anchors.append(
-        AnchorLine(
-            kind="1D_CHANNEL_LOWER",
-            price=round(ch.lower_end, 4),
-            label=f"1D ChLo {ch.lower_end:.2f}",
-            priority=1,
-        )
-    )
-    if snap_1d.pb_50_price is not None:
-        anchors.append(
-            AnchorLine(
-                kind="1D_PB_50",
-                price=round(snap_1d.pb_50_price, 4),
-                label=f"1D 50%PB {snap_1d.pb_50_price:.2f}",
-                priority=1,
-            )
-        )
-    if snap_1d.major_hl_price is not None:
-        anchors.append(
-            AnchorLine(
-                kind="1D_MAJOR_HL",
-                price=round(snap_1d.major_hl_price, 4),
-                label=f"1D MHL {snap_1d.major_hl_price:.2f}",
-                priority=1,
-            )
-        )
-    if snap_1d.major_lh_price is not None:
-        anchors.append(
-            AnchorLine(
-                kind="1D_MAJOR_LH",
-                price=round(snap_1d.major_lh_price, 4),
-                label=f"1D MLH {snap_1d.major_lh_price:.2f}",
-                priority=1,
-            )
-        )
 
-    # Priority 2 gap edges & prior-day OHLC
+    if c1d == "TRADING_RANGE":
+        # Inside TR: prioritize TR High / TR Low / TR Mid (never slanted parallel channels or 50%PB!)
+        tr_mid = 0.5 * (snap_1d.range_high + snap_1d.range_low)
+        anchors.append(
+            AnchorLine(
+                kind="1D_TR_HIGH",
+                price=round(snap_1d.range_high, 4),
+                label=f"1D 区间上沿 {snap_1d.range_high:.2f}",
+                priority=1,
+            )
+        )
+        anchors.append(
+            AnchorLine(
+                kind="1D_TR_LOW",
+                price=round(snap_1d.range_low, 4),
+                label=f"1D 区间下沿 {snap_1d.range_low:.2f}",
+                priority=1,
+            )
+        )
+        anchors.append(
+            AnchorLine(
+                kind="1D_TR_MID",
+                price=round(tr_mid, 4),
+                label=f"1D 区间中轴 {tr_mid:.2f}",
+                priority=1,
+            )
+        )
+    elif c1d in ("SPIKE_BULL", "SPIKE_BEAR"):
+        # Breakout / Spike: prioritize Breakout Level + nearest Measured Move Target + Major Swing
+        for ln in snap_1d.structural_lines:
+            if ln.kind == "BREAKOUT_LEVEL":
+                anchors.append(
+                    AnchorLine(
+                        kind="1D_BO_POINT",
+                        price=round(ln.end_price, 4),
+                        label=f"1D 突破点 {ln.end_price:.2f}",
+                        priority=1,
+                    )
+                )
+                break
+        want_dir = "BULLISH" if c1d == "SPIKE_BULL" else "BEARISH"
+        dir_mms = [m for m in snap_1d.measured_moves if m.direction == want_dir]
+        if dir_mms:
+            best_mm = min(dir_mms, key=lambda m: abs(m.price - px))
+            anchors.append(
+                AnchorLine(
+                    kind="1D_MM_TARGET",
+                    price=round(best_mm.price, 4),
+                    label=f"1D 等距目标 {best_mm.price:.2f}",
+                    priority=1,
+                )
+            )
+        if c1d == "SPIKE_BULL" and snap_1d.major_hl_price is not None:
+            anchors.append(
+                AnchorLine(
+                    kind="1D_MAJOR_HL",
+                    price=round(snap_1d.major_hl_price, 4),
+                    label=f"1D MHL {snap_1d.major_hl_price:.2f}",
+                    priority=1,
+                )
+            )
+        elif c1d == "SPIKE_BEAR" and snap_1d.major_lh_price is not None:
+            anchors.append(
+                AnchorLine(
+                    kind="1D_MAJOR_LH",
+                    price=round(snap_1d.major_lh_price, 4),
+                    label=f"1D MLH {snap_1d.major_lh_price:.2f}",
+                    priority=1,
+                )
+            )
+    else:
+        # Channel regimes: use real swing structural endpoints when available, and 50%PB strictly on-demand
+        upper_ref = ch.upper_end
+        lower_ref = ch.lower_end
+        for ln in snap_1d.structural_lines:
+            if ln.kind in ("WEDGE_UPPER", "CHANNEL_LINE") and ln.end_price >= px - 2.0 * atr_1d:
+                upper_ref = ln.end_price
+            elif ln.kind in ("WEDGE_LOWER", "TRENDLINE") and ln.end_price <= px + 2.0 * atr_1d:
+                lower_ref = ln.end_price
+        anchors.append(
+            AnchorLine(
+                kind="1D_CHANNEL_UPPER",
+                price=round(upper_ref, 4),
+                label=f"1D 通道上沿 {upper_ref:.2f}",
+                priority=1,
+            )
+        )
+        anchors.append(
+            AnchorLine(
+                kind="1D_CHANNEL_LOWER",
+                price=round(lower_ref, 4),
+                label=f"1D 通道下沿 {lower_ref:.2f}",
+                priority=1,
+            )
+        )
+        if should_plot_pb50(snap_1d) and snap_1d.pb_50_price is not None:
+            anchors.append(
+                AnchorLine(
+                    kind="1D_PB_50",
+                    price=round(snap_1d.pb_50_price, 4),
+                    label=f"1D 50%PB {snap_1d.pb_50_price:.2f}",
+                    priority=1,
+                )
+            )
+        is_bull_ch = c1d in ("TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL")
+        if snap_1d.major_hl_price is not None:
+            anchors.append(
+                AnchorLine(
+                    kind="1D_MAJOR_HL",
+                    price=round(snap_1d.major_hl_price, 4),
+                    label=f"1D MHL {snap_1d.major_hl_price:.2f}",
+                    priority=1 if is_bull_ch else 2,
+                )
+            )
+        if snap_1d.major_lh_price is not None:
+            anchors.append(
+                AnchorLine(
+                    kind="1D_MAJOR_LH",
+                    price=round(snap_1d.major_lh_price, 4),
+                    label=f"1D MLH {snap_1d.major_lh_price:.2f}",
+                    priority=1 if not is_bull_ch else 2,
+                )
+            )
+
+    # Priority 2 magnets: open gap edge, nearest MM (if not already present), PDH/PDL
     if snap_1d.open_gap_edges:
-        edge = snap_1d.open_gap_edges[-1]
+        edge = min(snap_1d.open_gap_edges, key=lambda g: abs(g - px))
         anchors.append(
             AnchorLine(
                 kind="1D_GAP_EDGE",
                 price=round(edge, 4),
-                label=f"1D Gap {edge:.2f}",
-                priority=2,
+                label=f"1D 缺口 {edge:.2f}",
+                priority=1 if abs(edge - px) <= 1.5 * atr_1d else 2,
             )
         )
+    if not any(a.kind == "1D_MM_TARGET" for a in anchors) and snap_1d.measured_moves:
+        near_mm = min(snap_1d.measured_moves, key=lambda m: abs(m.price - px))
+        if abs(near_mm.price - px) <= 4.0 * atr_1d:
+            anchors.append(
+                AnchorLine(
+                    kind="1D_MM_TARGET",
+                    price=round(near_mm.price, 4),
+                    label=f"1D 等距 {near_mm.price:.2f}",
+                    priority=2,
+                )
+            )
     if len(df_1d) >= 2:
         prev = df_1d.iloc[-1]
         anchors.append(
@@ -194,7 +289,16 @@ def _extract_1d_anchors(
             )
         )
 
-    anchors = sorted(anchors, key=lambda a: a.priority)[:8]
+    # Score by (priority, normalized distance from current price), deduplicating overlapping levels
+    anchors.sort(key=lambda a: (a.priority, abs(a.price - px) / atr_1d))
+    deduped: list[AnchorLine] = []
+    for anc in anchors:
+        if any(abs(anc.price - ex.price) <= 0.12 * atr_1d and anc.kind != "1D_EMA20" for ex in deduped):
+            continue
+        deduped.append(anc)
+        if len(deduped) >= 5:
+            break
+    anchors = deduped
 
     # Directional hard lock per DD-F03 F03-P06
     allowed: list[Literal["LONG", "SHORT"]]

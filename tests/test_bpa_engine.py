@@ -84,3 +84,28 @@ def test_detects_key_al_brooks_patterns_across_golden_cases() -> None:
     s9 = analyze_bpa_structure(h9, l9, "TEST9")
     assert s9.ltf_market_cycle == "TRADING_RANGE"
     assert 0.35 <= s9.range_position_pct <= 0.65
+
+
+def test_v23_segments_no_forced_tr_channel_lines_and_ttr_box() -> None:
+    """V2.3: TR must emit zero diagonal structural lines; segments cover window; Barbwire/TTR emits ttr_box."""
+    cases = {meta.case_id: (meta, htf, ltf) for meta, htf, ltf in generate_poc1_golden_cases()}
+
+    _, h9, l9 = cases["case_09_trap_tr_midline_chop"]
+    s9 = analyze_bpa_structure(h9, l9, "TR_TEST")
+    assert s9.ltf_market_cycle == "TRADING_RANGE"
+    assert s9.structural_lines == [], "TR must NOT produce slanted parallel channel lines"
+    assert len(s9.segments) >= 1
+    assert s9.segments[0].start_idx == 0
+    assert s9.segments[-1].end_idx == min(140, len(l9)) - 1
+
+    _, h7, l7 = cases["case_07_trap_barbwire"]
+    s7 = analyze_bpa_structure(h7, l7, "BW_TEST")
+    assert s7.ttr_box is not None
+    tb_s, tb_e, tb_lo, tb_hi = s7.ttr_box
+    assert tb_s < tb_e and tb_lo < tb_hi
+
+    _, h1, l1 = cases["case_01_bull_breakout_spike"]
+    s1 = analyze_bpa_structure(h1, l1, "BO_TEST")
+    assert len(s1.segments) >= 1
+    assert s1.segments[-1].end_idx == min(140, len(l1)) - 1
+
