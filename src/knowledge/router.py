@@ -23,6 +23,7 @@ import yaml
 from src.knowledge.models import (
     CardRole,
     ContextFingerprint,
+    CoverageStatus,
     KnowledgeBundle,
     KnowledgeRouterError,
     LoadedCard,
@@ -78,6 +79,28 @@ FLAG_ALIAS_EXPANSIONS: dict[str, tuple[str, ...]] = {
     "OPEN_GAP_MAGNET": ("GAPS_STAY_OPEN_NO_OVERLAP", "OPEN_GAP_TREND", "GAP_MAGNET"),
     "CLIMAX_BAR_DETECTED": ("LATE_TREND_BIG_BULL_CLIMAX", "LATE_20BAR_EXHAUSTION_CHASE", "EXHAUSTION_GAP_ALERT"),
     "FINAL_FLAG_RISK": ("TREND_GE_20_BARS_FF", "FINAL_FLAG_REVERSAL"),
+}
+
+# V3.1 Tier-3 Pattern Concept Association Graph (maps pattern family -> related PA concepts/tags)
+PATTERN_CONCEPT_GRAPH: dict[str, tuple[str, ...]] = {
+    "FAILED_BREAKOUT": ("TRADING_RANGE", "TR_80PCT_BO_FAIL", "EVAL_FOLLOW_THROUGH", "PRE_ENTRY_TRAP_CHECK", "BREAKOUT"),
+    "TRADING_RANGE_FAILED_BO_BULL": ("TRADING_RANGE", "TR_80PCT_BO_FAIL", "EVAL_FOLLOW_THROUGH", "PRE_ENTRY_TRAP_CHECK"),
+    "TRADING_RANGE_FAILED_BO_BEAR": ("TRADING_RANGE", "TR_80PCT_BO_FAIL", "EVAL_FOLLOW_THROUGH", "PRE_ENTRY_TRAP_CHECK"),
+    "DOUBLE_TOP": ("DOUBLE_TOP", "MICRO_DOUBLE_TOP", "MTR", "SECOND_ENTRY", "LH_MTR"),
+    "DOUBLE_BOTTOM": ("DOUBLE_BOTTOM", "MICRO_DOUBLE_BOTTOM", "MTR", "SECOND_ENTRY", "HL_MTR"),
+    "MICRO_DOUBLE_TOP": ("DOUBLE_TOP", "MICRO_DOUBLE_TOP", "SECOND_ENTRY", "REVERSAL_ATTEMPT"),
+    "MICRO_DOUBLE_BOTTOM": ("DOUBLE_BOTTOM", "MICRO_DOUBLE_BOTTOM", "SECOND_ENTRY", "REVERSAL_ATTEMPT"),
+    "WEDGE_TOP": ("WEDGE_TOP", "WEDGE_3PUSH", "THREE_PUSH_WEDGE", "REVERSAL_ATTEMPT", "FINAL_FLAG_RISK"),
+    "WEDGE_BOTTOM": ("WEDGE_BOTTOM", "WEDGE_3PUSH", "THREE_PUSH_WEDGE", "REVERSAL_ATTEMPT", "FINAL_FLAG_RISK"),
+    "WEDGE_BULL_FLAG": ("WEDGE_BOTTOM", "WEDGE_3PUSH", "PULLBACK_IN_TREND", "SECOND_ENTRY"),
+    "WEDGE_BEAR_FLAG": ("WEDGE_TOP", "WEDGE_3PUSH", "PULLBACK_IN_TREND", "SECOND_ENTRY"),
+    "BREAKOUT_PULLBACK_BULL": ("BREAKOUT_PULLBACK", "GAPS_STAY_OPEN_NO_OVERLAP", "EVAL_FOLLOW_THROUGH", "PULLBACK_IN_TREND"),
+    "BREAKOUT_PULLBACK_BEAR": ("BREAKOUT_PULLBACK", "GAPS_STAY_OPEN_NO_OVERLAP", "EVAL_FOLLOW_THROUGH", "PULLBACK_IN_TREND"),
+    "SECOND_LEG_TRAP": ("PRE_ENTRY_TRAP_CHECK", "TR_80PCT_BO_FAIL", "LATE_20BAR_EXHAUSTION_CHASE", "EVAL_FOLLOW_THROUGH"),
+    "FINAL_FLAG": ("TREND_GE_20_BARS_FF", "FINAL_FLAG_RISK", "LATE_TREND_BIG_BULL_CLIMAX"),
+    "MAJOR_TREND_REVERSAL": ("MTR", "DOUBLE_TOP", "DOUBLE_BOTTOM", "FIRST_EMA_BREAK_EMA_GAP"),
+    "TRENDLINE": ("CHANNEL", "BROAD_CHANNEL_75PCT_EDGE_BO_FAIL", "FIRST_MC_BREAK"),
+    "OPENING_REVERSAL": ("OPENING", "OPEN_GAP_TREND", "OVEREXTENDED_OPEN_GAP", "GAP_REVERSAL"),
 }
 
 # Stage-2 dual-category keyword heuristics (HTF anchor bridge vs micro trigger)
@@ -141,6 +164,7 @@ class KnowledgeRouter:
 
     MAX_CARDS = 6
     HARD_CAP = 7
+    MAX_EXPANDED_CARDS = 10
     MAX_VISUAL_CASES = 2
     MAX_VISUAL_PNGS = 3
     CHAR_WARN_BUDGET = 48_000
@@ -313,8 +337,30 @@ class KnowledgeRouter:
             return "NEGATIVE"
         return "POSITIVE"
 
-    def route(self, fp: ContextFingerprint) -> KnowledgeBundle:
-        """Execute full F04-P01..P07 deterministic knowledge routing."""
+    def _card_covers_pattern(self, card: _CardMeta, pattern_upper: str) -> bool:
+        """Check whether a card directly or conceptually covers a requested pattern family."""
+        tags = set(card.trigger_patterns) | set(card.trigger_flags)
+        if pattern_upper in tags:
+            return True
+        related = PATTERN_CONCEPT_GRAPH.get(pattern_upper, ())
+        if related and bool(tags & set(related)):
+            return True
+        return False
+
+    def route(
+        self,
+        fp: ContextFingerprint,
+        *,
+        allow_zero_match: bool = True,
+        allow_dynamic_expansion: bool = False,
+        max_expanded_cards: int = 10,
+    ) -> KnowledgeBundle:
+        """Execute V3.1 Three-Tier deterministic knowledge routing (F04-P01..P07).
+
+        - Tier 1: Resident Core Rules (`constitution_text`, never uses card quota)
+        - Tier 2: Full-112 Dynamic Special Card Retrieval (default 5-7 cards; 0-match allowed when no patterns/flags)
+        - Tier 3: Concept Association Graph Supplemental Retrieval & 4-state `coverage_status`
+        """
         # F04-P01: Validate input & ensure manifest loaded
         if fp.operating_mode == "POST_ENTRY_WATCH" and fp.position_context is None:
             raise KnowledgeRouterError(
@@ -330,7 +376,42 @@ class KnowledgeRouter:
             else {"ENTRY_PLAYBOOK": 0, "DISCRIMINATOR": 1, "TRAP_WARNING": 2}
         )
 
-        # F04-P03: Score & deterministically sort
+        # V3.1 R1/R7: Allow 0-card retrieval on featureless charts (no patterns & no flags)
+        if (
+            allow_zero_match
+            and fp.operating_mode != "POST_ENTRY_WATCH"
+            and not fp.candidate_patterns
+            and not fp.active_flags
+        ):
+            key_str = f"{fp.operating_mode}|NO_MATCH|{fp.market_cycle}"
+            bundle_id = hashlib.sha256(key_str.encode("utf-8")).hexdigest()[:16]
+            return KnowledgeBundle(
+                bundle_id=bundle_id,
+                operating_mode=fp.operating_mode,
+                constitution_text=self._constitution_cache,
+                selected_cards=[],
+                visual_cases=[],
+                source_pages_index={},
+                matched_cards=[],
+                omitted_cards=[],
+                coverage_status="NO_MATCH",
+                retrieval_reason={"_zero_match": "no_candidate_patterns_or_active_flags"},
+                concept_graph_expansions=[],
+                routing_audit={
+                    "pool_size": len(pool),
+                    "fallback_used": False,
+                    "zero_match": True,
+                    "coverage_status": "NO_MATCH",
+                    "trap_pairing_sources": [],
+                    "trimmed_card_ids": [],
+                    "missing_cards": [],
+                    "missing_cases": [],
+                    "total_text_chars": len(self._constitution_cache),
+                    "protected_trap_ids": [],
+                },
+            )
+
+        # F04-P03: Score & deterministically sort across full mode-admitted 112-card corpus
         scored: list[tuple[int, _CardMeta, list[str]]] = []
         for c in pool:
             sc, reasons = self._score_card(c, fp)
@@ -338,7 +419,11 @@ class KnowledgeRouter:
         scored.sort(key=lambda item: (-item[0], role_order[item[1].role], item[1].card_id))
 
         score_map = {c.card_id: (sc, reasons) for sc, c, reasons in scored}
+        matched_ids: list[str] = [c.card_id for sc, c, _ in scored if sc > 0]
         fallback_used = False
+
+        effective_max_expanded = min(max(self.HARD_CAP, int(max_expanded_cards)), self.MAX_EXPANDED_CARDS)
+        initial_take = effective_max_expanded if allow_dynamic_expansion else self.MAX_CARDS
 
         if not scored or scored[0][0] == 0:
             fallback_used = True
@@ -347,8 +432,13 @@ class KnowledgeRouter:
                 self._cards_by_id[cid] for cid in default_ids if cid in self._cards_by_id
             ]
         else:
-            # Start with top 6 scored cards
-            selected_metas = [c for _, c, _ in scored[: self.MAX_CARDS]]
+            # Start with top scored cards (default 6; expandable when allow_dynamic_expansion=True)
+            if allow_dynamic_expansion:
+                selected_metas = [c for sc, c, _ in scored[:initial_take] if sc > 0]
+                if not selected_metas:
+                    selected_metas = [c for _, c, _ in scored[: self.MAX_CARDS]]
+            else:
+                selected_metas = [c for _, c, _ in scored[: self.MAX_CARDS]]
 
         # Stage-2 dual-category requirement (at least 1 HTF anchor bridge + 1 micro trigger)
         stage2_protected_ids: set[str] = set()
@@ -377,6 +467,35 @@ class KnowledgeRouter:
                 seen_ids.add(c.card_id)
                 dedup_metas.append(c)
         selected_metas = dedup_metas
+
+        # Tier-3: Pattern Concept Association Graph supplemental coverage retrieval
+        concept_graph_expansions: list[str] = []
+        tier3_protected_ids: set[str] = set()
+        req_patterns = [p.upper() for p in fp.candidate_patterns]
+        for pat in req_patterns:
+            if any(self._card_covers_pattern(c, pat) for c in selected_metas):
+                continue
+            related_concepts = set(PATTERN_CONCEPT_GRAPH.get(pat, ())) | {pat}
+            best_cand: Optional[_CardMeta] = None
+            best_overlap = 0
+            for _, cand, _ in scored:
+                if cand.card_id in seen_ids:
+                    continue
+                cand_tags = set(cand.trigger_patterns) | set(cand.trigger_flags)
+                overlap = len(cand_tags & related_concepts)
+                if overlap > best_overlap:
+                    best_overlap = overlap
+                    best_cand = cand
+            if best_cand is not None:
+                selected_metas.append(best_cand)
+                seen_ids.add(best_cand.card_id)
+                tier3_protected_ids.add(best_cand.card_id)
+                concept_graph_expansions.append(f"{pat}->{best_cand.card_id}")
+                if best_cand.card_id not in matched_ids:
+                    matched_ids.append(best_cand.card_id)
+                if best_cand.card_id in score_map:
+                    sc_old, rs_old = score_map[best_cand.card_id]
+                    score_map[best_cand.card_id] = (sc_old, list(rs_old) + [f"tier3_concept:{pat}"])
 
         # F04-P04: Mandatory Anti-Confirmation-Bias Trap Pairing
         entry_cards = [c for c in selected_metas if c.role == "ENTRY_PLAYBOOK"]
@@ -431,11 +550,18 @@ class KnowledgeRouter:
             for tc in anti_cards[:required_anti]:
                 protected_trap_ids.add(tc.card_id)
 
-        # F04-P06: Context Budget Hard Trim (NEVER drop protected traps or Stage-2 dual anchors)
-        cap = self.HARD_CAP if (len(protected_trap_ids | stage2_protected_ids) >= 3) else self.MAX_CARDS
+        # F04-P06: Context Budget Trim (NEVER drop protected traps, Stage-2 anchors, or Tier-3 bridges)
+        if allow_dynamic_expansion:
+            cap = effective_max_expanded
+        else:
+            cap = (
+                self.HARD_CAP
+                if (len(protected_trap_ids | stage2_protected_ids | tier3_protected_ids) >= 3)
+                else self.MAX_CARDS
+            )
         trimmed_ids: list[str] = []
         if len(selected_metas) > cap:
-            protected_set = protected_trap_ids | stage2_protected_ids
+            protected_set = protected_trap_ids | stage2_protected_ids | tier3_protected_ids
             protected = [c for c in selected_metas if c.card_id in protected_set]
             trimmable = [c for c in selected_metas if c.card_id not in protected_set]
             trimmable.sort(
@@ -482,6 +608,40 @@ class KnowledgeRouter:
             raise KnowledgeRouterError(
                 "ERR-F04-004", "Loaded cards contain ENTRY_PLAYBOOK with zero TRAP/DISCRIMINATOR after file load"
             )
+
+        # Compute 4-state coverage_status + matched / omitted / retrieval_reason audit fields
+        loaded_metas = [self._cards_by_id[c.card_id] for c in loaded_cards if c.card_id in self._cards_by_id]
+        final_selected_ids = {c.card_id for c in loaded_cards}
+        omitted_ids = [cid for cid in matched_ids if cid not in final_selected_ids]
+
+        uncovered_patterns: list[str] = []
+        for pat in req_patterns:
+            if not any(self._card_covers_pattern(m, pat) for m in loaded_metas):
+                uncovered_patterns.append(pat)
+
+        if not fp.candidate_patterns and not fp.active_flags:
+            coverage_status: CoverageStatus = "UNKNOWN"
+        elif uncovered_patterns:
+            coverage_status = "INSUFFICIENT"
+        else:
+            # Check if at least one card matched a pattern, flag, or watch bonus (not purely fallback)
+            has_specific_hit = any(
+                any(r.startswith(("patterns=", "flags=", "tier3_concept:", "watch_match")) for r in c.match_reasons)
+                for c in loaded_cards
+            )
+            if has_specific_hit or not fallback_used:
+                coverage_status = "SUFFICIENT"
+            else:
+                coverage_status = "INSUFFICIENT"
+
+        retrieval_reason: dict[str, str] = {}
+        for c in loaded_cards:
+            tag = ",".join(c.match_reasons) if c.match_reasons else "paired_or_fallback"
+            retrieval_reason[c.card_id] = f"selected:score={c.match_score};{tag}"
+        for cid in omitted_ids[:15]:
+            sc_om, _ = score_map.get(cid, (0, []))
+            why = f"budget_cap_{cap}" if cid in trimmed_ids else f"ranked_below_top_{cap}"
+            retrieval_reason[cid] = f"omitted:{why};score={sc_om}"
 
         # F04-P05: Visual Few-Shot selection (<= 2 groups, <= 3 PNGs)
         visual_cases: list[LoadedVisualCase] = []
@@ -553,9 +713,20 @@ class KnowledgeRouter:
             selected_cards=loaded_cards,
             visual_cases=visual_cases,
             source_pages_index=source_pages_index,
+            matched_cards=matched_ids,
+            omitted_cards=omitted_ids,
+            coverage_status=coverage_status,
+            retrieval_reason=retrieval_reason,
+            concept_graph_expansions=concept_graph_expansions,
             routing_audit={
                 "pool_size": len(pool),
                 "fallback_used": fallback_used,
+                "zero_match": False,
+                "coverage_status": coverage_status,
+                "uncovered_patterns": uncovered_patterns,
+                "concept_graph_expansions": concept_graph_expansions,
+                "matched_count": len(matched_ids),
+                "omitted_count": len(omitted_ids),
                 "trap_pairing_sources": trap_pairing_sources,
                 "trimmed_card_ids": trimmed_ids,
                 "missing_cards": missing_cards,

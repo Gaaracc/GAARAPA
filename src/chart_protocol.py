@@ -134,26 +134,38 @@ class BarRecord(BaseModel):
         return self
 
 
+def _normalize_price(price: float, tick_size: Optional[float]) -> float:
+    if tick_size is not None and tick_size > 0:
+        return round(round(float(price) / tick_size) * tick_size, 6)
+    return round(float(price), 6)
+
+
 def compute_closed_bar_data_hash(
     *,
     symbol: str,
     timeframe: str,
     session_mode: SessionMode,
     bars: list[BarRecord],
+    data_source: str = "unknown",
+    tick_size: Optional[float] = None,
+    data_normalization_version: str = "v3.1",
 ) -> str:
-    """Deterministic SHA-256 fingerprint of closed OHLC window for cache & audit replay."""
+    """Deterministic SHA-256 fingerprint of normalized closed OHLC window for cache & audit replay."""
     canonical = {
+        "norm_ver": data_normalization_version,
+        "data_source": data_source,
         "symbol": symbol.upper(),
         "timeframe": timeframe.upper(),
         "session_mode": session_mode,
+        "tick_size": tick_size,
         "bars": [
             [
                 b.bar_id,
-                b.bar_close_utc.astimezone(timezone.utc).isoformat(),
-                round(float(b.open), 6),
-                round(float(b.high), 6),
-                round(float(b.low), 6),
-                round(float(b.close), 6),
+                b.bar_close_utc.astimezone(timezone.utc).replace(microsecond=0).isoformat(),
+                _normalize_price(b.open, tick_size),
+                _normalize_price(b.high, tick_size),
+                _normalize_price(b.low, tick_size),
+                _normalize_price(b.close, tick_size),
             ]
             for b in bars
         ],
@@ -163,7 +175,7 @@ def compute_closed_bar_data_hash(
 
 
 class StandardizedBarWindow(BaseModel):
-    """Layer 0 single source of truth for closed-bar coordinates, timestamps & snapshot hash."""
+    """Layer 0 single source of truth for closed-bar coordinates, provenance & snapshot hash."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -171,6 +183,11 @@ class StandardizedBarWindow(BaseModel):
     timeframe: str = Field(min_length=1, max_length=8)
     session_mode: SessionMode = "RTH"
     timezone_name: str = "America/New_York"
+    data_source: str = "yfinance"
+    contract_symbol: str = ""
+    roll_policy: str = "continuous_unadjusted_roll_warning"
+    tick_size: Optional[float] = Field(default=None, gt=0.0)
+    data_normalization_version: str = "v3.1"
     closed_bar_ts_utc: datetime
     atr_20: float = Field(gt=0.0)
     bars: list[BarRecord] = Field(min_length=1)

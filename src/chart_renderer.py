@@ -30,6 +30,7 @@ import numpy as np
 import pandas as pd
 
 from src.bpa_engine import compute_ema
+from src.objective_facts import ObjectiveFactsBundle, PriceLevelItem, merge_same_price_levels
 from src.schemas import (
     AnchorLine,
     BPAStructureSnapshot,
@@ -588,8 +589,9 @@ def _plot_1h_drilldown_panel(
     htf_anchors: Optional[HTFAnchors] = None,
     plan: Optional[PurePASetup] = None,
     bars_to_show: int = 80,
+    objective_facts: Optional[ObjectiveFactsBundle] = None,
 ) -> None:
-    """Render UI-IMG-04: 1H drill-down chart with dynamic 1D anchors, 1H structures & B-15..B0."""
+    """Render UI-IMG-04: 1H drill-down chart with Layer-1A deterministic facts, Layer-1B 1D anchors & B-15..B0."""
     full_ema = compute_ema(df_1h["close"], 20).to_numpy(dtype=float)
     n_total = len(df_1h)
     start_idx = max(0, n_total - bars_to_show)
@@ -629,9 +631,107 @@ def _plot_1h_drilldown_panel(
                 )
             )
 
-    # Project dynamic 1D anchors with greedy right-edge label anti-collision
+    # Assemble unified horizontal levels: Layer 1A Deterministic Facts vs Layer 1B Deterministic Candidates
+    level_items: list[PriceLevelItem] = []
+
+    if objective_facts is not None:
+        if objective_facts.pdh is not None and (y_min_vis - y_pad <= objective_facts.pdh <= y_max_vis + y_pad):
+            level_items.append(
+                PriceLevelItem(
+                    price=objective_facts.pdh,
+                    label=f"PDH {objective_facts.pdh:.2f}",
+                    layer="LAYER_1A",
+                    kind="FACT_PDH",
+                    priority=1,
+                )
+            )
+        if objective_facts.pdl is not None and (y_min_vis - y_pad <= objective_facts.pdl <= y_max_vis + y_pad):
+            level_items.append(
+                PriceLevelItem(
+                    price=objective_facts.pdl,
+                    label=f"PDL {objective_facts.pdl:.2f}",
+                    layer="LAYER_1A",
+                    kind="FACT_PDL",
+                    priority=1,
+                )
+            )
+        if objective_facts.pdc is not None and (y_min_vis - y_pad <= objective_facts.pdc <= y_max_vis + y_pad):
+            level_items.append(
+                PriceLevelItem(
+                    price=objective_facts.pdc,
+                    label=f"PDC {objective_facts.pdc:.2f}",
+                    layer="LAYER_1A",
+                    kind="FACT_PDC",
+                    priority=2,
+                )
+            )
+        or_fact = objective_facts.opening_range
+        if or_fact.applicable and or_fact.high is not None and or_fact.low is not None:
+            if y_min_vis - y_pad <= or_fact.high <= y_max_vis + y_pad:
+                level_items.append(
+                    PriceLevelItem(
+                        price=or_fact.high,
+                        label=f"OR_H {or_fact.high:.2f}",
+                        layer="LAYER_1A",
+                        kind="FACT_OR_HIGH",
+                        priority=2,
+                    )
+                )
+            if y_min_vis - y_pad <= or_fact.low <= y_max_vis + y_pad:
+                level_items.append(
+                    PriceLevelItem(
+                        price=or_fact.low,
+                        label=f"OR_L {or_fact.low:.2f}",
+                        layer="LAYER_1A",
+                        kind="FACT_OR_LOW",
+                        priority=2,
+                    )
+                )
+        for g in objective_facts.active_unfilled_gaps()[-2:]:
+            edge = g.edge_low if g.direction == "UP" else g.edge_high
+            if y_min_vis - y_pad <= edge <= y_max_vis + y_pad:
+                g_tag = "Gap(T)" if g.status == "TOUCHED" else "Gap"
+                level_items.append(
+                    PriceLevelItem(
+                        price=edge,
+                        label=f"{g_tag} {edge:.2f}",
+                        layer="LAYER_1A",
+                        kind="FACT_GAP",
+                        priority=2,
+                    )
+                )
+
     anchors: list[AnchorLine] = (htf_anchors.anchor_lines if htf_anchors else [])[:6]
-    anchor_color_map = {
+    for anc in anchors:
+        if y_min_vis - y_pad <= anc.price <= y_max_vis + y_pad:
+            level_items.append(
+                PriceLevelItem(
+                    price=anc.price,
+                    label=anc.label,
+                    layer="LAYER_1B",
+                    kind=anc.kind,
+                    priority=anc.priority,
+                )
+            )
+
+    merged_levels = merge_same_price_levels(
+        level_items,
+        atr=snapshot_1h.atr_20_ltf,
+        current_price=snapshot_1h.current_price,
+        tol_atr=0.12,
+        max_layer1a=4,
+        max_layer1b=3 if objective_facts is not None else 6,
+    )
+
+    color_map = {
+        # Layer 1A: Deterministic Facts (crisp solid lines)
+        "FACT_PDH": "#1E293B",
+        "FACT_PDL": "#1E293B",
+        "FACT_PDC": "#475569",
+        "FACT_OR_HIGH": "#0F766E",
+        "FACT_OR_LOW": "#0F766E",
+        "FACT_GAP": "#B45309",
+        # Layer 1B: Deterministic Candidates (lighter dashed overlays)
         "1D_EMA20": "#2563EB",
         "1D_TR_HIGH": "#6B7280",
         "1D_TR_LOW": "#6B7280",
@@ -642,27 +742,69 @@ def _plot_1h_drilldown_panel(
         "1D_MAJOR_HL": "#059669",
         "1D_MAJOR_LH": "#DC2626",
     }
-    visible_anchor_items: list[tuple[float, AnchorLine]] = []
-    for anc in anchors:
-        if y_min_vis - y_pad <= anc.price <= y_max_vis + y_pad:
-            visible_anchor_items.append((anc.price, anc))
-
-    for orig_y, adj_y, anc in _spread_y_positions(visible_anchor_items, min_gap=y_span * 0.055):
-        col = anchor_color_map.get(anc.kind, HTF_ANCHOR_COLOR)
-        lw = 1.4 if anc.priority == 1 else 1.0
-        ls = "--" if anc.priority == 1 else "-."
-        ax.axhline(orig_y, color=col, linestyle=ls, linewidth=lw, alpha=0.86, zorder=5)
+    visible_items: list[tuple[float, PriceLevelItem]] = [(lv.price, lv) for lv in merged_levels]
+    for orig_y, adj_y, lv in _spread_y_positions(visible_items, min_gap=y_span * 0.055):
+        col = color_map.get(lv.kind, HTF_ANCHOR_COLOR)
+        is_fact = lv.layer == "LAYER_1A"
+        if is_fact:
+            ls = "-"
+            lw = 1.35 if lv.priority == 1 else 1.15
+            alpha = 0.92
+            bg_face = "#FEF3C7" if lv.kind == "FACT_GAP" else ("#CCFBF1" if lv.kind.startswith("FACT_OR") else "#F1F5F9")
+            fw = "bold"
+            z_line = 6
+        else:
+            ls = "--" if lv.priority == 1 else "-."
+            lw = 1.15 if lv.priority == 1 else 0.95
+            alpha = 0.76
+            bg_face = "#FFFFFF"
+            fw = "normal"
+            z_line = 5
+        ax.axhline(orig_y, color=col, linestyle=ls, linewidth=lw, alpha=alpha, zorder=z_line)
         ax.text(
             m + 0.6,
             adj_y,
-            anc.label,
-            fontsize=7.5,
-            fontweight="bold" if anc.priority == 1 else "normal",
+            lv.label,
+            fontsize=7.4,
+            fontweight=fw,
             color=col,
             va="center",
-            bbox=dict(boxstyle="round,pad=0.14", facecolor="#FFFFFF", edgecolor=col, alpha=0.90, linewidth=0.6),
+            bbox=dict(
+                boxstyle="round,pad=0.14",
+                facecolor=bg_face,
+                edgecolor=col,
+                alpha=0.92,
+                linewidth=0.85 if is_fact else 0.55,
+            ),
             zorder=9,
         )
+
+    # Compact Layer-1A ADR / CME roll-window provenance badge in top-right
+    if objective_facts is not None:
+        badge_parts: list[str] = []
+        if objective_facts.adr_20 is not None and objective_facts.today_range_pct_of_adr is not None:
+            badge_parts.append(
+                f"ADR20({objective_facts.adr_session_mode})={objective_facts.adr_20:.2f} "
+                f"({objective_facts.today_range_pct_of_adr * 100:.0f}%)"
+            )
+        if objective_facts.is_cme_roll_window:
+            badge_parts.append("⚠ CME换月周")
+        if badge_parts:
+            badge_col = "#B45309" if objective_facts.is_cme_roll_window else "#334155"
+            badge_bg = "#FEF3C7" if objective_facts.is_cme_roll_window else "#F8FAFC"
+            ax.text(
+                0.99,
+                0.97,
+                " | ".join(badge_parts),
+                transform=ax.transAxes,
+                ha="right",
+                va="top",
+                fontsize=7.5,
+                fontweight="bold" if objective_facts.is_cme_roll_window else "normal",
+                color=badge_col,
+                bbox=dict(boxstyle="round,pad=0.20", facecolor=badge_bg, edgecolor=badge_col, linewidth=0.7),
+                zorder=10,
+            )
 
     # Annotate recent B-15..B0 coordinates & H1-H3/L1-L3 counts
     atr_pad = max(snapshot_1h.atr_20_ltf * 0.30, 1e-6)
@@ -704,7 +846,7 @@ def _plot_1h_drilldown_panel(
     if x_ticks:
         ax.set_xticks(x_ticks)
         ax.set_xticklabels(x_tick_labels, fontsize=8)
-    ax.set_xlim(-1.5, m + 13.0)
+    ax.set_xlim(-1.5, m + 15.0)
     htf_note = f" | 1D={htf_anchors.htf_1d_cycle}" if htf_anchors else ""
     count_note = f" | Count={snapshot_1h.latest_bar_count}" if snapshot_1h.latest_bar_count else ""
     _style_axis(
@@ -724,6 +866,7 @@ def render_four_scale_charts(
     case_id: str,
     htf_anchors: Optional[HTFAnchors] = None,
     plan: Optional[PurePASetup] = None,
+    objective_facts: Optional[ObjectiveFactsBundle] = None,
 ) -> dict[str, Path]:
     """DD-F03 F03-P09: Render 4-scale US equity charts (UI-IMG-01..04) at 150 DPI with size verification."""
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -822,7 +965,14 @@ def render_four_scale_charts(
         # UI-IMG-04: 04_1h_drilldown.png (1600 x 760 @ 150 DPI)
         p_1h = output_dir / f"{case_id}_04_1h_drilldown.png"
         fig, ax = plt.subplots(figsize=(1600 / 150, 760 / 150), dpi=150)
-        _plot_1h_drilldown_panel(ax, df_1h, snapshot_1h, htf_anchors=htf_anchors, plan=plan)
+        _plot_1h_drilldown_panel(
+            ax,
+            df_1h,
+            snapshot_1h,
+            htf_anchors=htf_anchors,
+            plan=plan,
+            objective_facts=objective_facts,
+        )
         fig.tight_layout()
         fig.savefig(p_1h, facecolor=BG_COLOR)
         plt.close(fig)

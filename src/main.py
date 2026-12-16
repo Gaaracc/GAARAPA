@@ -1713,6 +1713,10 @@ class TradingBotApplication:
                 job_data = json.loads(job_file.read_text(encoding="utf-8"))
                 job_data["knowledge_bundle"] = {
                     "bundle_id": bundle.bundle_id,
+                    "coverage_status": bundle.coverage_status,
+                    "matched_cards": bundle.matched_cards,
+                    "omitted_cards": bundle.omitted_cards,
+                    "concept_graph_expansions": bundle.concept_graph_expansions,
                     "selected_cards": [
                         {
                             "card_id": c.card_id,
@@ -1751,6 +1755,11 @@ class TradingBotApplication:
             anchors = s1_for_drill.htf_anchors
             forbid = list(anchors.forbidden_directions) if anchors else []
             macro_overlay = await self._build_macro_overlay_line(sym)
+            facts_1h_text = (
+                s2.objective_facts_1h.to_prompt_text()
+                if s2.objective_facts_1h is not None
+                else None
+            )
             try:
                 pa_res = await self.pa_assistant.analyze_stock_charts(
                     symbol=sym,
@@ -1763,6 +1772,7 @@ class TradingBotApplication:
                     chart_paths=chart_paths_obj,
                     knowledge_bundle=bundle,
                     macro_overlay_line_zh=macro_overlay,
+                    objective_facts_text=facts_1h_text,
                 )
             except Exception as exc:
                 logger.warning(

@@ -11,6 +11,7 @@ from src.schemas import MarketCycle
 OperatingMode = Literal["STAGE1_HTF", "STAGE2_1H_DRILLDOWN", "POST_ENTRY_WATCH"]
 CardRole = Literal["ENTRY_PLAYBOOK", "DISCRIMINATOR", "TRAP_WARNING"]
 VisualPolarity = Literal["POSITIVE", "NEGATIVE", "CONTRAST"]
+CoverageStatus = Literal["NO_MATCH", "SUFFICIENT", "INSUFFICIENT", "UNKNOWN"]
 
 
 class KnowledgeRouterError(RuntimeError):
@@ -69,4 +70,9 @@ class KnowledgeBundle(BaseModel):
     selected_cards: list[LoadedCard] = Field(default_factory=list)
     visual_cases: list[LoadedVisualCase] = Field(default_factory=list)
     source_pages_index: dict[str, str] = Field(default_factory=dict)
+    matched_cards: list[str] = Field(default_factory=list)
+    omitted_cards: list[str] = Field(default_factory=list)
+    coverage_status: CoverageStatus = "UNKNOWN"
+    retrieval_reason: dict[str, str] = Field(default_factory=dict)
+    concept_graph_expansions: list[str] = Field(default_factory=list)
     routing_audit: dict = Field(default_factory=dict)

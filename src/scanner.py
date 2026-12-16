@@ -23,9 +23,15 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.bpa_engine import BPAEngineError, analyze_bpa_structure
+from src.chart_protocol import StandardizedBarWindow
 from src.chart_renderer import render_four_scale_charts, should_plot_pb50
 from src.core.event_bus import EventBus
 from src.core.events import ScanCandidateReadyEvent
+from src.objective_facts import (
+    ObjectiveFactsBundle,
+    build_standardized_bar_window,
+    compute_objective_facts,
+)
 from src.schemas import (
     AnchorLine,
     BenchmarkContext,
@@ -55,6 +61,8 @@ class Stage2DrillResult(BaseModel):
     run_id: Optional[str] = None
     dedup_skipped: bool = False
     snapshot_1h: Optional[BPAStructureSnapshot] = None
+    bar_window_1h: Optional[StandardizedBarWindow] = None
+    objective_facts_1h: Optional[ObjectiveFactsBundle] = None
     chart_paths: dict[str, str] = Field(default_factory=dict)
     pending_job_path: Optional[str] = None
     error_code: Optional[str] = None
@@ -653,6 +661,22 @@ async def evaluate_stage2_drilldown(
                         },
                     )
 
+    # Layer 0 & Layer 1A: Standardized closed-bar window + Deterministic Facts (fault-tolerant)
+    bar_window_1h: Optional[StandardizedBarWindow] = None
+    facts_1h: Optional[ObjectiveFactsBundle] = None
+    try:
+        bar_window_1h = build_standardized_bar_window(
+            df_1h,
+            symbol=symbol,
+            timeframe="1H",
+            session_mode="RTH",
+            max_bars=80,
+        )
+        facts_1h = compute_objective_facts(bar_window_1h, df_1d=df_1d)
+    except Exception:
+        bar_window_1h = None
+        facts_1h = None
+
     # F03-P09: Render 4-scale PNG charts
     chart_paths_obj = render_four_scale_charts(
         df_1w=df_1w,
@@ -663,6 +687,7 @@ async def evaluate_stage2_drilldown(
         output_dir=output_dir / run_id,
         case_id=f"{symbol}_{run_id[:8]}",
         htf_anchors=anchors,
+        objective_facts=facts_1h,
     )
     chart_paths_str = {k: str(v) for k, v in chart_paths_obj.items()}
 
@@ -689,6 +714,8 @@ async def evaluate_stage2_drilldown(
             "snapshot_1h": snap_1h.to_compact_prompt_dict(),
             "snapshot_1d": stage1_res.snapshot_1d.to_compact_prompt_dict(),
         }
+        if facts_1h is not None:
+            job_payload["objective_facts_1h"] = facts_1h.model_dump(mode="json")
         job_file.write_text(json.dumps(job_payload, ensure_ascii=False, indent=2), encoding="utf-8")
         pending_path_str = str(job_file)
 
@@ -713,6 +740,8 @@ async def evaluate_stage2_drilldown(
         reason=f"Stage-2 1H 精细下钻就绪 (near_anchor={near_anchor}, bull={valid_bull}, bear={valid_bear})",
         run_id=run_id,
         snapshot_1h=snap_1h,
+        bar_window_1h=bar_window_1h,
+        objective_facts_1h=facts_1h,
         chart_paths=chart_paths_str,
         pending_job_path=pending_path_str,
     )

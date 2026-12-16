@@ -760,6 +760,7 @@ class FridayPAAssistant:
         chart_paths: dict[str, Path],
         knowledge_bundle: KnowledgeBundle,
         macro_overlay_line_zh: Optional[str] = None,
+        objective_facts_text: Optional[str] = None,
     ) -> StockPAAnalysisResult:
         """Run Clean-Room Node-B multimodal PA analysis + Layer-3 check + post-freeze macro note."""
         # STRICT CLEAN-ROOM: `macro_overlay_line_zh` is NEVER passed into the Gemini prompt!
@@ -830,11 +831,17 @@ class FridayPAAssistant:
 
         import json
 
+        layer1a_block = (
+            f"\n\n=== Layer 1A 确定性计算事实（请直接引用下方精确数值，勿凭空估算或重画）===\n{objective_facts_text.strip()}"
+            if objective_facts_text and objective_facts_text.strip()
+            else ""
+        )
         user_text = (
             f"请结合附带的 {symbol} 多尺度图表与下方零未来函数结构数据，"
             "先完成左→中→右真实状态分段，再按 Friday 极简实战风格完成深度 Al Brooks 价格行为研判。\n"
             "数据快照：\n"
             f"{json.dumps(facts_payload, ensure_ascii=False, indent=2)}"
+            f"{layer1a_block}"
         )
 
         inputs: list[dict[str, Any]] = [{"type": "text", "text": user_text}]

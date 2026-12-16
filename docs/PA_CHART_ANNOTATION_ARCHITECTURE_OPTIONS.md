@@ -129,3 +129,48 @@ flowchart TD
 | **P5** | 建立并标注 ES/NQ 开发校准集与独立验收集；校准阈值并按形态输出 `TP/FP/FN/Precision/Recall` 报告 | 首期报告跑通，完成首轮阈值校准 |
 | **P6** | 逐类扩展 B/C 类形态（失败突破 → 二腿陷阱 → 高潮/放弃 K → 渐平趋势线），每类独立验真与独立验收 | 每新增类别单独达标，不继承其他类资格 |
 | **P7** | 按结构类别白名单逐步灰度开放已验收类别到 7×24 自动扫描；未验收类别永久留在 `manual_only` | 灰度抽样无显著假标注回归 |
+
+---
+
+## 五、V3.1 工程评审补充修订（永久记档 · M2–M5 落地强制遵循）
+
+> **记档日期**：2026-12-16（融合量化工程评审意见与个人实盘免费数据源务实边界）
+
+### 5.1 M1/M2 数据口径与「确定性计算事实」修订
+1. **术语修正**：Layer 1A 统一称为 **`Deterministic Facts（确定性计算事实）`**，不再称为“绝对不会错的铁事实”——程序可 100% 准确执行错误口径，因此必须显式携带完整口径元信息。
+2. **强制来源元信息**（写入 `StandardizedBarWindow` 与 `ObjectiveFactsBundle`）：
+   - `data_source`（如 `yfinance` / `alpaca`）、`session_mode`（`RTH` / `ETH`）、`timezone_name`（`America/New_York`）、`contract_symbol`（如 `ES=F` / `NQ=F`）、`roll_policy`、`tick_size`、`fact_rule_version`、`data_normalization_version`、`source_data_hash`。
+   - **ES/NQ 期货换月价差警示（务实适配免费数据源）**：`yfinance` 连续期货不提供换月日历元数据，因此在每年 3/6/9/12 月 CME 季月换月窗口检测到异常大幅跳空时，必须置位 `is_roll_window_warning=True`，严禁直接当作常规突破缺口。
+3. **四项细化口径**：
+   - **Gap 分类与状态分离**：区分 `TRAD_OPEN_GAP / BREAKOUT_GAP / WICK_GAP`；明确分离 **`OPEN`（未触及）、`TOUCHED`（触及边缘）、`FILLED`（完全回补）** 三态。
+   - **OR 周期隔离**：按 `timeframe + session_mode` 明确起止时间与适用性，严禁将 5min 前 12 根规则套到 1H。
+   - **ATR / ADR 显式口径**：显式标注计算周期与时段（`atr_timeframe`、`adr_session_mode`）。
+   - **跨周期独立 ID**：`B-40..B0` 仅指当前分析周期，跨周期对象显式标明 `1D:` / `1H:` 前缀。
+4. **三级卡片检索覆盖率四态 + 知识关联图**：
+   - `coverage_status` 固定为四态：**`NO_MATCH / SUFFICIENT / INSUFFICIENT / UNKNOWN`**；
+   - 第三层补充检索使用**形态知识关联图**（如 `FAILED_BREAKOUT → TRADING_RANGE + BREAKOUT + REVERSAL_FOLLOW_THROUGH + TRAP`），而非仅重复搜单一关键词。
+
+### 5.2 M3 防复活 Registry、极值簇与三段独立缓存修订
+1. **`Verified Structure Registry`（强制 `annotation_id` 引用）**：
+   - 每个验真 `PASS` 的结构颁发唯一 `annotation_id`（如 `ann_001`）；
+   - Pass-2 输出 `claimed_patterns` 必须引用 `annotation_id`；代码强校验 5 项：① ID 存在；② 属本次快照；③ 状态为 `PASS`；④ 类型一致；⑤ 仍在允许白名单内。未经验证的新形态禁止直接进最终报告。
+2. **Pass-2 视觉默认开关**：初期 `PA_PASS2_VISION_MODE` 默认 **`data_only`**（彻底阻断从原图复活被拒形态）；后续可按开关启用 `verified_chart` 做 A/B 对比，且仍强制遵守 `Verified Structure Registry`。
+3. **趋势线两级区分 & 极值簇（Pivot Cluster）唯一解**：
+   - 区分 **`candidate_trendline`**（2 触点几何候选）与 **`validated_trendline`**（≥3 触点或严格低实体穿透+拟合误差达标）；
+   - `±2` 根条件吸附按**相邻同高/同低极值簇（Pivot Cluster）**判定唯一性，避免 ES/NQ 连续两根同高 K 线导致真双顶被误拒。
+4. **三段独立缓存**：将 **Pass-1、结构验真、Pass-2** 拆开独立缓存，并补全版本键（`objective_facts_version`、`data_normalization_version`、`router_version`、`model_parameters_hash`、`renderer_version`）；`--fresh` 强制重跑须保留历史记录，绝不覆盖旧审计。
+
+### 5.3 M4 统计验收防泄漏与务实两阶段采样
+1. **严禁随机 50/50 拆分**：必须按**完整行情事件与交易日期分组隔离**，禁止重叠 K 线窗口同时落入 `dev_calibration` 与 `holdout_eval`（必要时保留封存 `final_test`）。
+2. **困难负例优先 + 统一人工标注规范**：重点收集 TR 内假双顶、无回撤双高、实体穿透趋势线、铁丝网假支撑等困难反例；人工标注规范明确 `acceptable_anchor_tolerance` 并允许 `AMBIGUOUS` 标签。
+3. **置信下限评估（两阶段务实采集）**：认可单侧 95% Clopper–Pearson 下限统计约束（50/50 仅对应 ~94.2% 下限，59/59 对应 ~95.0%，149/149 对应 ~98.0%）：
+   - **第一阶段（M4 起步）**：先手工精标 **30–50 个按时间严格隔离的正例 + 困难负例**，跑通校准与评估闭环；
+   - **第二阶段（借助 M5 Shadow Mode）**：通过影子运行在真实盘面持续免费攒够 **100+ 独立样本**，人工快速复核打勾达标置信下限后再正式切入自动扫描。
+
+### 5.4 M5 影子运行（Shadow Mode）与三大不可牺牲原则
+1. **三态灰度演进**：`manual_only` → **`shadow_mode`**（后台参与自动扫描、全量落盘审计、**严禁影响 Telegram 推送/交易建议/风控**，检验实盘分布漂移）→ `live_enabled`（按形态类别单独开放）。
+2. **五条自动回滚 / 重评触发器**：确认严重假标注立即关闭该类；模型版本、验真规则、数据源或时段口径任一变更须重新评估；连续异常拒绝率/锚点错位立即暂停。
+3. **三大不可牺牲系统原则**：
+   - **故障降级不瘫痪**：AI 超时/503/解析失败/验真异常绝不影响 7×24 自动扫描，自动退回 `1A + 1B` 确定性图层；
+   - **假形态不污染报告**：被拒形态严禁进 Pass-2 Registry、最终建议或主图，仅留后端审计；
+   - **手动与自动同一真实性标准**：权限可分（手动/影子/自动），但结构定义与验证规则 100% 统一，绝不双标。
