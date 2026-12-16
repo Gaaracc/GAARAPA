@@ -1,18 +1,21 @@
-"""Multi-Scale Al Brooks Chart Renderer (V3.0 M1 Deterministic Base + Clean Vision Input).
+"""Multi-Scale Al Brooks Chart Renderer (V3.1 Trader-Grade TradingView Pro Aesthetic).
 
-Uses headless Matplotlib (Agg) to render crisp, high-contrast candlestick charts:
-- Deterministic Base: State-adaptive overlays (TR boxes without forced channels,
-  real confirmed Swing structural lines & converging wedges, TTR/Barbwire no-trade zones,
-  Measured Moves, Open Gaps, Climax markers, top regime-transition strip, and on-demand 50% PB).
-- Clean Vision Input: Unbiased bare candlestick charts with B-k relative coordinates ready
-  for V3.0 Pass-1 zero-price bar-ID protocol.
+Renders crisp, clutter-free institutional Price Action charts:
+- TradingView Light Pro palette: unified teal-green / coral-red candles, smooth royal-blue EMA20,
+  whisper-soft hairline grid, real ET date/time X-axis (zero overlapping B-k labels), and
+  right-edge current-price tag.
+- Ray-style structural overlays (OR starts at today's open, Gap starts at gap bar, PDH/PDL starts
+  at prior day, Layer-1B HTF anchors stay subtle in the right zone) — zero full-width rainbow
+  spaghetti and zero bulky legend boxes covering candlesticks.
+- Defense-in-depth Layer 2 Verified rendering (draws ONLY PASS + CLEAR verified structures).
 """
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Any, Optional
+from zoneinfo import ZoneInfo
 
 # Ensure writable Matplotlib cache inside project directory (avoids sandbox warnings)
 if "MPLCONFIGDIR" not in os.environ:
@@ -25,6 +28,7 @@ import matplotlib
 matplotlib.use("Agg")
 
 import matplotlib.patches as mpatches
+import matplotlib.patheffects as pe
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -52,23 +56,43 @@ plt.rcParams["font.sans-serif"] = [
 ]
 plt.rcParams["axes.unicode_minus"] = False
 
-# High-contrast clean light theme modeled after Al Brooks' chart aesthetic
+NY_TZ = ZoneInfo("America/New_York")
+
+# TradingView Pro Light aesthetic palette
 BG_COLOR = "#FFFFFF"
-GRID_COLOR = "#E5E7EB"
-BULL_FILL = "#10B981"
-BULL_EDGE = "#047857"
-BEAR_FILL = "#EF4444"
-BEAR_EDGE = "#B91C1C"
-EMA_COLOR = "#2563EB"
+GRID_COLOR = "#EEF1F6"
+SPINE_COLOR = "#CBD5E1"
+BULL_FILL = "#26A69A"
+BULL_EDGE = "#26A69A"
+BEAR_FILL = "#EF5350"
+BEAR_EDGE = "#EF5350"
+EMA_COLOR = "#2962FF"
 CHANNEL_COLOR = "#6366F1"
-TRENDLINE_COLOR = "#4338CA"
+TRENDLINE_COLOR = "#4F46E5"
 WEDGE_COLOR = "#D97706"
 BREAKOUT_COLOR = "#0D9488"
 NECKLINE_COLOR = "#D97706"
-HTF_ANCHOR_COLOR = "#7C3AED"
-MM_COLOR = "#0891B2"
-GAP_COLOR = "#F59E0B"
-TEXT_COLOR = "#111827"
+HTF_ANCHOR_COLOR = "#64748B"
+MM_COLOR = "#0284C7"
+GAP_COLOR = "#D97706"
+TEXT_COLOR = "#131722"
+MUTED_TEXT = "#64748B"
+
+_CYCLE_ZH: dict[str, str] = {
+    "SPIKE_BULL": "多头急速突破",
+    "SPIKE_BEAR": "空头急速突破",
+    "TIGHT_BULL_CHANNEL": "多头窄通道",
+    "TIGHT_BEAR_CHANNEL": "空头窄通道",
+    "BROAD_BULL_CHANNEL": "多头宽通道",
+    "BROAD_BEAR_CHANNEL": "空头宽通道",
+    "TRADING_RANGE": "震荡区间",
+}
+
+_HALO = [pe.withStroke(linewidth=2.6, foreground="#FFFFFF")]
+
+
+def _cycle_cn(code: str) -> str:
+    return _CYCLE_ZH.get(code, code)
 
 
 def should_plot_pb50(snapshot: BPAStructureSnapshot) -> bool:
@@ -87,10 +111,7 @@ def _spread_y_positions(
     items: list[tuple[float, Any]],
     min_gap: float,
 ) -> list[tuple[float, float, Any]]:
-    """Greedy vertical collision solver for right-side price labels.
-
-    Returns list of `(original_y, adjusted_y, payload)` sorted by y ascending.
-    """
+    """Greedy vertical collision solver for right-side price labels."""
     if not items:
         return []
     ordered = sorted(items, key=lambda x: x[0])
@@ -105,328 +126,551 @@ def _spread_y_positions(
     return out
 
 
+def _extract_ny_timestamps(df: pd.DataFrame) -> Optional[pd.DatetimeIndex]:
+    """Return America/New_York DatetimeIndex if timestamp column exists, else None."""
+    try:
+        if "bar_close_utc" in df.columns:
+            ts = pd.to_datetime(df["bar_close_utc"], utc=True)
+            return pd.DatetimeIndex(ts).tz_convert(NY_TZ)
+        if "timestamp" in df.columns:
+            ts = pd.to_datetime(df["timestamp"], utc=True)
+            return pd.DatetimeIndex(ts).tz_convert(NY_TZ)
+        if isinstance(df.index, pd.DatetimeIndex):
+            idx = df.index
+            if idx.tz is None:
+                idx = idx.tz_localize("UTC")
+            return idx.tz_convert(NY_TZ)
+    except Exception:
+        return None
+    return None
+
+
 def _draw_candlesticks(ax: plt.Axes, df: pd.DataFrame, x_offset: int = 0) -> None:
+    """Draw crisp TradingView-style candlesticks with adaptive body width."""
     opens = df["open"].to_numpy(dtype=float)
     highs = df["high"].to_numpy(dtype=float)
     lows = df["low"].to_numpy(dtype=float)
     closes = df["close"].to_numpy(dtype=float)
     n = len(df)
-    width = 0.62
+
+    width = 0.68 if n <= 40 else (0.62 if n <= 78 else 0.56)
+    wick_lw = 1.05 if n <= 45 else (0.90 if n <= 85 else 0.78)
 
     for i in range(n):
         x = x_offset + i
         o, h, l, c = opens[i], highs[i], lows[i], closes[i]
         is_bull = c >= o
-        face = BULL_FILL if is_bull else BEAR_FILL
-        edge = BULL_EDGE if is_bull else BEAR_EDGE
+        col = BULL_FILL if is_bull else BEAR_FILL
 
-        # Wick
-        ax.plot([x, x], [l, h], color=edge, linewidth=0.95, zorder=2)
+        # Clean unified wick
+        ax.plot([x, x], [l, h], color=col, linewidth=wick_lw, solid_capstyle="round", zorder=2)
 
-        # Body (ensure visible hairline on doji bars)
+        # Clean flat-filled body (visible hairline on doji bars)
         body_bottom = min(o, c)
         body_height = abs(c - o)
-        min_vis = max((h - l) * 0.03, 1e-8)
+        min_vis = max((h - l) * 0.025, 1e-8)
         if body_height < min_vis:
-            ax.plot([x - width / 2, x + width / 2], [c, c], color=edge, linewidth=1.3, zorder=3)
+            ax.plot([x - width / 2, x + width / 2], [c, c], color=col, linewidth=1.25, zorder=3)
         else:
             rect = mpatches.Rectangle(
                 (x - width / 2, body_bottom),
                 width,
                 body_height,
-                facecolor=face,
-                edgecolor=edge,
-                linewidth=0.7,
+                facecolor=col,
+                edgecolor=col,
+                linewidth=0.35,
                 zorder=3,
             )
             ax.add_patch(rect)
 
 
-def _style_axis(ax: plt.Axes, title: str) -> None:
+def _apply_clean_style(
+    ax: plt.Axes,
+    title_left: str,
+    subtitle_right: str = "",
+    *,
+    subtitle_color: str = MUTED_TEXT,
+    subtitle_bold: bool = False,
+) -> None:
+    """Apply clean TradingView Light Pro axis styling with minimal chrome."""
     ax.set_facecolor(BG_COLOR)
-    ax.set_title(title, fontsize=10.5, fontweight="bold", color=TEXT_COLOR, loc="left", pad=8)
-    ax.grid(True, linestyle="--", linewidth=0.5, color=GRID_COLOR, alpha=0.85, zorder=0)
+    ax.grid(True, linestyle="-", linewidth=0.55, color=GRID_COLOR, alpha=0.95, zorder=0)
     ax.spines["top"].set_visible(False)
     ax.spines["left"].set_visible(False)
+    ax.spines["bottom"].set_color(SPINE_COLOR)
+    ax.spines["bottom"].set_linewidth(0.8)
+    ax.spines["right"].set_color(SPINE_COLOR)
+    ax.spines["right"].set_linewidth(0.8)
     ax.yaxis.tick_right()
-    ax.tick_params(axis="both", labelsize=8.5, colors="#374151")
+    ax.tick_params(axis="x", labelsize=8.0, colors=MUTED_TEXT, length=3, width=0.7, pad=4)
+    ax.tick_params(axis="y", labelsize=8.2, colors=MUTED_TEXT, length=3, width=0.7, pad=4)
+
+    # Crisp single-line institutional header above axes
+    ax.text(
+        0.0,
+        1.028,
+        title_left,
+        transform=ax.transAxes,
+        ha="left",
+        va="bottom",
+        fontsize=10.5,
+        fontweight="bold",
+        color=TEXT_COLOR,
+    )
+    if subtitle_right:
+        ax.text(
+            1.0,
+            1.028,
+            subtitle_right,
+            transform=ax.transAxes,
+            ha="right",
+            va="bottom",
+            fontsize=8.3,
+            fontweight="bold" if subtitle_bold else "normal",
+            color=subtitle_color,
+        )
 
 
-def _draw_segment_strip(ax: plt.Axes, segments: list[MarketSegment], n_bars: int) -> None:
-    """Draw a subtle top regime-transition ribbon along the top edge of the chart."""
-    if not segments or n_bars <= 0:
+def _apply_time_xaxis(
+    ax: plt.Axes,
+    df: pd.DataFrame,
+    timeframe: str,
+    *,
+    show_b_sublabels: bool = False,
+) -> None:
+    """Apply non-overlapping human-readable ET date/time ticks on the X-axis."""
+    m = len(df)
+    if m <= 0:
         return
-    seg_colors = {
-        "SPIKE_BULL": ("#DCFCE7", "#166534"),
-        "TIGHT_BULL_CHANNEL": ("#D1FAE5", "#065F46"),
-        "BROAD_BULL_CHANNEL": ("#ECFDF5", "#047857"),
-        "SPIKE_BEAR": ("#FEE2E2", "#991B1B"),
-        "TIGHT_BEAR_CHANNEL": ("#FECACA", "#991B1B"),
-        "BROAD_BEAR_CHANNEL": ("#FEF2F2", "#B91C1C"),
-        "TRADING_RANGE": ("#FEF3C7", "#92400E"),
-    }
-    for seg in segments:
-        x0 = max(0, seg.start_idx) - 0.4
-        x1 = min(n_bars - 1, seg.end_idx) + 0.4
-        if x1 <= x0:
+    ny_ts = _extract_ny_timestamps(df)
+    target_ticks = 7 if m >= 55 else 6
+    step = max(2, int(round(m / target_ticks)))
+
+    # Anchor ticks cleanly from the right edge (B0) stepping left so B0 is always clean
+    tick_positions = sorted({i for i in range(m - 1, -1, -step)})
+    # Ensure left tick isn't jammed against 2nd tick
+    if len(tick_positions) >= 2 and tick_positions[0] < step * 0.45 and tick_positions[1] - tick_positions[0] < step * 0.7:
+        tick_positions = tick_positions[1:]
+
+    tf_up = timeframe.upper()
+    labels: list[str] = []
+    for pos in tick_positions:
+        offset = (m - 1) - pos
+        b_tag = "B0" if offset == 0 else f"B-{offset}"
+        if ny_ts is not None and pos < len(ny_ts):
+            dt = ny_ts[pos]
+            if tf_up == "1W":
+                base_lbl = dt.strftime("%Y-%m")
+            elif tf_up == "1D":
+                base_lbl = dt.strftime("%m-%d")
+            else:
+                base_lbl = dt.strftime("%m-%d %H:%M")
+            if show_b_sublabels and offset <= 15:
+                labels.append(f"{base_lbl}\n{b_tag}")
+            else:
+                labels.append(base_lbl)
+        else:
+            labels.append(b_tag)
+
+    ax.set_xticks(tick_positions)
+    ax.set_xticklabels(labels, fontsize=7.9, color=MUTED_TEXT)
+
+
+def _draw_session_day_dividers(ax: plt.Axes, df: pd.DataFrame) -> None:
+    """Draw whisper-subtle vertical dotted dividers at each NY trading day open on intraday charts."""
+    ny_ts = _extract_ny_timestamps(df)
+    if ny_ts is None or len(ny_ts) < 5:
+        return
+    prev_date = ny_ts[0].date()
+    for i in range(1, len(ny_ts)):
+        cur_date = ny_ts[i].date()
+        if cur_date != prev_date:
+            ax.axvline(i - 0.5, color="#E2E8F0", linestyle=":", linewidth=0.75, zorder=1)
+            prev_date = cur_date
+
+
+def _draw_current_price_tag(
+    ax: plt.Axes,
+    df: pd.DataFrame,
+    m: int,
+    x_right_edge: float,
+) -> None:
+    """Draw subtle TradingView current-close dotted guide + crisp colored price tag."""
+    if df.empty:
+        return
+    last_o = float(df["open"].iloc[-1])
+    last_c = float(df["close"].iloc[-1])
+    col = BULL_FILL if last_c >= last_o else BEAR_FILL
+
+    ax.plot(
+        [m - 1, x_right_edge],
+        [last_c, last_c],
+        color=col,
+        linestyle=":",
+        linewidth=0.80,
+        alpha=0.50,
+        zorder=4,
+    )
+    ax.annotate(
+        f" {last_c:.2f} ",
+        xy=(1.0, last_c),
+        xycoords=("axes fraction", "data"),
+        xytext=(3, 0),
+        textcoords="offset points",
+        ha="left",
+        va="center",
+        fontsize=7.8,
+        fontweight="bold",
+        color="#FFFFFF",
+        bbox=dict(boxstyle="round,pad=0.18", facecolor=col, edgecolor=col, linewidth=0.5),
+        annotation_clip=False,
+        zorder=12,
+    )
+
+
+def _set_clean_ylim(ax: plt.Axes, df: pd.DataFrame, ema: np.ndarray, extra_ys: Optional[list[float]] = None) -> tuple[float, float]:
+    """Set generous vertical breathing room (10% top & bottom) so candles never clip."""
+    y_lo = float(min(df["low"].min(), float(np.nanmin(ema))))
+    y_hi = float(max(df["high"].max(), float(np.nanmax(ema))))
+    if extra_ys:
+        base_span = max(y_hi - y_lo, 1e-6)
+        for y in extra_ys:
+            if y_lo - base_span * 0.22 <= y <= y_hi + base_span * 0.22:
+                y_lo = min(y_lo, y)
+                y_hi = max(y_hi, y)
+    span = max(y_hi - y_lo, 1e-6)
+    ax.set_ylim(y_lo - span * 0.09, y_hi + span * 0.11)
+    return y_lo, y_hi
+
+
+def _draw_ray_with_label(
+    ax: plt.Axes,
+    *,
+    x_start: float,
+    x_end: float,
+    orig_y: float,
+    adj_y: float,
+    label: str,
+    color: str,
+    linestyle: str = "-",
+    linewidth: float = 1.0,
+    alpha: float = 0.85,
+    bg_face: str = "#FFFFFF",
+    is_bold: bool = False,
+    zorder: int = 5,
+) -> None:
+    """Draw a clean ray from origin bar -> right edge + compact anti-collision tag."""
+    ax.plot(
+        [x_start, x_end],
+        [orig_y, orig_y],
+        color=color,
+        linestyle=linestyle,
+        linewidth=linewidth,
+        alpha=alpha,
+        zorder=zorder,
+    )
+    if abs(adj_y - orig_y) > 1e-6:
+        ax.plot(
+            [x_end, x_end + 0.55],
+            [orig_y, adj_y],
+            color=color,
+            linestyle="-",
+            linewidth=0.55,
+            alpha=0.45,
+            zorder=zorder,
+        )
+    ax.text(
+        x_end + 0.65,
+        adj_y,
+        label,
+        fontsize=7.3,
+        fontweight="bold" if is_bold else "normal",
+        color=color,
+        va="center",
+        ha="left",
+        bbox=dict(
+            boxstyle="round,pad=0.14",
+            facecolor=bg_face,
+            edgecolor=color if is_bold else "#E2E8F0",
+            alpha=0.92,
+            linewidth=0.65 if is_bold else 0.45,
+        ),
+        zorder=10,
+    )
+
+
+def _draw_clean_bar_counts(
+    ax: plt.Axes,
+    sub: pd.DataFrame,
+    snapshot: BPAStructureSnapshot,
+    m: int,
+    *,
+    max_lookback: int = 14,
+) -> None:
+    """Draw subtle borderless typographic H1/H2/L1/L2 counts (no bulky boxes, no spam)."""
+    atr_pad = max(snapshot.atr_20_ltf * 0.28, (float(sub["high"].max()) - float(sub["low"].min())) * 0.025, 1e-6)
+    last_h_x = -99
+    last_l_x = -99
+
+    # Keep only meaningful recent counts spaced >= 2 bars apart on the same side
+    for feat in snapshot.recent_bars:
+        if not feat.bar_count_tag:
             continue
-        bg, fg = seg_colors.get(seg.cycle, ("#F3F4F6", "#374151"))
-        ax.axvspan(x0, x1, ymin=0.935, ymax=0.995, facecolor=bg, alpha=0.85, zorder=1)
-        ax.axvline(x0, ymin=0.935, ymax=0.995, color="#D1D5DB", linewidth=0.7, zorder=2)
-        if x1 - x0 >= 8:
-            mid_x = 0.5 * (x0 + x1)
-            ax.text(
-                mid_x,
-                0.965,
-                seg.label_zh,
-                transform=ax.get_xaxis_transform(),
-                ha="center",
-                va="center",
-                fontsize=7.3,
-                fontweight="bold",
-                color=fg,
-                zorder=9,
-            )
+        offset = 0 if feat.label == "B0" else int(feat.label.split("-")[1])
+        if offset > max_lookback:
+            continue
+        loc_i = (m - 1) - offset
+        if loc_i < 0 or loc_i >= m:
+            continue
+        is_h = feat.bar_count_tag.startswith("H")
+        if is_h:
+            if loc_i - last_h_x < 2 and feat.bar_count_tag == "H1":
+                continue
+            last_h_x = loc_i
+            y_pos = float(sub["high"].iloc[loc_i]) + atr_pad
+            va = "bottom"
+            col = "#0F766E"
+        else:
+            if loc_i - last_l_x < 2 and feat.bar_count_tag == "L1":
+                continue
+            last_l_x = loc_i
+            y_pos = float(sub["low"].iloc[loc_i]) - atr_pad
+            va = "top"
+            col = "#BE123C"
+        ax.text(
+            loc_i,
+            y_pos,
+            feat.bar_count_tag,
+            ha="center",
+            va=va,
+            fontsize=7.8,
+            fontweight="bold",
+            color=col,
+            path_effects=_HALO,
+            zorder=9,
+        )
 
 
-def _draw_structural_lines(ax: plt.Axes, lines: list[StructuralLine]) -> bool:
-    """Draw real swing-anchored structural lines; returns True if any line was drawn."""
+def _draw_structural_lines(ax: plt.Axes, lines: list[StructuralLine], start_shift: int = 0, n: int = 100) -> bool:
+    """Draw real swing-anchored structural lines cleanly shifted to local view indices."""
     if not lines:
         return False
     style_map: dict[str, tuple[str, str, float]] = {
-        "TRENDLINE": (TRENDLINE_COLOR, "-", 1.55),
-        "CHANNEL_LINE": (CHANNEL_COLOR, "--", 1.3),
-        "WEDGE_UPPER": (WEDGE_COLOR, "--", 1.45),
-        "WEDGE_LOWER": (WEDGE_COLOR, "--", 1.45),
-        "BREAKOUT_LEVEL": (BREAKOUT_COLOR, "-.", 1.35),
-        "NECKLINE": (NECKLINE_COLOR, ":", 1.25),
+        "TRENDLINE": (TRENDLINE_COLOR, "-", 1.35),
+        "CHANNEL_LINE": (CHANNEL_COLOR, "--", 1.05),
+        "WEDGE_UPPER": (WEDGE_COLOR, "--", 1.2),
+        "WEDGE_LOWER": (WEDGE_COLOR, "--", 1.2),
+        "BREAKOUT_LEVEL": (BREAKOUT_COLOR, "-.", 1.1),
+        "NECKLINE": (NECKLINE_COLOR, ":", 1.0),
     }
-    seen_labels: set[str] = set()
-    for ln in lines:
-        col, ls, lw = style_map.get(ln.kind, (CHANNEL_COLOR, "--", 1.25))
-        lbl = ln.label if ln.label and ln.label not in seen_labels else None
-        if lbl:
-            seen_labels.add(lbl)
+    drew_any = False
+    for ln in lines[:4]:
+        x0 = ln.start_idx - start_shift
+        x1 = ln.end_idx - start_shift
+        if x1 < 0 or x0 >= n:
+            continue
+        col, ls, lw = style_map.get(ln.kind, (CHANNEL_COLOR, "--", 1.05))
         ax.plot(
-            [ln.start_idx, ln.end_idx],
-            [ln.start_price, ln.end_price],
+            [max(0, x0), min(n - 1, x1)],
+            [
+                ln.start_price if x0 >= 0 else ln.start_price + (ln.end_price - ln.start_price) * (-x0 / max(x1 - x0, 1e-9)),
+                ln.end_price,
+            ],
             color=col,
             linestyle=ls,
             linewidth=lw,
-            label=lbl,
+            alpha=0.78,
             zorder=5,
         )
-    return True
+        drew_any = True
+    return drew_any
 
 
-def _plot_macro_panel(ax: plt.Axes, df_htf: pd.DataFrame, snapshot: BPAStructureSnapshot) -> None:
-    htf = df_htf.iloc[-120:].copy().reset_index(drop=True)
-    ema = compute_ema(htf["close"], 20).to_numpy(dtype=float)
+def _plot_macro_panel(
+    ax: plt.Axes,
+    df_htf: pd.DataFrame,
+    snapshot: BPAStructureSnapshot,
+    benchmark_note: str = "",
+) -> None:
+    """Chart 1/4: Clean Weekly / HTF macro context chart (candles + EMA20 + current close)."""
+    n_total = len(df_htf)
+    bars_show = min(100, n_total)
+    start_idx = max(0, n_total - bars_show)
+    full_ema = compute_ema(df_htf["close"], 20).to_numpy(dtype=float)
+    htf = df_htf.iloc[start_idx:].copy().reset_index(drop=True)
+    ema = full_ema[start_idx:]
+    m = len(htf)
+
     _draw_candlesticks(ax, htf)
-    ax.plot(np.arange(len(htf)), ema, color=EMA_COLOR, linewidth=1.3, label="EMA20", zorder=4)
-    ax.axhline(snapshot.current_price, color="#6B7280", linestyle=":", linewidth=0.9, zorder=1)
-    ax.set_xlim(-1.5, len(htf) + 2.5)
-    _style_axis(
-        ax,
-        f"[1/3 MACRO] {snapshot.htf_timeframe} ({len(htf)} bars) | {snapshot.htf_market_cycle}",
-    )
-    ax.legend(loc="upper left", fontsize=8, frameon=True)
+    ax.plot(np.arange(m), ema, color=EMA_COLOR, linewidth=1.35, alpha=0.88, zorder=4)
+    _set_clean_ylim(ax, htf, ema)
+    x_right = m + 1.8
+    ax.set_xlim(-1.2, x_right)
+    _draw_current_price_tag(ax, htf, m, x_right)
+    _apply_time_xaxis(ax, htf, snapshot.htf_timeframe)
+
+    last_close = float(htf["close"].iloc[-1])
+    last_ema = float(ema[-1])
+    title_l = f"{snapshot.symbol} · 周线 {snapshot.htf_timeframe}  |  {last_close:.2f}  ·  {_cycle_cn(snapshot.htf_market_cycle)}"
+    right_bits = [f"EMA20 {last_ema:.2f}"]
+    if benchmark_note:
+        right_bits.append(benchmark_note)
+    _apply_clean_style(ax, title_l, "  ·  ".join(right_bits))
 
 
 def _plot_context_panel(
     ax: plt.Axes,
     df_ltf_ctx: pd.DataFrame,
     snapshot: BPAStructureSnapshot,
+    *,
+    show_bars: int = 100,
+    extra_levels: Optional[list[tuple[float, str, str, str, float]]] = None,
 ) -> None:
-    ltf = df_ltf_ctx.reset_index(drop=True)
-    ema = compute_ema(ltf["close"], 20).to_numpy(dtype=float)
+    """Chart 2/4: Clean Daily / Context chart with ray-style structural levels & zero legend clutter."""
+    full_ema = compute_ema(df_ltf_ctx["close"], 20).to_numpy(dtype=float)
+    n_total = len(df_ltf_ctx)
+    start_shift = max(0, n_total - show_bars)
+    ltf = df_ltf_ctx.iloc[start_shift:].copy().reset_index(drop=True)
+    ema = full_ema[start_shift:]
     n = len(ltf)
+
     _draw_candlesticks(ax, ltf)
-    ax.plot(np.arange(n), ema, color=EMA_COLOR, linewidth=1.3, label="EMA20", zorder=4)
+    ax.plot(np.arange(n), ema, color=EMA_COLOR, linewidth=1.35, alpha=0.88, zorder=4)
 
     y_vis_min = float(ltf["low"].min())
     y_vis_max = float(ltf["high"].max())
+    y_span = max(y_vis_max - y_vis_min, 1e-6)
     atr_ref = max(float(snapshot.atr_20_ltf), 1e-6)
-    y_pad = max((y_vis_max - y_vis_min) * 0.18, atr_ref * 2.5)
+    y_pad = max(y_span * 0.16, atr_ref * 2.2)
 
-    # 1. Top regime-transition strip (left -> right causal story segments)
-    _draw_segment_strip(ax, snapshot.segments, n)
+    # Subtle micro-zoom shading on rightmost 30 bars
+    micro_start = max(0, n - 30)
+    ax.axvspan(micro_start - 0.5, n - 0.5, color="#94A3B8", alpha=0.055, zorder=1)
 
-    # 2. State-adaptive primary structure (NO unconditional 55-bar parallel channel on TR!)
+    # State-adaptive primary structure (clean, restrained)
+    ray_levels: list[tuple[float, dict[str, Any]]] = []
+
     if snapshot.ltf_market_cycle == "TRADING_RANGE":
-        tr_start = max(0, n - min(80, n))
-        tr_rect = mpatches.Rectangle(
-            (tr_start - 0.4, snapshot.range_low),
-            (n - 1 - tr_start) + 0.8,
-            max(snapshot.range_high - snapshot.range_low, 1e-6),
-            facecolor="#FEF9C3",
-            edgecolor="#9CA3AF",
-            linestyle="-.",
-            linewidth=1.1,
-            alpha=0.14,
-            zorder=1,
-            label="TR 震荡区间框",
+        tr_start = max(0, n - min(65, n))
+        ax.add_patch(
+            mpatches.Rectangle(
+                (tr_start - 0.4, snapshot.range_low),
+                (n - 1 - tr_start) + 0.8,
+                max(snapshot.range_high - snapshot.range_low, 1e-6),
+                facecolor="#F8FAFC",
+                edgecolor="#94A3B8",
+                linestyle="--",
+                linewidth=0.85,
+                alpha=0.50,
+                zorder=1,
+            )
         )
-        ax.add_patch(tr_rect)
-        ax.axhline(snapshot.range_high, color="#6B7280", linestyle="-.", linewidth=1.05, alpha=0.85, zorder=4)
-        ax.axhline(snapshot.range_low, color="#6B7280", linestyle="-.", linewidth=1.05, alpha=0.85, zorder=4)
-        mid_lo = snapshot.range_low + 0.35 * (snapshot.range_high - snapshot.range_low)
-        mid_hi = snapshot.range_low + 0.65 * (snapshot.range_high - snapshot.range_low)
-        ax.axhspan(mid_lo, mid_hi, color="#FDE68A", alpha=0.22, zorder=1, label="区间中部禁追带")
+        ray_levels.append(
+            (snapshot.range_high, {"x0": tr_start, "lbl": f"区间上沿 {snapshot.range_high:.2f}", "col": "#475569", "ls": "--", "lw": 0.95, "bg": "#F8FAFC", "bold": False})
+        )
+        ray_levels.append(
+            (snapshot.range_low, {"x0": tr_start, "lbl": f"区间下沿 {snapshot.range_low:.2f}", "col": "#475569", "ls": "--", "lw": 0.95, "bg": "#F8FAFC", "bold": False})
+        )
     else:
-        drew_real = _draw_structural_lines(ax, snapshot.structural_lines)
+        drew_real = _draw_structural_lines(ax, snapshot.structural_lines, start_shift=start_shift, n=n)
         if not drew_real:
-            # Fallback to active_channel only in channel/spike regimes when <2 confirmed swings exist
             ch = snapshot.active_channel
-            ax.plot(
-                [ch.start_idx, ch.end_idx],
-                [ch.upper_start, ch.upper_end],
-                color=CHANNEL_COLOR,
-                linestyle="--",
-                linewidth=1.25,
-                label=f"Channel ({ch.classification})",
-                zorder=5,
-            )
-            ax.plot(
-                [ch.start_idx, ch.end_idx],
-                [ch.lower_start, ch.lower_end],
-                color=CHANNEL_COLOR,
-                linestyle="--",
-                linewidth=1.25,
-                zorder=5,
-            )
+            x0 = max(0, ch.start_idx - start_shift)
+            x1 = min(n - 1, ch.end_idx - start_shift)
+            if x1 > x0:
+                ax.plot([x0, x1], [ch.upper_start, ch.upper_end], color=CHANNEL_COLOR, linestyle="--", linewidth=1.05, alpha=0.65, zorder=5)
+                ax.plot([x0, x1], [ch.lower_start, ch.lower_end], color=CHANNEL_COLOR, linestyle="--", linewidth=1.05, alpha=0.65, zorder=5)
 
-    # 3. TTR / Barbwire no-trade zone box
+    # TTR / Barbwire subtle hatched zone (if inside visible range)
     if snapshot.ttr_box is not None:
         tb_s, tb_e, tb_lo, tb_hi = snapshot.ttr_box
-        ttr_patch = mpatches.Rectangle(
-            (tb_s - 0.4, tb_lo),
-            max(1.0, (tb_e - tb_s) + 0.8),
-            max(tb_hi - tb_lo, 1e-6),
-            facecolor="#9CA3AF",
-            edgecolor="#4B5563",
-            hatch="///",
-            linewidth=1.0,
-            alpha=0.22,
-            zorder=2,
-            label="TTR/铁丝网禁区",
-        )
-        ax.add_patch(ttr_patch)
-
-    # 4. 20-bar MAG streak subtle span
-    if snapshot.mag20_span is not None:
-        ms, me = snapshot.mag20_span
-        ax.axvspan(ms - 0.3, me + 0.3, ymin=0.0, ymax=0.04, color="#2563EB", alpha=0.45, zorder=2, label="20-MAG 均线缺口")
-
-    # 5. Open gap magnet edges (up to 2 within visible range)
-    visible_gaps = [g for g in snapshot.open_gap_edges if y_vis_min - y_pad <= g <= y_vis_max + y_pad][-2:]
-    for idx_g, g_price in enumerate(visible_gaps):
-        ax.axhline(
-            g_price,
-            color=GAP_COLOR,
-            linestyle=":",
-            linewidth=1.15,
-            alpha=0.85,
-            label="未补缺口" if idx_g == 0 else None,
-            zorder=4,
-        )
-
-    # 6. Measured Moves (up to 2 nearest within visible price window)
-    vis_mms = [
-        mm
-        for mm in snapshot.measured_moves
-        if y_vis_min - y_pad <= mm.price <= y_vis_max + y_pad
-    ]
-    vis_mms.sort(key=lambda m: abs(m.price - snapshot.current_price))
-    for idx_m, mm in enumerate(vis_mms[:2]):
-        ax.axhline(
-            mm.price,
-            color=MM_COLOR,
-            linestyle=(0, (3, 2)),
-            linewidth=1.1,
-            alpha=0.85,
-            label=f"MM {mm.price:.2f}" if idx_m == 0 else None,
-            zorder=4,
-        )
-        ax.text(
-            n + 0.4,
-            mm.price,
-            f"MM {mm.price:.2f}",
-            fontsize=7.2,
-            color=MM_COLOR,
-            va="center",
-            fontweight="bold",
-            bbox=dict(boxstyle="round,pad=0.12", facecolor="#FFFFFF", edgecolor=MM_COLOR, alpha=0.85, linewidth=0.5),
-            zorder=8,
-        )
-
-    # 7. Climax bar markers
-    for idx_c, cb in enumerate(snapshot.climax_bars):
-        if 0 <= cb < n:
-            is_bull_c = float(ltf["close"].iloc[cb]) >= float(ltf["open"].iloc[cb])
-            cy = float(ltf["high"].iloc[cb]) + 0.35 * atr_ref if is_bull_c else float(ltf["low"].iloc[cb]) - 0.35 * atr_ref
-            ax.scatter(
-                [cb],
-                [cy],
-                marker="D",
-                s=34,
-                color="#DC2626" if is_bull_c else "#059669",
-                zorder=8,
-                label="高潮柱" if idx_c == 0 else None,
-            )
-
-    # 8. Overlay top candidate pattern key points & necklines
-    palette = ["#D97706", "#7C3AED", "#0284C7"]
-    for idx_p, pat in enumerate(snapshot.candidate_patterns[:3]):
-        col = palette[idx_p % len(palette)]
-        if pat.key_points:
-            xs = [pt[0] for pt in pat.key_points]
-            ys = [pt[1] for pt in pat.key_points]
-            ax.plot(
-                xs,
-                ys,
-                color=col,
-                linewidth=1.45,
-                linestyle="-",
-                marker="o",
-                markersize=4.5,
-                zorder=6,
-                label=pat.pattern_type,
-            )
-            for bx, by, lbl in pat.key_points:
-                ax.annotate(
-                    lbl,
-                    xy=(bx, by),
-                    xytext=(0, 6),
-                    textcoords="offset points",
-                    ha="center",
-                    fontsize=7.4,
-                    fontweight="bold",
-                    color=col,
-                    zorder=7,
+        ls_i = max(0, tb_s - start_shift)
+        le_i = min(n - 1, tb_e - start_shift)
+        if le_i > ls_i:
+            ax.add_patch(
+                mpatches.Rectangle(
+                    (ls_i - 0.4, tb_lo),
+                    (le_i - ls_i) + 0.8,
+                    max(tb_hi - tb_lo, 1e-6),
+                    facecolor="#CBD5E1",
+                    edgecolor="#64748B",
+                    hatch="///",
+                    linewidth=0.7,
+                    alpha=0.18,
+                    zorder=2,
                 )
-        if pat.neckline_price is not None and (y_vis_min - y_pad <= pat.neckline_price <= y_vis_max + y_pad):
-            ax.axhline(pat.neckline_price, color=col, linestyle=":", linewidth=1.1, alpha=0.85, zorder=4)
+            )
 
-    # Highlight Micro zoom box on Context chart
-    micro_start = max(0, n - 32)
-    ax.axvspan(micro_start - 0.5, n - 0.5, color="#DBEAFE", alpha=0.14, zorder=1)
-    ax.set_xlim(-1.5, n + 7.5)
-    flags = []
+    # At most 1 nearest unfilled gap within visible range (ray from right 40%)
+    vis_gaps = [g for g in snapshot.open_gap_edges if y_vis_min - y_pad <= g <= y_vis_max + y_pad]
+    if vis_gaps:
+        nearest_g = min(vis_gaps, key=lambda g: abs(g - snapshot.current_price))
+        ray_levels.append(
+            (nearest_g, {"x0": int(n * 0.55), "lbl": f"缺口 {nearest_g:.2f}", "col": GAP_COLOR, "ls": ":", "lw": 1.0, "bg": "#FFFBEB", "bold": False})
+        )
+
+    # At most 1 nearest Measured Move target within visible range
+    vis_mms = [mm for mm in snapshot.measured_moves if y_vis_min - y_pad <= mm.price <= y_vis_max + y_pad]
+    if vis_mms:
+        nearest_mm = min(vis_mms, key=lambda m_item: abs(m_item.price - snapshot.current_price))
+        ray_levels.append(
+            (nearest_mm.price, {"x0": int(n * 0.65), "lbl": f"MM {nearest_mm.price:.2f}", "col": MM_COLOR, "ls": "--", "lw": 0.95, "bg": "#F0F9FF", "bold": False})
+        )
+
+    # Extra caller-provided levels (e.g., MHL / MLH / on-demand 50% PB)
+    if extra_levels:
+        for y_v, lbl, col, ls, x_frac in extra_levels:
+            if y_vis_min - y_pad <= y_v <= y_vis_max + y_pad:
+                ray_levels.append(
+                    (y_v, {"x0": int(n * x_frac), "lbl": lbl, "col": col, "ls": ls, "lw": 0.95, "bg": "#FFFFFF", "bold": False})
+                )
+
+    # Keep at most 4 cleanest levels by proximity to current price
+    ray_levels.sort(key=lambda item: abs(item[0] - snapshot.current_price))
+    ray_levels = ray_levels[:4]
+
+    extra_ys = [item[0] for item in ray_levels]
+    y_lo_f, y_hi_f = _set_clean_ylim(ax, ltf, ema, extra_ys=extra_ys)
+    min_gap = max((y_hi_f - y_lo_f) * 0.058, 1e-6)
+    x_ray_end = n + 0.5
+    x_right = n + 13.5
+
+    for orig_y, adj_y, meta in _spread_y_positions(ray_levels, min_gap=min_gap):
+        _draw_ray_with_label(
+            ax,
+            x_start=meta["x0"],
+            x_end=x_ray_end,
+            orig_y=orig_y,
+            adj_y=adj_y,
+            label=meta["lbl"],
+            color=meta["col"],
+            linestyle=meta["ls"],
+            linewidth=meta["lw"],
+            alpha=0.78,
+            bg_face=meta["bg"],
+            is_bold=meta["bold"],
+            zorder=5,
+        )
+
+    ax.set_xlim(-1.2, x_right)
+    _draw_current_price_tag(ax, ltf, n, x_right)
+    _apply_time_xaxis(ax, ltf, snapshot.ltf_timeframe)
+
+    # Concise left->right story summary in subtitle (no bulky pastel banner!)
+    seg_story = " → ".join(s.label_zh for s in snapshot.segments[-2:]) if snapshot.segments else _cycle_cn(snapshot.ltf_market_cycle)
+    last_close = float(ltf["close"].iloc[-1])
+    last_ema = float(ema[-1])
+    flags: list[str] = []
     if snapshot.is_barbwire:
-        flags.append("BARBWIRE!")
-    if snapshot.is_ttr_low_space:
-        flags.append("TTR")
+        flags.append("铁丝网禁区")
+    elif snapshot.is_ttr_low_space:
+        flags.append("窄震荡TTR")
     if snapshot.is_mag_20_gap_bar:
-        flags.append("MAG-20")
-    if snapshot.has_trendline_break:
-        flags.append("TLB")
-    flag_str = f" | FLAGS: {','.join(flags)}" if flags else ""
-    _style_axis(
-        ax,
-        f"[2/3 CONTEXT] {snapshot.symbol} ({snapshot.ltf_timeframe}, {n} bars) | Cycle: {snapshot.ltf_market_cycle} | {snapshot.always_in}{flag_str}",
-    )
-    ax.legend(loc="lower left", fontsize=7.2, frameon=True, ncol=2, framealpha=0.88)
+        flags.append("20均线缺口")
+    flag_tail = f"  ·  {' / '.join(flags)}" if flags else ""
+    title_l = f"{snapshot.symbol} · 日线 {snapshot.ltf_timeframe}  |  {last_close:.2f}  ·  {seg_story}"
+    sub_r = f"EMA20 {last_ema:.2f}{flag_tail}"
+    _apply_clean_style(ax, title_l, sub_r)
 
 
 def _plot_micro_panel(
@@ -434,8 +678,10 @@ def _plot_micro_panel(
     df_ltf_ctx: pd.DataFrame,
     snapshot: BPAStructureSnapshot,
     plan: Optional[PurePASetup] = None,
-    micro_bars: int = 32,
+    micro_bars: int = 35,
+    right_note: str = "",
 ) -> None:
+    """Chart 3/4: Clean zoomed 35-bar Daily micro chart with borderless bar counts & real dates."""
     full_ema = compute_ema(df_ltf_ctx["close"], 20).to_numpy(dtype=float)
     n_total = len(df_ltf_ctx)
     start_idx = max(0, n_total - micro_bars)
@@ -444,78 +690,36 @@ def _plot_micro_panel(
     m = len(sub)
 
     _draw_candlesticks(ax, sub)
-    ax.plot(np.arange(m), sub_ema, color=EMA_COLOR, linewidth=1.6, label="EMA20", zorder=4)
+    ax.plot(np.arange(m), sub_ema, color=EMA_COLOR, linewidth=1.45, alpha=0.90, zorder=4)
+    _draw_clean_bar_counts(ax, sub, snapshot, m, max_lookback=14)
 
-    # Annotate bar-by-bar labels (B-15..B0), H1/H2/L1/L2 counts, and micro tags (ii/ioi)
-    atr_pad = max(snapshot.atr_20_ltf * 0.25, 1e-6)
-    bar_map = {b.bar_idx: b for b in snapshot.recent_bars}
-    x_ticks = []
-    x_tick_labels = []
-
-    for local_i in range(m):
-        abs_i = start_idx + local_i
-        feat = bar_map.get(abs_i)
-        if feat is not None:
-            if local_i % 2 == 0 or feat.label in ("B0", "B-1", "B-2"):
-                x_ticks.append(local_i)
-                x_tick_labels.append(feat.label)
-
-            if feat.bar_count_tag:
-                is_h = feat.bar_count_tag.startswith("H")
-                y_pos = sub["high"].iloc[local_i] + atr_pad if is_h else sub["low"].iloc[local_i] - atr_pad
-                va = "bottom" if is_h else "top"
-                color = "#047857" if is_h else "#B91C1C"
-                ax.text(
-                    local_i,
-                    y_pos,
-                    feat.bar_count_tag,
-                    ha="center",
-                    va=va,
-                    fontsize=8.5,
-                    fontweight="bold",
-                    color=color,
-                    bbox=dict(boxstyle="round,pad=0.15", facecolor="#F9FAFB", edgecolor=color, linewidth=0.7),
-                    zorder=8,
-                )
-
-            combo = [t for t in feat.micro_tags if t in ("ii", "ioi", "oo")]
-            if combo:
-                ax.text(
-                    local_i,
-                    sub["low"].iloc[local_i] - atr_pad * 1.4,
-                    "/".join(combo),
-                    ha="center",
-                    va="top",
-                    fontsize=7.5,
-                    fontweight="bold",
-                    color="#7C3AED",
-                    zorder=8,
-                )
-
-    # Optional approved trade plan overlay (Entry / SL / TP1 / TP2 zones)
-    right_pad = 3.0
+    # Optional approved trade plan overlay (Entry / SL / TP1 shaded risk-reward zones)
+    right_pad = 3.2
+    extra_ys: list[float] = []
     if plan and plan.has_valid_setup and plan.entry_price and plan.stop_loss and plan.take_profit_1:
-        right_pad = 9.5
-        x0, x1 = m - 1, m + 8.5
-        ax.axhline(plan.entry_price, color="#2563EB", linestyle="-", linewidth=1.2, zorder=6)
-        ax.axhline(plan.stop_loss, color="#DC2626", linestyle="--", linewidth=1.2, zorder=6)
-        ax.axhline(plan.take_profit_1, color="#059669", linestyle="--", linewidth=1.2, zorder=6)
-        ax.fill_between([x0, x1], plan.entry_price, plan.take_profit_1, color="#10B981", alpha=0.16, zorder=2)
-        ax.fill_between([x0, x1], plan.entry_price, plan.stop_loss, color="#EF4444", alpha=0.16, zorder=2)
-        box_kw = dict(boxstyle="round,pad=0.18", facecolor="#FFFFFF", alpha=0.88, linewidth=0.6)
-        ax.text(x0 + 0.5, plan.entry_price, f"ENTRY {plan.entry_price:.2f}", fontsize=7.8, color="#1D4ED8", va="center", fontweight="bold", bbox=dict(edgecolor="#2563EB", **box_kw), zorder=9)
-        ax.text(x0 + 0.5, plan.stop_loss, f"SL {plan.stop_loss:.2f}", fontsize=7.8, color="#B91C1C", va="center", fontweight="bold", bbox=dict(edgecolor="#DC2626", **box_kw), zorder=9)
-        ax.text(x0 + 0.5, plan.take_profit_1, f"TP1 {plan.take_profit_1:.2f}", fontsize=7.8, color="#047857", va="center", fontweight="bold", bbox=dict(edgecolor="#059669", **box_kw), zorder=9)
+        right_pad = 8.5
+        x0, x1 = m - 1, m + 7.2
+        extra_ys.extend([plan.entry_price, plan.stop_loss, plan.take_profit_1])
+        ax.plot([x0, x1], [plan.entry_price, plan.entry_price], color=EMA_COLOR, linestyle="-", linewidth=1.1, zorder=6)
+        ax.plot([x0, x1], [plan.stop_loss, plan.stop_loss], color=BEAR_FILL, linestyle="--", linewidth=1.1, zorder=6)
+        ax.plot([x0, x1], [plan.take_profit_1, plan.take_profit_1], color=BULL_FILL, linestyle="--", linewidth=1.1, zorder=6)
+        ax.fill_between([x0, x1], plan.entry_price, plan.take_profit_1, color=BULL_FILL, alpha=0.11, zorder=2)
+        ax.fill_between([x0, x1], plan.entry_price, plan.stop_loss, color=BEAR_FILL, alpha=0.11, zorder=2)
+        ax.text(x0 + 0.4, plan.entry_price, f"入场 {plan.entry_price:.2f}", fontsize=7.6, color="#1D4ED8", va="center", fontweight="bold", path_effects=_HALO, zorder=9)
+        ax.text(x0 + 0.4, plan.stop_loss, f"止损 {plan.stop_loss:.2f}", fontsize=7.6, color="#B91C1C", va="center", fontweight="bold", path_effects=_HALO, zorder=9)
+        ax.text(x0 + 0.4, plan.take_profit_1, f"目标1 {plan.take_profit_1:.2f}", fontsize=7.6, color="#047857", va="center", fontweight="bold", path_effects=_HALO, zorder=9)
 
-    ax.set_xticks(x_ticks)
-    ax.set_xticklabels(x_tick_labels, fontsize=8)
-    ax.set_xlim(-1.0, m + right_pad)
-    count_info = f" | Count: {snapshot.latest_bar_count}" if snapshot.latest_bar_count else ""
-    _style_axis(
-        ax,
-        f"[3/3 MICRO] Last {m} bars ({snapshot.ltf_timeframe}, B-15..B0){count_info}",
-    )
-    ax.legend(loc="upper left", fontsize=8, frameon=True)
+    _set_clean_ylim(ax, sub, sub_ema, extra_ys=extra_ys)
+    x_right = m + right_pad
+    ax.set_xlim(-1.0, x_right)
+    _draw_current_price_tag(ax, sub, m, x_right)
+    _apply_time_xaxis(ax, sub, snapshot.ltf_timeframe, show_b_sublabels=True)
+
+    last_close = float(sub["close"].iloc[-1])
+    last_ema = float(sub_ema[-1])
+    title_l = f"{snapshot.symbol} · 日线局部 {snapshot.ltf_timeframe}  |  {last_close:.2f}  ·  近 {m} 根 K 线"
+    sub_r = f"EMA20 {last_ema:.2f}" + (f"  ·  {right_note}" if right_note else "")
+    _apply_clean_style(ax, title_l, sub_r)
 
 
 def render_three_scale_charts(
@@ -536,7 +740,7 @@ def render_three_scale_charts(
     macro_path = output_dir / f"{case_id}_1_macro.png"
     fig, ax = plt.subplots(figsize=(11, 4.8), dpi=130)
     _plot_macro_panel(ax, df_htf, snapshot)
-    fig.tight_layout()
+    fig.subplots_adjust(top=0.90, bottom=0.11, left=0.025, right=0.905)
     fig.savefig(macro_path, facecolor=BG_COLOR)
     plt.close(fig)
     paths["macro"] = macro_path
@@ -544,7 +748,7 @@ def render_three_scale_charts(
     context_path = output_dir / f"{case_id}_2_context.png"
     fig, ax = plt.subplots(figsize=(12, 5.2), dpi=130)
     _plot_context_panel(ax, df_ltf_ctx, snapshot)
-    fig.tight_layout()
+    fig.subplots_adjust(top=0.90, bottom=0.11, left=0.025, right=0.905)
     fig.savefig(context_path, facecolor=BG_COLOR)
     plt.close(fig)
     paths["context"] = context_path
@@ -552,14 +756,14 @@ def render_three_scale_charts(
     micro_path = output_dir / f"{case_id}_3_micro.png"
     fig, ax = plt.subplots(figsize=(11, 5.0), dpi=130)
     _plot_micro_panel(ax, df_ltf_ctx, snapshot, plan=plan)
-    fig.tight_layout()
+    fig.subplots_adjust(top=0.90, bottom=0.13, left=0.025, right=0.905)
     fig.savefig(micro_path, facecolor=BG_COLOR)
     plt.close(fig)
     paths["micro"] = micro_path
 
     combined_path = output_dir / f"{case_id}_combined_pyramid.png"
     fig = plt.figure(figsize=(16.5, 10.6), dpi=130, facecolor=BG_COLOR)
-    gs = fig.add_gridspec(2, 2, height_ratios=[1.0, 1.05], hspace=0.30, wspace=0.22)
+    gs = fig.add_gridspec(2, 2, height_ratios=[1.0, 1.05], hspace=0.34, wspace=0.22)
     ax_macro = fig.add_subplot(gs[0, 0])
     ax_micro = fig.add_subplot(gs[0, 1])
     ax_context = fig.add_subplot(gs[1, :])
@@ -569,13 +773,13 @@ def render_three_scale_charts(
     _plot_context_panel(ax_context, df_ltf_ctx, snapshot)
 
     fig.suptitle(
-        f"Al Brooks PA Three-Scale Pyramid — {case_id}",
-        fontsize=13,
+        f"Al Brooks PA 多周期视图 — {case_id}",
+        fontsize=12.5,
         fontweight="bold",
         color=TEXT_COLOR,
         y=0.985,
     )
-    fig.subplots_adjust(top=0.925, bottom=0.05, left=0.03, right=0.945)
+    fig.subplots_adjust(top=0.915, bottom=0.06, left=0.03, right=0.925)
     fig.savefig(combined_path, facecolor=BG_COLOR)
     plt.close(fig)
     paths["combined"] = combined_path
@@ -617,65 +821,83 @@ def _draw_verified_layer2_annotations(
         if ann.type == "micro_double_top":
             (x1, y1), (x2, y2) = pts[0], pts[1]
             col = "#BE123C"
-            ax.plot([x1, x2], [y1, y2], color=col, linestyle="-", linewidth=1.6, alpha=0.92, zorder=9)
-            ax.scatter([x1, x2], [y1, y2], color=col, marker="v", s=46, zorder=10)
+            ax.plot([x1, x2], [y1, y2], color=col, linestyle="-", linewidth=1.35, alpha=0.88, zorder=9)
+            ax.scatter([x1, x2], [y1, y2], color=col, marker="v", s=34, zorder=10)
             ax.text(
                 0.5 * (x1 + x2),
                 max(y1, y2) + pad,
-                "[已验] 微双顶",
+                "微双顶",
                 ha="center",
                 va="bottom",
-                fontsize=7.6,
+                fontsize=7.8,
                 fontweight="bold",
                 color=col,
-                bbox=dict(boxstyle="round,pad=0.16", facecolor="#FFF1F2", edgecolor=col, linewidth=0.8),
+                path_effects=_HALO,
                 zorder=11,
             )
         elif ann.type == "micro_double_bottom":
             (x1, y1), (x2, y2) = pts[0], pts[1]
             col = "#047857"
-            ax.plot([x1, x2], [y1, y2], color=col, linestyle="-", linewidth=1.6, alpha=0.92, zorder=9)
-            ax.scatter([x1, x2], [y1, y2], color=col, marker="^", s=46, zorder=10)
+            ax.plot([x1, x2], [y1, y2], color=col, linestyle="-", linewidth=1.35, alpha=0.88, zorder=9)
+            ax.scatter([x1, x2], [y1, y2], color=col, marker="^", s=34, zorder=10)
             ax.text(
                 0.5 * (x1 + x2),
                 min(y1, y2) - pad,
-                "[已验] 微双底",
+                "微双底",
                 ha="center",
                 va="top",
-                fontsize=7.6,
+                fontsize=7.8,
                 fontweight="bold",
                 color=col,
-                bbox=dict(boxstyle="round,pad=0.16", facecolor="#ECFDF5", edgecolor=col, linewidth=0.8),
+                path_effects=_HALO,
                 zorder=11,
             )
         elif ann.type == "trendline":
             xs = [p[0] for p in pts]
             ys = [p[1] for p in pts]
             is_validated = ann.sub_classification == "validated_trendline"
-            col = "#7C3AED" if is_validated else "#9333EA"
-            ls = "-" if is_validated else "-."
-            lw = 1.7 if is_validated else 1.2
-            # Project modestly forward to B0 (m - 1) if close
+            col = "#4F46E5" if is_validated else "#7C3AED"
+            ls = "-" if is_validated else "--"
+            lw = 1.45 if is_validated else 1.1
             slope = (ys[-1] - ys[0]) / max(xs[-1] - xs[0], 1e-9)
-            x_end = min(m - 1, xs[-1] + 6)
+            x_end = min(m - 1, xs[-1] + 5)
             y_end = ys[0] + slope * (x_end - xs[0])
-            ax.plot([xs[0], x_end], [ys[0], y_end], color=col, linestyle=ls, linewidth=lw, alpha=0.90, zorder=9)
-            ax.scatter(xs, ys, color=col, marker="o", s=26, zorder=10)
-            lbl = "[已验] 趋势线" if is_validated else "[候选] 趋势线"
+            ax.plot([xs[0], x_end], [ys[0], y_end], color=col, linestyle=ls, linewidth=lw, alpha=0.85, zorder=9)
+            ax.scatter(xs, ys, color=col, marker="o", s=20, zorder=10)
+            lbl = "趋势线" if is_validated else "候选趋势线"
             va = "top" if ann.anchors[0].field == "low" else "bottom"
-            y_lbl = y_end - pad * 0.6 if va == "top" else y_end + pad * 0.6
+            y_lbl = y_end - pad * 0.55 if va == "top" else y_end + pad * 0.55
             ax.text(
                 x_end,
                 y_lbl,
                 lbl,
                 ha="right",
                 va=va,
-                fontsize=7.4,
+                fontsize=7.5,
                 fontweight="bold" if is_validated else "normal",
                 color=col,
-                bbox=dict(boxstyle="round,pad=0.15", facecolor="#F5F3FF", edgecolor=col, linewidth=0.7),
+                path_effects=_HALO,
                 zorder=11,
             )
+
+
+def _find_session_start_indices(sub: pd.DataFrame) -> tuple[int, int]:
+    """Return `(today_start_idx, prior_day_start_idx)` within visible intraday window `sub`."""
+    m = len(sub)
+    ny_ts = _extract_ny_timestamps(sub)
+    if ny_ts is None or m < 3:
+        return max(0, m - 7), max(0, m - 14)
+    dates = [t.date() for t in ny_ts]
+    cur_d = dates[-1]
+    today_start = m - 1
+    while today_start > 0 and dates[today_start - 1] == cur_d:
+        today_start -= 1
+    prior_start = max(0, today_start - 1)
+    if today_start > 0:
+        prior_d = dates[today_start - 1]
+        while prior_start > 0 and dates[prior_start - 1] == prior_d:
+            prior_start -= 1
+    return today_start, prior_start
 
 
 def _plot_1h_drilldown_panel(
@@ -684,11 +906,11 @@ def _plot_1h_drilldown_panel(
     snapshot_1h: BPAStructureSnapshot,
     htf_anchors: Optional[HTFAnchors] = None,
     plan: Optional[PurePASetup] = None,
-    bars_to_show: int = 80,
+    bars_to_show: int = 68,
     objective_facts: Optional[ObjectiveFactsBundle] = None,
     verified_annotations: Optional[list[VerifiedAnnotation]] = None,
 ) -> None:
-    """Render UI-IMG-04: 1H drill-down chart with Layer-1A facts, Layer-1B candidates, Layer-2 verified & B-15..B0."""
+    """Chart 4/4: Trader-grade 1H drilldown with ray-style Layer-1A facts, subtle 1B refs & Layer-2 verified."""
     full_ema = compute_ema(df_1h["close"], 20).to_numpy(dtype=float)
     n_total = len(df_1h)
     start_idx = max(0, n_total - bars_to_show)
@@ -696,18 +918,19 @@ def _plot_1h_drilldown_panel(
     sub_ema = full_ema[start_idx:]
     m = len(sub)
 
+    _draw_session_day_dividers(ax, sub)
     _draw_candlesticks(ax, sub)
-    ax.plot(np.arange(m), sub_ema, color=EMA_COLOR, linewidth=1.45, label="1H EMA20", zorder=4)
+    ax.plot(np.arange(m), sub_ema, color=EMA_COLOR, linewidth=1.4, alpha=0.90, zorder=4)
 
     y_min_vis = float(sub["low"].min())
     y_max_vis = float(sub["high"].max())
     y_span = max(y_max_vis - y_min_vis, 1e-6)
-    y_pad = max(y_span * 0.25, snapshot_1h.atr_20_ltf * 2.0, 1e-6)
+    y_pad = max(y_span * 0.22, snapshot_1h.atr_20_ltf * 1.8, 1e-6)
+    today_start, prior_start = _find_session_start_indices(sub)
 
-    # 1H TTR / Barbwire box if present inside visible window
+    # Subtle 1H TTR / Barbwire zone if inside visible window
     if snapshot_1h.ttr_box is not None:
         tb_s, tb_e, tb_lo, tb_hi = snapshot_1h.ttr_box
-        # Translate snapshot indices (relative to last context_bars) to local 1H indices
         snap_len = min(140, n_total)
         snap_base = n_total - snap_len
         loc_s = max(0, (snap_base + tb_s) - start_idx)
@@ -718,220 +941,171 @@ def _plot_1h_drilldown_panel(
                     (loc_s - 0.4, tb_lo),
                     (loc_e - loc_s) + 0.8,
                     max(tb_hi - tb_lo, 1e-6),
-                    facecolor="#9CA3AF",
-                    edgecolor="#4B5563",
+                    facecolor="#CBD5E1",
+                    edgecolor="#64748B",
                     hatch="///",
-                    linewidth=0.9,
-                    alpha=0.20,
+                    linewidth=0.7,
+                    alpha=0.18,
                     zorder=2,
-                    label="1H TTR 禁区",
                 )
             )
 
-    # Assemble unified horizontal levels: Layer 1A Deterministic Facts vs Layer 1B Deterministic Candidates
+    # Assemble clean ray-style levels: Layer 1A Facts (starts at origin!) vs Layer 1B Candidates (right-zone ray)
     level_items: list[PriceLevelItem] = []
+    origin_x_by_kind: dict[str, float] = {}
 
     if objective_facts is not None:
         if objective_facts.pdh is not None and (y_min_vis - y_pad <= objective_facts.pdh <= y_max_vis + y_pad):
             level_items.append(
-                PriceLevelItem(
-                    price=objective_facts.pdh,
-                    label=f"PDH {objective_facts.pdh:.2f}",
-                    layer="LAYER_1A",
-                    kind="FACT_PDH",
-                    priority=1,
-                )
+                PriceLevelItem(price=objective_facts.pdh, label=f"PDH {objective_facts.pdh:.2f}", layer="LAYER_1A", kind="FACT_PDH", priority=1)
             )
+            origin_x_by_kind["FACT_PDH"] = prior_start
         if objective_facts.pdl is not None and (y_min_vis - y_pad <= objective_facts.pdl <= y_max_vis + y_pad):
             level_items.append(
-                PriceLevelItem(
-                    price=objective_facts.pdl,
-                    label=f"PDL {objective_facts.pdl:.2f}",
-                    layer="LAYER_1A",
-                    kind="FACT_PDL",
-                    priority=1,
-                )
+                PriceLevelItem(price=objective_facts.pdl, label=f"PDL {objective_facts.pdl:.2f}", layer="LAYER_1A", kind="FACT_PDL", priority=1)
             )
-        if objective_facts.pdc is not None and (y_min_vis - y_pad <= objective_facts.pdc <= y_max_vis + y_pad):
-            level_items.append(
-                PriceLevelItem(
-                    price=objective_facts.pdc,
-                    label=f"PDC {objective_facts.pdc:.2f}",
-                    layer="LAYER_1A",
-                    kind="FACT_PDC",
-                    priority=2,
-                )
-            )
+            origin_x_by_kind["FACT_PDL"] = prior_start
+
+        # Today's Opening Range: ONLY drawn from today's open -> right edge (never across past days!)
         or_fact = objective_facts.opening_range
         if or_fact.applicable and or_fact.high is not None and or_fact.low is not None:
+            or_x0 = today_start
+            if or_fact.bar_ids:
+                try:
+                    or_x0 = max(0, (m - 1) + parse_bar_offset(or_fact.bar_ids[0]))
+                except ValueError:
+                    or_x0 = today_start
+            if y_min_vis - y_pad <= or_fact.high <= y_max_vis + y_pad and y_min_vis - y_pad <= or_fact.low <= y_max_vis + y_pad:
+                # Whisper-light translucent OR band for today ONLY
+                ax.add_patch(
+                    mpatches.Rectangle(
+                        (or_x0 - 0.35, or_fact.low),
+                        (m - 1 - or_x0) + 1.0,
+                        max(or_fact.high - or_fact.low, 1e-6),
+                        facecolor="#0D9488",
+                        edgecolor="none",
+                        alpha=0.055,
+                        zorder=1,
+                    )
+                )
             if y_min_vis - y_pad <= or_fact.high <= y_max_vis + y_pad:
                 level_items.append(
-                    PriceLevelItem(
-                        price=or_fact.high,
-                        label=f"OR_H {or_fact.high:.2f}",
-                        layer="LAYER_1A",
-                        kind="FACT_OR_HIGH",
-                        priority=2,
-                    )
+                    PriceLevelItem(price=or_fact.high, label=f"OR高 {or_fact.high:.2f}", layer="LAYER_1A", kind="FACT_OR_HIGH", priority=2)
                 )
+                origin_x_by_kind["FACT_OR_HIGH"] = or_x0
             if y_min_vis - y_pad <= or_fact.low <= y_max_vis + y_pad:
                 level_items.append(
-                    PriceLevelItem(
-                        price=or_fact.low,
-                        label=f"OR_L {or_fact.low:.2f}",
-                        layer="LAYER_1A",
-                        kind="FACT_OR_LOW",
-                        priority=2,
-                    )
+                    PriceLevelItem(price=or_fact.low, label=f"OR低 {or_fact.low:.2f}", layer="LAYER_1A", kind="FACT_OR_LOW", priority=2)
                 )
-        for g in objective_facts.active_unfilled_gaps()[-2:]:
-            edge = g.edge_low if g.direction == "UP" else g.edge_high
-            if y_min_vis - y_pad <= edge <= y_max_vis + y_pad:
-                g_tag = "Gap(T)" if g.status == "TOUCHED" else "Gap"
-                level_items.append(
-                    PriceLevelItem(
-                        price=edge,
-                        label=f"{g_tag} {edge:.2f}",
-                        layer="LAYER_1A",
-                        kind="FACT_GAP",
-                        priority=2,
-                    )
-                )
+                origin_x_by_kind["FACT_OR_LOW"] = or_x0
 
-    anchors: list[AnchorLine] = (htf_anchors.anchor_lines if htf_anchors else [])[:6]
+        # At most 1 nearest active unfilled gap (shaded band starting ONLY from gap origin bar!)
+        unfilled = objective_facts.active_unfilled_gaps()
+        vis_unfilled = [
+            g for g in unfilled
+            if y_min_vis - y_pad <= (g.edge_low if g.direction == "UP" else g.edge_high) <= y_max_vis + y_pad
+        ]
+        if vis_unfilled:
+            g = min(
+                vis_unfilled,
+                key=lambda item: abs((item.edge_low if item.direction == "UP" else item.edge_high) - snapshot_1h.current_price),
+            )
+            edge = g.edge_low if g.direction == "UP" else g.edge_high
+            try:
+                gx0 = max(0, (m - 1) + parse_bar_offset(g.bar_id))
+            except ValueError:
+                gx0 = max(0, int(m * 0.6))
+            ax.add_patch(
+                mpatches.Rectangle(
+                    (gx0 - 0.3, g.edge_low),
+                    (m - 1 - gx0) + 0.95,
+                    max(g.edge_high - g.edge_low, 1e-6),
+                    facecolor="#F59E0B",
+                    edgecolor="none",
+                    alpha=0.11,
+                    zorder=1,
+                )
+            )
+            g_tag = "缺口" if g.status == "OPEN" else "缺口(测)"
+            level_items.append(
+                PriceLevelItem(price=edge, label=f"{g_tag} {edge:.2f}", layer="LAYER_1A", kind="FACT_GAP", priority=2)
+            )
+            origin_x_by_kind["FACT_GAP"] = gx0
+
+    # Layer 1B 1D anchors (restrained right-zone rays, strictly capped)
+    anchors: list[AnchorLine] = (htf_anchors.anchor_lines if htf_anchors else [])[:4]
     for anc in anchors:
         if y_min_vis - y_pad <= anc.price <= y_max_vis + y_pad:
             level_items.append(
-                PriceLevelItem(
-                    price=anc.price,
-                    label=anc.label,
-                    layer="LAYER_1B",
-                    kind=anc.kind,
-                    priority=anc.priority,
-                )
+                PriceLevelItem(price=anc.price, label=anc.label, layer="LAYER_1B", kind=anc.kind, priority=anc.priority)
             )
 
     merged_levels = merge_same_price_levels(
         level_items,
         atr=snapshot_1h.atr_20_ltf,
         current_price=snapshot_1h.current_price,
-        tol_atr=0.12,
-        max_layer1a=4,
-        max_layer1b=3 if objective_facts is not None else 6,
+        tol_atr=0.14,
+        max_layer1a=3,
+        max_layer1b=2 if objective_facts is not None else 3,
     )
 
     color_map = {
-        # Layer 1A: Deterministic Facts (crisp solid lines)
-        "FACT_PDH": "#1E293B",
-        "FACT_PDL": "#1E293B",
-        "FACT_PDC": "#475569",
+        "FACT_PDH": "#334155",
+        "FACT_PDL": "#334155",
+        "FACT_PDC": "#64748B",
         "FACT_OR_HIGH": "#0F766E",
         "FACT_OR_LOW": "#0F766E",
         "FACT_GAP": "#B45309",
-        # Layer 1B: Deterministic Candidates (lighter dashed overlays)
-        "1D_EMA20": "#2563EB",
-        "1D_TR_HIGH": "#6B7280",
-        "1D_TR_LOW": "#6B7280",
-        "1D_TR_MID": "#D97706",
-        "1D_BO_POINT": BREAKOUT_COLOR,
-        "1D_MM_TARGET": MM_COLOR,
-        "1D_GAP_EDGE": GAP_COLOR,
+        "1D_EMA20": "#2962FF",
+        "1D_TR_HIGH": "#64748B",
+        "1D_TR_LOW": "#64748B",
+        "1D_TR_MID": "#B45309",
+        "1D_BO_POINT": "#0D9488",
+        "1D_MM_TARGET": "#0284C7",
+        "1D_GAP_EDGE": "#D97706",
         "1D_MAJOR_HL": "#059669",
         "1D_MAJOR_LH": "#DC2626",
     }
+
+    extra_ys = [lv.price for lv in merged_levels]
+    y_lo_f, y_hi_f = _set_clean_ylim(ax, sub, sub_ema, extra_ys=extra_ys)
+    min_gap = max((y_hi_f - y_lo_f) * 0.058, 1e-6)
+    x_ray_end = m + 0.4
+    x_right = m + 12.0
+
     visible_items: list[tuple[float, PriceLevelItem]] = [(lv.price, lv) for lv in merged_levels]
-    for orig_y, adj_y, lv in _spread_y_positions(visible_items, min_gap=y_span * 0.055):
+    for orig_y, adj_y, lv in _spread_y_positions(visible_items, min_gap=min_gap):
         col = color_map.get(lv.kind, HTF_ANCHOR_COLOR)
         is_fact = lv.layer == "LAYER_1A"
+        x_start = origin_x_by_kind.get(lv.kind, max(0, int(m * 0.65)))
         if is_fact:
-            ls = "-"
-            lw = 1.35 if lv.priority == 1 else 1.15
-            alpha = 0.92
-            bg_face = "#FEF3C7" if lv.kind == "FACT_GAP" else ("#CCFBF1" if lv.kind.startswith("FACT_OR") else "#F1F5F9")
-            fw = "bold"
-            z_line = 6
+            ls = "-" if lv.kind in ("FACT_PDH", "FACT_PDL") else "--"
+            lw = 1.0 if lv.priority == 1 else 0.90
+            alpha = 0.84
+            bg_face = "#FFFBEB" if lv.kind == "FACT_GAP" else ("#F0FDFA" if lv.kind.startswith("FACT_OR") else "#F8FAFC")
         else:
-            ls = "--" if lv.priority == 1 else "-."
-            lw = 1.15 if lv.priority == 1 else 0.95
-            alpha = 0.76
+            ls = "--"
+            lw = 0.85
+            alpha = 0.62
             bg_face = "#FFFFFF"
-            fw = "normal"
-            z_line = 5
-        ax.axhline(orig_y, color=col, linestyle=ls, linewidth=lw, alpha=alpha, zorder=z_line)
-        ax.text(
-            m + 0.6,
-            adj_y,
-            lv.label,
-            fontsize=7.4,
-            fontweight=fw,
+        _draw_ray_with_label(
+            ax,
+            x_start=x_start,
+            x_end=x_ray_end,
+            orig_y=orig_y,
+            adj_y=adj_y,
+            label=lv.label,
             color=col,
-            va="center",
-            bbox=dict(
-                boxstyle="round,pad=0.14",
-                facecolor=bg_face,
-                edgecolor=col,
-                alpha=0.92,
-                linewidth=0.85 if is_fact else 0.55,
-            ),
-            zorder=9,
+            linestyle=ls,
+            linewidth=lw,
+            alpha=alpha,
+            bg_face=bg_face,
+            is_bold=is_fact and lv.priority == 1,
+            zorder=6 if is_fact else 5,
         )
 
-    # Compact Layer-1A ADR / CME roll-window provenance badge in top-right
-    if objective_facts is not None:
-        badge_parts: list[str] = []
-        if objective_facts.adr_20 is not None and objective_facts.today_range_pct_of_adr is not None:
-            badge_parts.append(
-                f"ADR20({objective_facts.adr_session_mode})={objective_facts.adr_20:.2f} "
-                f"({objective_facts.today_range_pct_of_adr * 100:.0f}%)"
-            )
-        if objective_facts.is_cme_roll_window:
-            badge_parts.append("⚠ CME换月周")
-        if badge_parts:
-            badge_col = "#B45309" if objective_facts.is_cme_roll_window else "#334155"
-            badge_bg = "#FEF3C7" if objective_facts.is_cme_roll_window else "#F8FAFC"
-            ax.text(
-                0.99,
-                0.97,
-                " | ".join(badge_parts),
-                transform=ax.transAxes,
-                ha="right",
-                va="top",
-                fontsize=7.5,
-                fontweight="bold" if objective_facts.is_cme_roll_window else "normal",
-                color=badge_col,
-                bbox=dict(boxstyle="round,pad=0.20", facecolor=badge_bg, edgecolor=badge_col, linewidth=0.7),
-                zorder=10,
-            )
-
-    # Annotate recent B-15..B0 coordinates & H1-H3/L1-L3 counts
-    atr_pad = max(snapshot_1h.atr_20_ltf * 0.30, 1e-6)
-    x_ticks: list[int] = []
-    x_tick_labels: list[str] = []
-    for feat in snapshot_1h.recent_bars:
-        offset = 0 if feat.label == "B0" else int(feat.label.split("-")[1])
-        local_i = (m - 1) - offset
-        if local_i < 0 or local_i >= m:
-            continue
-        if offset % 3 == 0 or feat.label in ("B0", "B-1", "B-2"):
-            x_ticks.append(local_i)
-            x_tick_labels.append(feat.label)
-        if feat.bar_count_tag:
-            is_h = feat.bar_count_tag.startswith("H")
-            y_pos = float(sub["high"].iloc[local_i]) + atr_pad if is_h else float(sub["low"].iloc[local_i]) - atr_pad
-            va = "bottom" if is_h else "top"
-            col = "#047857" if is_h else "#B91C1C"
-            ax.text(
-                local_i,
-                y_pos,
-                feat.bar_count_tag,
-                ha="center",
-                va=va,
-                fontsize=8.0,
-                fontweight="bold",
-                color=col,
-                bbox=dict(boxstyle="round,pad=0.14", facecolor="#F9FAFB", edgecolor=col, linewidth=0.6),
-                zorder=8,
-            )
+    # Clean borderless bar counts on the last 12 bars
+    _draw_clean_bar_counts(ax, sub, snapshot_1h, m, max_lookback=12)
 
     # Layer 2 Verified Annotations (drawn ONLY when PASS + CLEAR + drawable)
     _draw_verified_layer2_annotations(ax, m, verified_annotations, snapshot_1h.atr_20_ltf)
@@ -939,21 +1113,35 @@ def _plot_1h_drilldown_panel(
     if plan and plan.has_valid_setup:
         entry_ref = plan.effective_entry_ref()
         if entry_ref and plan.stop_loss and plan.take_profit_1:
-            ax.axhline(entry_ref, color="#2563EB", linestyle="-", linewidth=1.2, zorder=6)
-            ax.axhline(plan.stop_loss, color="#DC2626", linestyle="--", linewidth=1.2, zorder=6)
-            ax.axhline(plan.take_profit_1, color="#059669", linestyle="--", linewidth=1.2, zorder=6)
+            ax.plot([m - 3, x_ray_end], [entry_ref, entry_ref], color=EMA_COLOR, linestyle="-", linewidth=1.1, zorder=7)
+            ax.plot([m - 3, x_ray_end], [plan.stop_loss, plan.stop_loss], color=BEAR_FILL, linestyle="--", linewidth=1.1, zorder=7)
+            ax.plot([m - 3, x_ray_end], [plan.take_profit_1, plan.take_profit_1], color=BULL_FILL, linestyle="--", linewidth=1.1, zorder=7)
 
-    if x_ticks:
-        ax.set_xticks(x_ticks)
-        ax.set_xticklabels(x_tick_labels, fontsize=8)
-    ax.set_xlim(-1.5, m + 15.0)
-    htf_note = f" | 1D={htf_anchors.htf_1d_cycle}" if htf_anchors else ""
-    count_note = f" | Count={snapshot_1h.latest_bar_count}" if snapshot_1h.latest_bar_count else ""
-    _style_axis(
+    ax.set_xlim(-1.0, x_right)
+    _draw_current_price_tag(ax, sub, m, x_right)
+    _apply_time_xaxis(ax, sub, "1H", show_b_sublabels=True)
+
+    # Crisp institutional header (zero Python enums, zero overlapping boxes!)
+    last_close = float(sub["close"].iloc[-1])
+    last_ema = float(sub_ema[-1])
+    d1_str = f"1D {_cycle_cn(htf_anchors.htf_1d_cycle)} → " if htf_anchors else ""
+    title_l = f"{snapshot_1h.symbol} · 1H 精细入场  |  {last_close:.2f}  ·  {d1_str}1H {_cycle_cn(snapshot_1h.ltf_market_cycle)}"
+
+    right_bits = [f"1H EMA20 {last_ema:.2f}"]
+    is_roll_warn = False
+    if objective_facts is not None:
+        if objective_facts.adr_20 is not None and objective_facts.today_range_pct_of_adr is not None:
+            right_bits.append(f"ADR {objective_facts.today_range_pct_of_adr * 100:.0f}%")
+        if objective_facts.is_cme_roll_window:
+            right_bits.append("⚠ CME换月周")
+            is_roll_warn = True
+    _apply_clean_style(
         ax,
-        f"[4/4 1H DRILL-DOWN] {snapshot_1h.symbol} (1H, {m} bars) | 1H={snapshot_1h.ltf_market_cycle}{htf_note}{count_note}",
+        title_l,
+        "  ·  ".join(right_bits),
+        subtitle_color="#B45309" if is_roll_warn else MUTED_TEXT,
+        subtitle_bold=is_roll_warn,
     )
-    ax.legend(loc="upper left", fontsize=8, frameon=True)
 
 
 def render_four_scale_charts(
@@ -978,22 +1166,13 @@ def render_four_scale_charts(
         # UI-IMG-01: 01_1w_macro.png (1400 x 620 @ 150 DPI)
         p_1w = output_dir / f"{case_id}_01_1w_macro.png"
         fig, ax = plt.subplots(figsize=(1400 / 150, 620 / 150), dpi=150)
-        _plot_macro_panel(ax, df_1w, snapshot_1d)
+        bench_note = ""
         if htf_anchors is not None:
             bc = htf_anchors.benchmark_context
-            vix_s = f" VIX={bc.vix_close:.1f}" if bc.vix_close is not None else ""
-            ax.text(
-                0.99,
-                0.96,
-                f"SPY:{bc.spy_cycle} | QQQ:{bc.qqq_cycle}{vix_s}",
-                transform=ax.transAxes,
-                ha="right",
-                va="top",
-                fontsize=7.5,
-                color="#374151",
-                bbox=dict(boxstyle="round,pad=0.2", facecolor="#F3F4F6", edgecolor="#D1D5DB"),
-            )
-        fig.tight_layout()
+            vix_s = f" · VIX {bc.vix_close:.1f}" if bc.vix_close is not None else ""
+            bench_note = f"SPY {_cycle_cn(bc.spy_cycle)} / QQQ {_cycle_cn(bc.qqq_cycle)}{vix_s}"
+        _plot_macro_panel(ax, df_1w, snapshot_1d, benchmark_note=bench_note)
+        fig.subplots_adjust(top=0.90, bottom=0.10, left=0.02, right=0.915)
         fig.savefig(p_1w, facecolor=BG_COLOR)
         plt.close(fig)
         created.append(p_1w)
@@ -1001,40 +1180,15 @@ def render_four_scale_charts(
         # UI-IMG-02: 02_1d_context.png (1500 x 700 @ 150 DPI)
         p_1d_ctx = output_dir / f"{case_id}_02_1d_context.png"
         fig, ax = plt.subplots(figsize=(1500 / 150, 700 / 150), dpi=150)
-        _plot_context_panel(ax, df_1d_ctx, snapshot_1d)
-        y_lo_1d = float(df_1d_ctx["low"].min())
-        y_hi_1d = float(df_1d_ctx["high"].max())
-        pad_1d = max((y_hi_1d - y_lo_1d) * 0.15, snapshot_1d.atr_20_ltf * 2.0, 1e-6)
-        # On-demand 50% PB (never blindly plotted outside active pullbacks!)
+        extra_1d: list[tuple[float, str, str, str, float]] = []
         if should_plot_pb50(snapshot_1d) and snapshot_1d.pb_50_price is not None:
-            ax.axhline(
-                snapshot_1d.pb_50_price,
-                color=HTF_ANCHOR_COLOR,
-                linestyle=":",
-                linewidth=1.15,
-                alpha=0.88,
-                label=f"50%PB {snapshot_1d.pb_50_price:.2f}",
-            )
-        if snapshot_1d.major_hl_price is not None and (y_lo_1d - pad_1d <= snapshot_1d.major_hl_price <= y_hi_1d + pad_1d):
-            ax.axhline(
-                snapshot_1d.major_hl_price,
-                color="#059669",
-                linestyle="-.",
-                linewidth=1.0,
-                alpha=0.75,
-                label=f"MHL {snapshot_1d.major_hl_price:.2f}",
-            )
-        if snapshot_1d.major_lh_price is not None and (y_lo_1d - pad_1d <= snapshot_1d.major_lh_price <= y_hi_1d + pad_1d):
-            ax.axhline(
-                snapshot_1d.major_lh_price,
-                color="#DC2626",
-                linestyle="-.",
-                linewidth=1.0,
-                alpha=0.75,
-                label=f"MLH {snapshot_1d.major_lh_price:.2f}",
-            )
-        ax.legend(loc="lower left", fontsize=7.2, frameon=True, ncol=2, framealpha=0.88)
-        fig.tight_layout()
+            extra_1d.append((snapshot_1d.pb_50_price, f"50%PB {snapshot_1d.pb_50_price:.2f}", "#7C3AED", ":", 0.65))
+        if snapshot_1d.major_hl_price is not None:
+            extra_1d.append((snapshot_1d.major_hl_price, f"MHL {snapshot_1d.major_hl_price:.2f}", "#059669", "-.", 0.55))
+        if snapshot_1d.major_lh_price is not None:
+            extra_1d.append((snapshot_1d.major_lh_price, f"MLH {snapshot_1d.major_lh_price:.2f}", "#DC2626", "-.", 0.55))
+        _plot_context_panel(ax, df_1d_ctx, snapshot_1d, show_bars=100, extra_levels=extra_1d)
+        fig.subplots_adjust(top=0.90, bottom=0.10, left=0.02, right=0.915)
         fig.savefig(p_1d_ctx, facecolor=BG_COLOR)
         plt.close(fig)
         created.append(p_1d_ctx)
@@ -1042,23 +1196,11 @@ def render_four_scale_charts(
         # UI-IMG-03: 03_1d_micro.png (1400 x 640 @ 150 DPI)
         p_1d_mic = output_dir / f"{case_id}_03_1d_micro.png"
         fig, ax = plt.subplots(figsize=(1400 / 150, 640 / 150), dpi=150)
-        _plot_micro_panel(ax, df_1d_ctx, snapshot_1d)
+        earn_note = ""
         if (not snapshot_1d.is_etf) and snapshot_1d.days_to_earnings is not None:
-            d_e = snapshot_1d.days_to_earnings
-            badge_col = "#DC2626" if -1 <= d_e <= 3 else "#2563EB"
-            ax.text(
-                0.99,
-                0.96,
-                f"Earnings: T{d_e:+d}d",
-                transform=ax.transAxes,
-                ha="right",
-                va="top",
-                fontsize=8.0,
-                fontweight="bold",
-                color=badge_col,
-                bbox=dict(boxstyle="round,pad=0.22", facecolor="#FFFFFF", edgecolor=badge_col),
-            )
-        fig.tight_layout()
+            earn_note = f"财报 T{snapshot_1d.days_to_earnings:+d}日"
+        _plot_micro_panel(ax, df_1d_ctx, snapshot_1d, micro_bars=35, right_note=earn_note)
+        fig.subplots_adjust(top=0.90, bottom=0.125, left=0.02, right=0.915)
         fig.savefig(p_1d_mic, facecolor=BG_COLOR)
         plt.close(fig)
         created.append(p_1d_mic)
@@ -1075,7 +1217,7 @@ def render_four_scale_charts(
             objective_facts=objective_facts,
             verified_annotations=verified_annotations,
         )
-        fig.tight_layout()
+        fig.subplots_adjust(top=0.905, bottom=0.12, left=0.02, right=0.918)
         fig.savefig(p_1h, facecolor=BG_COLOR)
         plt.close(fig)
         created.append(p_1h)
@@ -1124,7 +1266,7 @@ def render_1h_verified_drilldown_chart(
             objective_facts=objective_facts,
             verified_annotations=verified_annotations,
         )
-        fig.tight_layout()
+        fig.subplots_adjust(top=0.905, bottom=0.12, left=0.02, right=0.918)
         fig.savefig(output_path, facecolor=BG_COLOR)
     finally:
         plt.close(fig)
@@ -1134,7 +1276,7 @@ def render_1h_verified_drilldown_chart(
 
 
 # ==============================================================================
-# Phase 2 (Hybrid): Unbiased Clean Vision Input + Post-Analysis LLM Live Chart
+# Clean Vision Input for V3.1 Pass-1 Detective (Zero Pre-Drawn Bias)
 # ==============================================================================
 
 
@@ -1154,15 +1296,14 @@ def _plot_clean_bare_panel(
     m = len(sub)
 
     _draw_candlesticks(ax, sub)
-    ax.plot(np.arange(m), sub_ema, color=EMA_COLOR, linewidth=1.45, label="EMA20", zorder=4)
+    ax.plot(np.arange(m), sub_ema, color=EMA_COLOR, linewidth=1.35, alpha=0.88, zorder=4)
 
     if swing_points:
         sx = [pt[0] for pt in swing_points if 0 <= pt[0] < m]
         sy = [pt[1] for pt in swing_points if 0 <= pt[0] < m]
         if sx:
-            ax.scatter(sx, sy, s=16, color="#6B7280", alpha=0.55, zorder=5)
+            ax.scatter(sx, sy, s=14, color="#64748B", alpha=0.45, zorder=5)
 
-    # Uniform relative B-k x-axis ticks so LLM can reference exact bar_offset coordinates
     step = 10 if m >= 60 else 5
     x_ticks: list[int] = []
     x_labels: list[str] = []
@@ -1172,10 +1313,10 @@ def _plot_clean_bare_panel(
             x_ticks.append(loc_i)
             x_labels.append("B0" if offset == 0 else f"B-{offset}")
     ax.set_xticks(x_ticks)
-    ax.set_xticklabels(x_labels, fontsize=8)
-    ax.set_xlim(-1.5, m + 3.0)
-    _style_axis(ax, title)
-    ax.legend(loc="upper left", fontsize=8, frameon=True)
+    ax.set_xticklabels(x_labels, fontsize=8, color=MUTED_TEXT)
+    _set_clean_ylim(ax, sub, sub_ema)
+    ax.set_xlim(-1.2, m + 2.5)
+    _apply_clean_style(ax, title, f"EMA20 {float(sub_ema[-1]):.2f}")
 
 
 def render_clean_vision_charts(
@@ -1193,8 +1334,8 @@ def render_clean_vision_charts(
 
     p_1w = output_dir / f"{case_id}_clean_1w.png"
     fig, ax = plt.subplots(figsize=(1400 / 150, 620 / 150), dpi=150)
-    _plot_clean_bare_panel(ax, df_1w, f"[CLEAN 1W] {snapshot_1d.symbol} (Weekly, EMA20)", bars_to_show=100)
-    fig.tight_layout()
+    _plot_clean_bare_panel(ax, df_1w, f"{snapshot_1d.symbol} · 1W 裸K图", bars_to_show=100)
+    fig.subplots_adjust(top=0.90, bottom=0.10, left=0.02, right=0.92)
     fig.savefig(p_1w, facecolor=BG_COLOR)
     plt.close(fig)
     paths["1w_macro"] = p_1w
@@ -1203,14 +1344,8 @@ def render_clean_vision_charts(
     df_1d_ctx = df_1d.iloc[-140:].copy().reset_index(drop=True)
     sw_1d = [(s.bar_idx - max(0, len(df_1d_ctx) - 100), s.price) for s in snapshot_1d.meso_swings]
     fig, ax = plt.subplots(figsize=(1500 / 150, 700 / 150), dpi=150)
-    _plot_clean_bare_panel(
-        ax,
-        df_1d_ctx,
-        f"[CLEAN 1D] {snapshot_1d.symbol} (Daily, B-k coordinates)",
-        bars_to_show=100,
-        swing_points=sw_1d,
-    )
-    fig.tight_layout()
+    _plot_clean_bare_panel(ax, df_1d_ctx, f"{snapshot_1d.symbol} · 1D 裸K图 (B-k)", bars_to_show=100, swing_points=sw_1d)
+    fig.subplots_adjust(top=0.90, bottom=0.10, left=0.02, right=0.92)
     fig.savefig(p_1d, facecolor=BG_COLOR)
     plt.close(fig)
     paths["1d_ctx"] = p_1d
@@ -1219,14 +1354,8 @@ def render_clean_vision_charts(
     df_1h_ctx = df_1h.iloc[-140:].copy().reset_index(drop=True)
     sw_1h = [(s.bar_idx - max(0, len(df_1h_ctx) - 80), s.price) for s in snapshot_1h.meso_swings]
     fig, ax = plt.subplots(figsize=(1600 / 150, 760 / 150), dpi=150)
-    _plot_clean_bare_panel(
-        ax,
-        df_1h_ctx,
-        f"[CLEAN 1H] {snapshot_1h.symbol} (1H, B-k coordinates for live annotation)",
-        bars_to_show=80,
-        swing_points=sw_1h,
-    )
-    fig.tight_layout()
+    _plot_clean_bare_panel(ax, df_1h_ctx, f"{snapshot_1h.symbol} · 1H 裸K图 (B-k)", bars_to_show=80, swing_points=sw_1h)
+    fig.subplots_adjust(top=0.90, bottom=0.10, left=0.02, right=0.92)
     fig.savefig(p_1h, facecolor=BG_COLOR)
     plt.close(fig)
     paths["1h_drill"] = p_1h
@@ -1258,25 +1387,35 @@ def render_invalidation_chart(
 
     fig, ax = plt.subplots(figsize=(1400 / 150, 680 / 150), dpi=150)
     _draw_candlesticks(ax, sub)
-    ax.plot(np.arange(m), sub_ema, color=EMA_COLOR, linewidth=1.6, label="EMA20", zorder=4)
+    ax.plot(np.arange(m), sub_ema, color=EMA_COLOR, linewidth=1.4, alpha=0.90, zorder=4)
 
-    ax.axhline(
-        initial_invalidation_level,
-        color="#991B1B",
-        linestyle="-",
-        linewidth=1.7,
-        label=f"Init Invalidation {initial_invalidation_level:.2f}",
-        zorder=5,
-    )
     swing_tag = "MHL" if direction.upper() == "LONG" else "MLH"
-    ax.axhline(
-        current_major_swing_level,
-        color="#F97316",
-        linestyle="--",
-        linewidth=1.7,
-        label=f"Current {swing_tag} {current_major_swing_level:.2f}",
-        zorder=5,
+    x_ray_end = m + 0.4
+    x_right = m + 11.5
+    y_lo_f, y_hi_f = _set_clean_ylim(
+        ax, sub, sub_ema, extra_ys=[initial_invalidation_level, current_major_swing_level]
     )
+    min_gap = max((y_hi_f - y_lo_f) * 0.06, 1e-6)
+    inv_items = [
+        (initial_invalidation_level, (f"初始失效 {initial_invalidation_level:.2f}", "#BE123C", "-", "#FFF1F2", True)),
+        (current_major_swing_level, (f"动态{swing_tag} {current_major_swing_level:.2f}", "#EA580C", "--", "#FFF7ED", False)),
+    ]
+    for orig_y, adj_y, (lbl, col, ls, bg, bold) in _spread_y_positions(inv_items, min_gap=min_gap):
+        _draw_ray_with_label(
+            ax,
+            x_start=max(0, int(m * 0.25)),
+            x_end=x_ray_end,
+            orig_y=orig_y,
+            adj_y=adj_y,
+            label=lbl,
+            color=col,
+            linestyle=ls,
+            linewidth=1.3 if bold else 1.1,
+            alpha=0.90,
+            bg_face=bg,
+            is_bold=bold,
+            zorder=6,
+        )
 
     marker_color = "#DC2626" if severity.upper() == "RED" else "#EA580C"
     price_span = max(float(sub["high"].max() - sub["low"].min()), 1e-6)
@@ -1284,29 +1423,23 @@ def render_invalidation_chart(
     for abs_idx in highlight_indices or [n_total - 1]:
         local_i = abs_idx - start_idx
         if 0 <= local_i < m:
-            if direction.upper() == "LONG":
-                y_mark = float(sub["high"].iloc[local_i]) + pad
-                marker = "v"
-            else:
-                y_mark = float(sub["low"].iloc[local_i]) - pad
-                marker = "^"
-            ax.scatter(
-                [local_i],
-                [y_mark],
-                color=marker_color,
-                marker=marker,
-                s=110,
-                zorder=8,
-                label=f"Trigger ({inv_rule_id})" if abs_idx == (highlight_indices or [n_total - 1])[0] else None,
-            )
+            is_long = direction.upper() == "LONG"
+            y_mark = float(sub["high"].iloc[local_i]) + pad if is_long else float(sub["low"].iloc[local_i]) - pad
+            marker = "v" if is_long else "^"
+            ax.scatter([local_i], [y_mark], color=marker_color, marker=marker, s=90, zorder=9)
 
-    ax.set_xlim(-1.5, m + 2.5)
-    _style_axis(
+    ax.set_xlim(-1.0, x_right)
+    _draw_current_price_tag(ax, sub, m, x_right)
+    _apply_time_xaxis(ax, sub, timeframe)
+    sev_col = "#DC2626" if severity.upper() == "RED" else "#EA580C"
+    _apply_clean_style(
         ax,
-        f"[UI-IMG-05 | {severity}] {symbol} {direction} ({timeframe}) — {inv_rule_id}",
+        f"{symbol} · 结构失效预警 ({timeframe} {direction})",
+        f"{severity} · {inv_rule_id}",
+        subtitle_color=sev_col,
+        subtitle_bold=True,
     )
-    ax.legend(loc="upper left", fontsize=8.0, frameon=True, ncol=2)
-    fig.tight_layout()
+    fig.subplots_adjust(top=0.90, bottom=0.11, left=0.02, right=0.915)
     fig.savefig(output_path, facecolor=BG_COLOR)
     plt.close(fig)
     return output_path
