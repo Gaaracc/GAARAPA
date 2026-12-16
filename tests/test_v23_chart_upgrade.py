@@ -342,12 +342,10 @@ def test_v31_causal_pivot_segments_pattern_lifecycle_and_zero_backfill_anchors(t
     assert snap_1d.range_low == pytest.approx(float(df_1d.iloc[snap_1d.tr_start_idx :]["low"].min()), abs=1e-4)
     assert snap_1d.range_high == pytest.approx(float(df_1d.iloc[snap_1d.tr_start_idx :]["high"].max()), abs=1e-4)
 
-    # 3. DOUBLE_BOTTOM lifecycle is honest (CANDIDATE, not CONFIRMED) and captures deeper low
+    # 3. DOUBLE_BOTTOM at range top is downgraded to NEUTRAL CANDIDATE with blank targets
     db_list = [p for p in snap_1d.candidate_patterns if p.pattern_type == "DOUBLE_BOTTOM"]
-    assert db_list, "Expected DOUBLE_BOTTOM candidate on 338/344 double test"
-    db = db_list[0]
-    assert db.lifecycle_status == "CANDIDATE"
-    assert db.key_points[0][1] <= 340.0  # Anchored to deeper low (~336-338), not skipped
+    assert all(p.lifecycle_status == "CANDIDATE" and p.direction_hint == "NEUTRAL" for p in db_list)
+    assert all(p.neckline_price is None and p.measured_move_target is None for p in db_list)
 
     # 4. Causal origin bar indices populated for zero leftward backfilling
     assert snap_1d.major_hl_bar_idx is not None and 90 <= snap_1d.major_hl_bar_idx < len(df_1d)
@@ -356,11 +354,165 @@ def test_v31_causal_pivot_segments_pattern_lifecycle_and_zero_backfill_anchors(t
     assert all(0 <= ga.bar_idx < len(df_1d) and ga.edge_high >= ga.edge_low for ga in snap_1d.open_gap_anchors)
     assert any(ga.bar_idx == 135 and ga.direction == "UP" for ga in snap_1d.open_gap_anchors)
 
-    # 5. Clear Chinese anchor labels + clean 4-scale render
+    # 5. Clean 4-scale render
     htf_anc = _extract_1d_anchors("TSLA", df_1d, snap_1d, ["TR_EXTREME"], BenchmarkContext(), None)
-    assert all("MHL" not in a.label and "MLH" not in a.label for a in htf_anc.anchor_lines)
     snap_1h = analyze_bpa_structure(df_1d, df_1h, "TSLA", htf_timeframe="1D", ltf_timeframe="1H", htf_anchors=htf_anc)
     paths = render_four_scale_charts(df_1w, df_1d, df_1h, snap_1d, snap_1h, tmp_path, "tsla_v31", htf_anchors=htf_anc)
     assert len(paths) == 4
     assert all(p.exists() and p.stat().st_size > 10_240 for p in paths.values())
+
+
+def test_candidate_never_reaches_pass2_prompt() -> None:
+    """P0 regression: CANDIDATE patterns blank neckline/MM AND never appear in serialized Pass-2 prompt JSON."""
+    import json
+    from src.schemas import CandidatePattern
+
+    cand = CandidatePattern(
+        pattern_type="DOUBLE_BOTTOM",
+        scale="MACRO",
+        direction_hint="BULLISH",
+        lifecycle_status="CANDIDATE",
+        span_bars=25,
+        confidence_geom=0.78,
+        key_points=[(112, 338.0, "DB1"), (124, 430.5, "NECK"), (134, 344.0, "DB2")],
+        neckline_price=430.5,
+        measured_move_target=523.0,
+        description="Unconfirmed DB candidate",
+    )
+    # P0 model_validator MUST blank targets on non-CONFIRMED patterns
+    assert cand.neckline_price is None
+    assert cand.measured_move_target is None
+
+    cases = {meta.case_id: (meta, htf, ltf) for meta, htf, ltf in generate_poc1_golden_cases()}
+    _, df_htf, df_ltf = cases["case_09_trap_tr_midline_chop"]
+    snap = analyze_bpa_structure(df_htf, df_ltf, "TSLA")
+    snap_with_cand = snap.model_copy(update={"candidate_patterns": [cand]})
+    prompt_json = json.dumps(snap_with_cand.to_compact_prompt_dict(), ensure_ascii=False)
+    assert "DOUBLE_BOTTOM" not in prompt_json
+    assert "confidence_geom" not in prompt_json
+
+
+def test_tsla_no_bullish_db_at_range_top() -> None:
+    """P1 regression: TR bottom triple-test or range-top neckline MUST NEVER emit BULLISH DEVELOPING/CONFIRMED DB."""
+    import numpy as np
+    import pandas as pd
+
+    rng = np.random.default_rng(11)
+    # 3 tests near range bottom (338, 343, 341) with intermediate bounces to range top (~430)
+    waypoints = [
+        (0, 440.0), (20, 390.0), (42, 300.0), (70, 370.0), (92, 425.0),
+        (104, 338.0), (112, 412.0), (120, 343.0), (128, 430.5), (134, 341.0), (139, 372.0),
+    ]
+    xs = np.arange(140)
+    base = np.interp(xs, [w[0] for w in waypoints], [w[1] for w in waypoints])
+    cur_dt = datetime(2026, 5, 1, 20, 0, tzinfo=timezone.utc)
+    rows = []
+    for i in range(140):
+        c = float(base[i])
+        o = float(base[i - 1]) if i > 0 else c + 2.0
+        h = max(o, c) + abs(float(rng.normal(2.5, 0.7)))
+        l = min(o, c) - abs(float(rng.normal(2.5, 0.7)))
+        if i == 104:
+            l = 338.0
+        elif i == 120:
+            l = 343.0
+        elif i == 128:
+            h = 430.5
+        elif i == 134:
+            l = 341.0
+        rows.append({"bar_close_utc": cur_dt, "open": o, "high": h, "low": l, "close": c, "volume": 1000})
+        cur_dt += timedelta(days=1)
+
+    df_1d = pd.DataFrame(rows)
+    df_1w = df_1d.iloc[::5].reset_index(drop=True)
+    snap = analyze_bpa_structure(df_1w, df_1d, "TSLA", htf_timeframe="1W", ltf_timeframe="1D")
+    bad_dbs = [
+        p
+        for p in snap.candidate_patterns
+        if p.pattern_type == "DOUBLE_BOTTOM"
+        and p.direction_hint == "BULLISH"
+        and p.lifecycle_status in ("DEVELOPING", "CONFIRMED")
+    ]
+    assert bad_dbs == [], f"Unexpected bullish DEVELOPING/CONFIRMED DB at range top: {bad_dbs}"
+    # Triple bottom test should divert cleanly to neutral RANGE_BOTTOM_RETEST or stay NEUTRAL CANDIDATE
+    for p in snap.candidate_patterns:
+        if p.pattern_type in ("DOUBLE_BOTTOM", "RANGE_BOTTOM_RETEST"):
+            assert p.direction_hint == "NEUTRAL"
+            assert p.lifecycle_status == "CANDIDATE"
+            assert p.neckline_price is None and p.measured_move_target is None
+
+
+def test_cycle_matches_last_segment() -> None:
+    """P2 regression: Non-SPIKE ltf_market_cycle MUST match segments[-1].cycle (single source of truth)."""
+    cases = {meta.case_id: (meta, htf, ltf) for meta, htf, ltf in generate_poc1_golden_cases()}
+    for cid in ("case_03_wide_hl_double_bottom", "case_08_trap_fade_tight_bear_channel", "case_09_trap_tr_midline_chop"):
+        _, htf, ltf = cases[cid]
+        snap = analyze_bpa_structure(htf, ltf, cid)
+        if snap.ltf_market_cycle not in ("SPIKE_BULL", "SPIKE_BEAR") and snap.segments:
+            seg_len = snap.segments[-1].end_idx - snap.segments[-1].start_idx + 1
+            if seg_len >= 20:
+                assert snap.ltf_market_cycle == snap.segments[-1].cycle
+                assert snap.cycle_segment_consistent is True
+
+
+def test_open_gap_survives_beyond_24_bars() -> None:
+    """P1 regression: Significant unfilled gaps older than 24 bars (e.g. bar 38) MUST survive with OPEN/TOUCHED states."""
+    import numpy as np
+    import pandas as pd
+
+    cur_dt = datetime(2026, 3, 1, 20, 0, tzinfo=timezone.utc)
+    rows = []
+    # Bars 0..38: trade around 430..440
+    for i in range(39):
+        c = 435.0 + np.sin(i * 0.3) * 2.0
+        rows.append({"bar_close_utc": cur_dt, "open": c - 0.5, "high": c + 2.0, "low": c - 2.0, "close": c, "volume": 1000})
+        cur_dt += timedelta(days=1)
+    # Bar 39: HUGE downward traditional open gap from low[38] ~ 433 down to high[39] = 415 (never filled!)
+    rows.append({"bar_close_utc": cur_dt, "open": 414.0, "high": 415.0, "low": 405.0, "close": 408.0, "volume": 3000})
+    cur_dt += timedelta(days=1)
+    # Bars 40..139: trade in 340..400 (never reaches 415 -> bar 38 gap remains OPEN 100 bars later!)
+    for i in range(40, 140):
+        c = 370.0 + 20.0 * np.sin(i * 0.25)
+        rows.append({"bar_close_utc": cur_dt, "open": c - 1.0, "high": c + 3.0, "low": c - 3.0, "close": c, "volume": 1000})
+        cur_dt += timedelta(days=1)
+
+    df_1d = pd.DataFrame(rows)
+    df_1w = df_1d.iloc[::5].reset_index(drop=True)
+    snap = analyze_bpa_structure(df_1w, df_1d, "TSLA", htf_timeframe="1W", ltf_timeframe="1D")
+    old_gaps = [ga for ga in snap.open_gap_anchors if ga.bar_idx == 38 and ga.direction == "DOWN"]
+    assert old_gaps, f"Expected bar-38 major gap to survive beyond 24 bars; got {snap.open_gap_anchors}"
+    assert old_gaps[0].status == "OPEN"
+    assert old_gaps[0].edge_low == pytest.approx(415.0, abs=0.5)
+    assert old_gaps[0].edge_high > 430.0
+
+
+def test_bilingual_mhl_mlh_preserved_and_neutral_never_maps_to_short() -> None:
+    """Verify bilingual MHL主支撑/MLH主压力 labels on channel anchors and NEUTRAL safety in validator/offline provider."""
+    from src.llm_vision import OfflineHeuristicAnalyst
+    from src.schemas import CandidatePattern
+
+    cases = {meta.case_id: (meta, htf, ltf) for meta, htf, ltf in generate_poc1_golden_cases()}
+    _, htf, ltf = cases["case_08_trap_fade_tight_bear_channel"]
+    snap = analyze_bpa_structure(htf, ltf, "ES", htf_timeframe="1W", ltf_timeframe="1D")
+    htf_anc = _extract_1d_anchors("ES", ltf, snap, ["CHANNEL_PULLBACK"], BenchmarkContext(), None)
+    major_labels = [a.label for a in htf_anc.anchor_lines if a.kind in ("1D_MAJOR_HL", "1D_MAJOR_LH")]
+    assert all(("MHL主支撑" in lbl or "MLH主压力" in lbl) for lbl in major_labels)
+
+    # Neutral RANGE_BOTTOM_RETEST / DOUBLE_BOTTOM must NEVER be turned into SHORT by OfflineHeuristicAnalyst
+    _, h9, l9 = cases["case_09_trap_tr_midline_chop"]
+    snap_tr = analyze_bpa_structure(h9, l9, "TR_NEU")
+    neutral_db = CandidatePattern(
+        pattern_type="DOUBLE_BOTTOM",
+        scale="MACRO",
+        direction_hint="NEUTRAL",
+        lifecycle_status="CANDIDATE",
+        span_bars=22,
+        confidence_geom=0.6,
+        key_points=[(110, 95.0, "DB1"), (122, 105.0, "NECK"), (134, 95.5, "DB2")],
+        description="Neutral range bottom test",
+    )
+    snap_tr_mod = snap_tr.model_copy(update={"candidate_patterns": [neutral_db]})
+    setup, _ = OfflineHeuristicAnalyst().analyze("rules", snap_tr_mod, [])
+    assert setup.direction != "SHORT", f"NEUTRAL pattern must never map to SHORT; got {setup}"
+
 

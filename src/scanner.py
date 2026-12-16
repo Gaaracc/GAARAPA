@@ -160,18 +160,37 @@ def _extract_1d_anchors(
             )
         )
     elif c1d in ("SPIKE_BULL", "SPIKE_BEAR"):
-        # Breakout / Spike: prioritize Breakout Level + nearest Measured Move Target + Major Swing
-        for ln in snap_1d.structural_lines:
-            if ln.kind == "BREAKOUT_LEVEL":
-                anchors.append(
-                    AnchorLine(
-                        kind="1D_BO_POINT",
-                        price=round(ln.end_price, 4),
-                        label=f"1D 突破点 {ln.end_price:.2f}",
-                        priority=1,
-                    )
+        # Breakout / Spike: prioritize prior TR edge (for BO Pullback) + Breakout Level + MM Target + Major Swing
+        if c1d == "SPIKE_BULL" and snap_1d.prior_tr_high is not None:
+            anchors.append(
+                AnchorLine(
+                    kind="1D_BO_POINT",
+                    price=round(snap_1d.prior_tr_high, 4),
+                    label=f"1D 原区间上沿 {snap_1d.prior_tr_high:.2f}",
+                    priority=1,
                 )
-                break
+            )
+        elif c1d == "SPIKE_BEAR" and snap_1d.prior_tr_low is not None:
+            anchors.append(
+                AnchorLine(
+                    kind="1D_BO_POINT",
+                    price=round(snap_1d.prior_tr_low, 4),
+                    label=f"1D 原区间下沿 {snap_1d.prior_tr_low:.2f}",
+                    priority=1,
+                )
+            )
+        else:
+            for ln in snap_1d.structural_lines:
+                if ln.kind == "BREAKOUT_LEVEL":
+                    anchors.append(
+                        AnchorLine(
+                            kind="1D_BO_POINT",
+                            price=round(ln.end_price, 4),
+                            label=f"1D 突破点 {ln.end_price:.2f}",
+                            priority=1,
+                        )
+                    )
+                    break
         want_dir = "BULLISH" if c1d == "SPIKE_BULL" else "BEARISH"
         dir_mms = [m for m in snap_1d.measured_moves if m.direction == want_dir]
         if dir_mms:
@@ -189,7 +208,7 @@ def _extract_1d_anchors(
                 AnchorLine(
                     kind="1D_MAJOR_HL",
                     price=round(snap_1d.major_hl_price, 4),
-                    label=f"1D 主要支撑 {snap_1d.major_hl_price:.2f}",
+                    label=f"1D MHL主支撑 {snap_1d.major_hl_price:.2f}",
                     priority=1,
                 )
             )
@@ -198,7 +217,7 @@ def _extract_1d_anchors(
                 AnchorLine(
                     kind="1D_MAJOR_LH",
                     price=round(snap_1d.major_lh_price, 4),
-                    label=f"1D 主要压力 {snap_1d.major_lh_price:.2f}",
+                    label=f"1D MLH主压力 {snap_1d.major_lh_price:.2f}",
                     priority=1,
                 )
             )
@@ -242,7 +261,7 @@ def _extract_1d_anchors(
                 AnchorLine(
                     kind="1D_MAJOR_HL",
                     price=round(snap_1d.major_hl_price, 4),
-                    label=f"1D 主要支撑 {snap_1d.major_hl_price:.2f}",
+                    label=f"1D MHL主支撑 {snap_1d.major_hl_price:.2f}",
                     priority=1 if is_bull_ch else 2,
                 )
             )
@@ -251,7 +270,7 @@ def _extract_1d_anchors(
                 AnchorLine(
                     kind="1D_MAJOR_LH",
                     price=round(snap_1d.major_lh_price, 4),
-                    label=f"1D 主要压力 {snap_1d.major_lh_price:.2f}",
+                    label=f"1D MLH主压力 {snap_1d.major_lh_price:.2f}",
                     priority=1 if not is_bull_ch else 2,
                 )
             )
@@ -556,7 +575,7 @@ async def evaluate_stage2_drilldown(
             any(t in b.micro_tags for t in ("STRONG_BULL_SIG", "BULL_REVERSAL_BAR", "2B_REVERSAL_BULL"))
             for b in recent3
         )
-        or any(c.direction_hint == "BULLISH" for c in snap_1h.candidate_patterns)
+        or any(c.direction_hint == "BULLISH" and c.lifecycle_status == "CONFIRMED" for c in snap_1h.candidate_patterns)
     )
     bear_trigger = (
         any(b.bar_count_tag in ("L1", "L2", "L3") for b in recent3)
@@ -564,7 +583,7 @@ async def evaluate_stage2_drilldown(
             any(t in b.micro_tags for t in ("STRONG_BEAR_SIG", "BEAR_REVERSAL_BAR", "2B_REVERSAL_BEAR"))
             for b in recent3
         )
-        or any(c.direction_hint == "BEARISH" for c in snap_1h.candidate_patterns)
+        or any(c.direction_hint == "BEARISH" and c.lifecycle_status == "CONFIRMED" for c in snap_1h.candidate_patterns)
     )
 
     valid_bull = bull_trigger and ("LONG" not in anchors.forbidden_directions)

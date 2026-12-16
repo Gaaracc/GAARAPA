@@ -334,7 +334,7 @@ class OfflineHeuristicAnalyst(VisionPAAnalyst):
 
         for ptype in priority_order:
             cand = cand_by_type.get(ptype)
-            if cand is None:
+            if cand is None or cand.direction_hint not in ("BULLISH", "BEARISH"):
                 continue
             cand_dir = "LONG" if cand.direction_hint == "BULLISH" else "SHORT"
 

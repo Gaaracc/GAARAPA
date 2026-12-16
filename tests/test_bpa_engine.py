@@ -109,3 +109,141 @@ def test_v23_segments_no_forced_tr_channel_lines_and_ttr_box() -> None:
     assert len(s1.segments) >= 1
     assert s1.segments[-1].end_idx == min(140, len(l1)) - 1
 
+
+def test_zigzag_prefix_consistency() -> None:
+    """P1 property test: detect_causal_swings(df[:k]) MUST exactly equal full swings with confirm_idx < k for EVERY k."""
+    cases = generate_poc1_golden_cases()
+    _, _, df_ltf = cases[3]
+    atr_full = compute_atr(df_ltf, 20)
+    full = detect_causal_swings(df_ltf, atr_full, atr_mult=1.7, scale="MESO")
+    assert len(full) >= 4
+
+    for k in range(20, len(df_ltf)):
+        part_df = df_ltf.iloc[:k].copy()
+        part_atr = compute_atr(part_df, 20)
+        part = detect_causal_swings(part_df, part_atr, atr_mult=1.7, scale="MESO")
+        expected = [s for s in full if s.confirm_idx < k]
+        assert [(s.bar_idx, s.kind, round(s.price, 6)) for s in part] == [
+            (s.bar_idx, s.kind, round(s.price, 6)) for s in expected
+        ], f"Prefix mismatch at k={k}"
+
+
+def test_zigzag_edge_cases_equal_highs_outside_bar_exact_thresh_and_nan_zero_atr() -> None:
+    """P1 foundation tests: equal-high tie-break, outside bar, exact threshold equality, and NaN/zero ATR warmup."""
+    import numpy as np
+
+    # 1. Equal highs (tie takes later bar) + exact threshold equality (10.0 - 8.0 == 2.0 == 2.0 * 1.0)
+    df_eq = pd.DataFrame(
+        {
+            "open": [5.0, 7.0, 9.0, 9.5, 9.5, 8.5],
+            "high": [6.0, 8.0, 10.0, 10.0, 9.8, 8.8],
+            "low": [4.5, 6.5, 8.5, 9.0, 8.0, 7.5],
+            "close": [5.5, 7.5, 9.5, 9.6, 8.2, 7.8],
+        }
+    )
+    atr_one = pd.Series([1.0] * len(df_eq))
+    sw_eq = detect_causal_swings(df_eq, atr_one, atr_mult=2.0, scale="MESO")
+    eq_highs = [s for s in sw_eq if s.kind == "HIGH"]
+    assert len(eq_highs) == 1
+    assert eq_highs[0].bar_idx == 3  # Tie between bar 2 (10.0) and bar 3 (10.0) takes later bar 3
+    assert eq_highs[0].confirm_idx == 4  # Exact threshold 10.0 - 8.0 == 2.0 triggers on bar 4
+
+    # 2. Outside bar in uptrend updates extreme high first; reversal confirms on subsequent bar
+    df_out = pd.DataFrame(
+        {
+            "open": [10.0, 11.0, 12.0, 12.5, 10.0, 9.5],
+            "high": [10.5, 12.0, 13.0, 14.0, 11.0, 10.0],  # bar 3 is outside bar: high=14, low=10
+            "low": [9.5, 10.5, 11.5, 10.0, 9.5, 9.0],
+            "close": [10.2, 11.5, 12.5, 10.5, 9.8, 9.2],
+        }
+    )
+    sw_out = detect_causal_swings(df_out, pd.Series([1.0] * len(df_out)), atr_mult=2.0, scale="MESO")
+    out_highs = [s for s in sw_out if s.kind == "HIGH"]
+    assert out_highs and out_highs[0].bar_idx == 3 and out_highs[0].price == 14.0
+
+    # 3. Leading NaN ATR & zero ATR must NOT emit spurious swings on every bar
+    df_nan = pd.DataFrame(
+        {
+            "open": [100.0, 101.0, 100.0, 102.0, 100.0, 103.0, 99.0],
+            "high": [101.0, 102.0, 101.0, 103.0, 101.0, 104.0, 100.0],
+            "low": [99.0, 100.0, 99.0, 101.0, 99.0, 102.0, 98.0],
+            "close": [100.5, 101.5, 100.5, 102.5, 100.5, 103.5, 98.5],
+        }
+    )
+    atr_bad = pd.Series([np.nan, np.nan, 0.0, 0.0, 2.0, 2.0, 2.0])
+    sw_bad = detect_causal_swings(df_nan, atr_bad, atr_mult=2.0, scale="MESO")
+    assert all(s.confirm_idx >= 5 for s in sw_bad), f"Spurious swing emitted during NaN/0 ATR warmup: {sw_bad}"
+
+
+def test_fit_channel_window_monotonic_gray_zone_and_v_reversal_not_tr() -> None:
+    """P2: Tight vs Broad gray-zone MUST be monotonic in pullback_depth, and sharp V-reversal must NOT be TR."""
+    import numpy as np
+    from src.bpa_engine import compute_ema, fit_channel_window
+
+    # 1. Monotonicity check: slope ~ 0.08 * ATR, width <= 4.5, shallow pullback (0.12) MUST be TIGHT (not BROAD!)
+    n = 60
+    xs = np.arange(n, dtype=float)
+    closes_shallow = 100.0 + 0.08 * xs
+    df_shallow = pd.DataFrame(
+        {
+            "open": closes_shallow - 0.15,
+            "high": closes_shallow + 0.45,
+            "low": closes_shallow - 0.45,
+            "close": closes_shallow,
+        }
+    )
+    atr_const = pd.Series([1.0] * n)
+    ema_sh = compute_ema(df_shallow["close"], 20)
+    ch_shallow = fit_channel_window(df_shallow, atr_const, ema_sh, window_bars=n)
+    assert ch_shallow.classification == "TIGHT_BULL_CHANNEL"
+    assert ch_shallow.channel_type_uncertain is True  # 0.07 <= norm_slope < 0.09 -> gray zone, still TIGHT!
+
+    # 2. Sharp V-reversal (straight drop 100->70 then straight rip 70->98, low bar overlap, single apex touch) -> NOT TR
+    v_closes = np.concatenate([np.linspace(100.0, 70.0, 20), np.linspace(71.5, 98.0, 20)])
+    v_opens = np.concatenate([[101.0], v_closes[:-1]])
+    df_v = pd.DataFrame(
+        {
+            "open": v_opens,
+            "high": np.maximum(v_opens, v_closes) + 0.25,
+            "low": np.minimum(v_opens, v_closes) - 0.25,
+            "close": v_closes,
+        }
+    )
+    ch_v = fit_channel_window(df_v, compute_atr(df_v, 20), compute_ema(df_v["close"], 20), window_bars=len(df_v))
+    assert ch_v.classification != "TRADING_RANGE", f"Sharp V-reversal should not be TRADING_RANGE, got {ch_v}"
+
+
+def test_spike_breakout_from_tr_preserves_prior_tr_bounds() -> None:
+    """P2: When a fresh 4-bar SPIKE breaks out of a Trading Range, prior_tr_high/low MUST be preserved."""
+    import numpy as np
+    from datetime import datetime, timedelta, timezone
+
+    rng = np.random.default_rng(19)
+    rows = []
+    cur_dt = datetime(2026, 1, 2, 20, 0, tzinfo=timezone.utc)
+    # 76 bars of clean horizontal TR between 100 and 110
+    for i in range(76):
+        c = 105.0 + 4.2 * np.sin(i * 0.45) + float(rng.normal(0, 0.25))
+        o = c + float(rng.normal(0, 0.4))
+        h = max(o, c) + 0.8
+        l = min(o, c) - 0.8
+        rows.append({"bar_close_utc": cur_dt, "open": o, "high": h, "low": l, "close": c, "volume": 1000})
+        cur_dt += timedelta(days=1)
+    # 4 violent bull spike breakout bars closing well above 110
+    px = 110.2
+    for _ in range(4):
+        o = px
+        c = px + 3.2
+        rows.append({"bar_close_utc": cur_dt, "open": o, "high": c + 0.2, "low": o - 0.1, "close": c, "volume": 5000})
+        px = c
+        cur_dt += timedelta(days=1)
+
+    df = pd.DataFrame(rows)
+    df_htf = df.iloc[::5].reset_index(drop=True)
+    snap = analyze_bpa_structure(df_htf, df, "BO_TR", htf_timeframe="1W", ltf_timeframe="1D")
+    assert snap.ltf_market_cycle == "SPIKE_BULL"
+    assert snap.prior_tr_high is not None and snap.prior_tr_low is not None
+    assert 108.0 <= snap.prior_tr_high <= 112.5
+    assert 98.0 <= snap.prior_tr_low <= 102.5
+
+

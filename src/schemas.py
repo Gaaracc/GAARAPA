@@ -7,7 +7,7 @@ import json
 from datetime import datetime
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 MarketCycle = Literal[
     "SPIKE_BULL",
@@ -134,13 +134,15 @@ class MarketSegment(BaseModel):
 
 
 class OpenGapAnchor(BaseModel):
-    """Causal origin-anchored unfilled gap (prevents leftward visual backfilling)."""
+    """Causal origin-anchored unfilled gap aligned with objective_facts OPEN/TOUCHED/FILLED states."""
 
     bar_idx: int = Field(ge=0)
     price: float
     edge_low: float
     edge_high: float
     direction: Literal["UP", "DOWN"]
+    status: Literal["OPEN", "TOUCHED"] = "OPEN"
+    gap_kind: Literal["TRAD_OPEN_GAP", "BREAKOUT_GAP", "WICK_GAP"] = "TRAD_OPEN_GAP"
 
 
 class StructuralLine(BaseModel):
@@ -171,6 +173,8 @@ class CandidatePattern(BaseModel):
         "BREAKOUT_PULLBACK_BEAR",
         "DOUBLE_BOTTOM",
         "DOUBLE_TOP",
+        "RANGE_BOTTOM_RETEST",
+        "RANGE_TOP_RETEST",
         "WEDGE_BOTTOM",
         "WEDGE_TOP",
         "HEAD_AND_SHOULDERS_TOP",
@@ -185,7 +189,7 @@ class CandidatePattern(BaseModel):
         "TRADING_RANGE_FAILED_BO_BEAR",
     ]
     scale: Literal["MICRO", "MESO", "MACRO"]
-    direction_hint: Literal["BULLISH", "BEARISH"]
+    direction_hint: Literal["BULLISH", "BEARISH", "NEUTRAL"]
     lifecycle_status: Literal["CANDIDATE", "DEVELOPING", "CONFIRMED"] = "CANDIDATE"
     span_bars: int = Field(description="Total horizontal span of the pattern in bars")
     confidence_geom: float = Field(ge=0.0, le=1.0)
@@ -196,6 +200,14 @@ class CandidatePattern(BaseModel):
     neckline_price: Optional[float] = None
     measured_move_target: Optional[float] = None
     description: str
+
+    @model_validator(mode="after")
+    def _enforce_unconfirmed_target_blanking(self) -> "CandidatePattern":
+        """P0 invariant: non-CONFIRMED patterns NEVER expose neckline_price or measured_move_target."""
+        if self.lifecycle_status != "CONFIRMED":
+            self.neckline_price = None
+            self.measured_move_target = None
+        return self
 
 
 class BarFeature(BaseModel):
@@ -285,6 +297,10 @@ class BPAStructureSnapshot(BaseModel):
     major_lh_bar_idx: Optional[int] = None
     open_gap_anchors: list[OpenGapAnchor] = Field(default_factory=list)
     tr_start_idx: Optional[int] = None
+    prior_tr_high: Optional[float] = None
+    prior_tr_low: Optional[float] = None
+    prior_tr_start_idx: Optional[int] = None
+    cycle_segment_consistent: bool = True
     segments: list[MarketSegment] = Field(default_factory=list)
     structural_lines: list[StructuralLine] = Field(default_factory=list)
     climax_bars: list[int] = Field(default_factory=list)
@@ -292,7 +308,35 @@ class BPAStructureSnapshot(BaseModel):
     mag20_span: Optional[tuple[int, int]] = None
 
     def to_compact_prompt_dict(self) -> dict:
-        """Compact JSON view for Layer-2 prompt to save attention budget (pure PA, zero macro/TG)."""
+        """Compact JSON view for Layer-2 prompt to save attention budget (pure PA, zero macro/TG).
+
+        P0 invariant: NEVER exposes CANDIDATE or DEVELOPING patterns, nor uncalibrated
+        confidence_geom scores, into the Pass-2 LLM prompt.
+        """
+        range_ctx: dict = {
+            "range_low": round(self.range_low, 6),
+            "range_high": round(self.range_high, 6),
+            "range_position_pct": round(self.range_position_pct, 3),
+        }
+        if self.prior_tr_high is not None and self.prior_tr_low is not None:
+            range_ctx["prior_tr_high"] = round(self.prior_tr_high, 6)
+            range_ctx["prior_tr_low"] = round(self.prior_tr_low, 6)
+
+        confirmed_only = [
+            {
+                "type": p.pattern_type,
+                "lifecycle": p.lifecycle_status,
+                "scale": p.scale,
+                "direction": p.direction_hint,
+                "span_bars": p.span_bars,
+                "neckline": round(p.neckline_price, 6) if p.neckline_price is not None else None,
+                "measured_move": round(p.measured_move_target, 6) if p.measured_move_target is not None else None,
+                "description": p.description,
+            }
+            for p in self.candidate_patterns
+            if p.lifecycle_status == "CONFIRMED"
+        ]
+
         payload: dict = {
             "symbol": self.symbol,
             "timeframes": {"htf": self.htf_timeframe, "ltf": self.ltf_timeframe},
@@ -329,11 +373,7 @@ class BPAStructureSnapshot(BaseModel):
                 "buying_pressure_score": round(self.buying_pressure_score, 2),
                 "selling_pressure_score": round(self.selling_pressure_score, 2),
             },
-            "range_context": {
-                "range_low": round(self.range_low, 6),
-                "range_high": round(self.range_high, 6),
-                "range_position_pct": round(self.range_position_pct, 3),
-            },
+            "range_context": range_ctx,
             "channel_summary": {
                 "window_bars": self.active_channel.window_bars,
                 "classification": self.active_channel.classification,
@@ -345,20 +385,7 @@ class BPAStructureSnapshot(BaseModel):
                 "pullback_depth_ratio": round(self.active_channel.pullback_depth_ratio, 3),
             },
             "latest_bar_count": self.latest_bar_count,
-            "candidate_patterns": [
-                {
-                    "type": p.pattern_type,
-                    "lifecycle": p.lifecycle_status,
-                    "scale": p.scale,
-                    "direction": p.direction_hint,
-                    "span_bars": p.span_bars,
-                    "confidence_geom": round(p.confidence_geom, 2),
-                    "neckline": round(p.neckline_price, 6) if p.neckline_price is not None else None,
-                    "measured_move": round(p.measured_move_target, 6) if p.measured_move_target is not None else None,
-                    "description": p.description,
-                }
-                for p in self.candidate_patterns
-            ],
+            "confirmed_patterns": confirmed_only,
             "measured_moves": [m.model_dump() for m in self.measured_moves[:4]],
             "recent_bars": [
                 {

@@ -654,14 +654,15 @@ def _plot_context_panel(
                     max(nearest_ga.edge_high - nearest_ga.edge_low, 1e-6),
                     facecolor="#F59E0B",
                     edgecolor="none",
-                    alpha=0.11,
+                    alpha=0.11 if nearest_ga.status == "OPEN" else 0.06,
                     zorder=1,
                 )
             )
+        gap_lbl_prefix = "未补缺口" if nearest_ga.status == "OPEN" else "缺口(测)"
         level_items.append(
             PriceLevelItem(
                 price=nearest_ga.price,
-                label=f"未补缺口 {nearest_ga.price:.2f}",
+                label=f"{gap_lbl_prefix} {nearest_ga.price:.2f}",
                 layer="LAYER_1A",
                 kind="1D_GAP_EDGE",
                 priority=1,
@@ -683,12 +684,38 @@ def _plot_context_panel(
             )
             origin_x_by_kind["1D_GAP_EDGE"] = int(n * 0.60)
 
+    # Preserve broken prior TR boundary on fresh SPIKE for Breakout Pullback retest visibility
+    if snapshot.ltf_market_cycle == "SPIKE_BULL" and snapshot.prior_tr_high is not None:
+        if y_vis_min - y_pad <= snapshot.prior_tr_high <= y_vis_max + y_pad:
+            level_items.append(
+                PriceLevelItem(
+                    price=snapshot.prior_tr_high,
+                    label=f"原区间上沿 {snapshot.prior_tr_high:.2f}",
+                    layer="LAYER_1B",
+                    kind="1D_TR_HIGH",
+                    priority=1,
+                )
+            )
+            origin_x_by_kind["1D_TR_HIGH"] = _to_local_x(snapshot.prior_tr_start_idx, int(n * 0.45))
+    elif snapshot.ltf_market_cycle == "SPIKE_BEAR" and snapshot.prior_tr_low is not None:
+        if y_vis_min - y_pad <= snapshot.prior_tr_low <= y_vis_max + y_pad:
+            level_items.append(
+                PriceLevelItem(
+                    price=snapshot.prior_tr_low,
+                    label=f"原区间下沿 {snapshot.prior_tr_low:.2f}",
+                    layer="LAYER_1B",
+                    kind="1D_TR_LOW",
+                    priority=1,
+                )
+            )
+            origin_x_by_kind["1D_TR_LOW"] = _to_local_x(snapshot.prior_tr_start_idx, int(n * 0.45))
+
     # Major structural support / resistance strictly projected rightward from causal swing bar_idx
     if snapshot.major_hl_price is not None and (y_vis_min - y_pad <= snapshot.major_hl_price <= y_vis_max + y_pad):
         level_items.append(
             PriceLevelItem(
                 price=snapshot.major_hl_price,
-                label=f"主要支撑 {snapshot.major_hl_price:.2f}",
+                label=f"MHL主支撑 {snapshot.major_hl_price:.2f}",
                 layer="LAYER_1B",
                 kind="1D_MAJOR_HL",
                 priority=1,
@@ -699,7 +726,7 @@ def _plot_context_panel(
         level_items.append(
             PriceLevelItem(
                 price=snapshot.major_lh_price,
-                label=f"主要压力 {snapshot.major_lh_price:.2f}",
+                label=f"MLH主压力 {snapshot.major_lh_price:.2f}",
                 layer="LAYER_1B",
                 kind="1D_MAJOR_LH",
                 priority=1,
@@ -739,7 +766,7 @@ def _plot_context_panel(
                 origin_x_by_kind[ex_kind] = int(n * x_frac)
                 style_by_kind[ex_kind] = (col, ls, 0.95, "#FFFFFF")
 
-    # Semantic deduplication (merges co-located levels e.g. 主要压力 430.50 + 区间上沿)
+    # Semantic deduplication (merges co-located levels e.g. MLH主压力 430.50 + 区间上沿)
     merged_levels = merge_same_price_levels(
         level_items,
         atr=atr_ref,
@@ -771,7 +798,7 @@ def _plot_context_panel(
     y_lo_f, y_hi_f = _set_clean_ylim(ax, ltf, ema, extra_ys=extra_ys)
     min_gap = max((y_hi_f - y_lo_f) * 0.058, 1e-6)
     x_ray_end = n + 0.5
-    x_right = n + 14.5
+    x_right = n + 15.5
 
     for orig_y, adj_y, meta in _spread_y_positions(ray_levels, min_gap=min_gap):
         _draw_ray_with_label(
@@ -794,8 +821,11 @@ def _plot_context_panel(
     _draw_current_price_tag(ax, ltf, n, x_right)
     _apply_time_xaxis(ax, ltf, snapshot.ltf_timeframe)
 
-    # Concise left->right pivot-based story summary in subtitle (no bulky pastel banner!)
-    seg_story = " → ".join(s.label_zh for s in snapshot.segments[-3:]) if snapshot.segments else _cycle_cn(snapshot.ltf_market_cycle)
+    # Concise left->right pivot-based story summary (suppress contradictory segment tail if inconsistent)
+    if snapshot.segments and snapshot.cycle_segment_consistent:
+        seg_story = " → ".join(s.label_zh for s in snapshot.segments[-3:])
+    else:
+        seg_story = _cycle_cn(snapshot.ltf_market_cycle)
     last_close = float(ltf["close"].iloc[-1])
     last_ema = float(ema[-1])
     flags: list[str] = []
@@ -1523,7 +1553,7 @@ def render_invalidation_chart(
     _draw_candlesticks(ax, sub)
     ax.plot(np.arange(m), sub_ema, color=EMA_COLOR, linewidth=1.4, alpha=0.90, zorder=4)
 
-    swing_tag = "主要支撑" if direction.upper() == "LONG" else "主要压力"
+    swing_tag = "MHL主支撑" if direction.upper() == "LONG" else "MLH主压力"
     x_ray_end = m + 0.4
     x_right = m + 11.5
     y_lo_f, y_hi_f = _set_clean_ylim(

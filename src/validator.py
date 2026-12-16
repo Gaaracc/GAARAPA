@@ -490,6 +490,10 @@ class AlBrooksHardValidator:
             has_extreme_origin_mtr = False
             if "BPA-ENT-004" in setup.matched_rule_ids:
                 for cand in snapshot.candidate_patterns:
+                    if cand.direction_hint not in ("BULLISH", "BEARISH"):
+                        continue
+                    if cand.lifecycle_status == "CANDIDATE":
+                        continue
                     cand_dir = "LONG" if cand.direction_hint == "BULLISH" else "SHORT"
                     if cand_dir != setup.direction or not cand.key_points:
                         continue
