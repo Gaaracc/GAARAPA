@@ -339,7 +339,7 @@ def test_v31_causal_pivot_segments_pattern_lifecycle_and_zero_backfill_anchors(t
     assert s1.cycle == "BROAD_BULL_CHANNEL"
     assert s2.cycle == "TRADING_RANGE"
 
-    # 2. Unified TR base with 2-touch outlier-wick guard (clamps isolated single-bar wick 437.35 -> 2-touch 430.50!)
+    # 2. Unified TR base with single-bar outlier wick clamp (clamps isolated wick 437.35 -> 2nd extreme 430.50)
     assert snap_1d.ltf_market_cycle == "TRADING_RANGE"
     assert snap_1d.tr_start_idx == s2.start_idx
     assert snap_1d.range_low == pytest.approx(float(df_1d.iloc[snap_1d.tr_start_idx :]["low"].min()), abs=1e-4)

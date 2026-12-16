@@ -383,5 +383,37 @@ def test_mark_major_swings_rejects_broken_and_higher_high_fake_mlh() -> None:
     assert mlh2 == 400.0
 
 
+def test_cycle_boundary_uncertain_on_synthetic_efficiency_band() -> None:
+    """Case-independent synthetic OHLC: efficiency inside fixed [0.27, 0.41] triggers cycle_boundary_uncertain=True
+    and stays invariant when tr_efficiency_max is perturbed by ±35% (decoupled band)."""
+    import numpy as np
+    from src.bpa_engine import EngineThresholds, compute_ema, fit_channel_window
+
+    # 60 bars with linear drift = +11.0 and oscillation amplitude = ±7.0 -> Theil-Sen drift ~8.5, efficiency ~0.34!
+    n = 60
+    xs = np.arange(n, dtype=float)
+    closes = 100.0 + (11.0 / (n - 1)) * xs + 7.0 * np.sin(2.0 * np.pi * xs / 15.0)
+    df = pd.DataFrame(
+        {
+            "open": closes - 0.3,
+            "high": closes + 1.0,
+            "low": closes - 1.0,
+            "close": closes,
+        }
+    )
+    atr = pd.Series([2.0] * n)
+    ema = compute_ema(df["close"], 20)
+
+    cf_base = fit_channel_window(df, atr, ema, window_bars=n, thresholds=EngineThresholds())
+    assert cf_base.cycle_boundary_uncertain is True
+
+    # Perturbing tr_efficiency_max by ±35% MUST NOT shift the fixed [0.27, 0.41] uncertainty band!
+    cf_lo = fit_channel_window(df, atr, ema, window_bars=n, thresholds=EngineThresholds(tr_efficiency_max=0.34 * 0.65))
+    cf_hi = fit_channel_window(df, atr, ema, window_bars=n, thresholds=EngineThresholds(tr_efficiency_max=0.34 * 1.35))
+    assert cf_lo.cycle_boundary_uncertain is True
+    assert cf_hi.cycle_boundary_uncertain is True
+
+
+
 
 

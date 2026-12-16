@@ -37,14 +37,14 @@
 
 | 编号 | 检验维度 | 评测口径与通过标准（禁止循环指标） |
 |---|---|---|
-| **G1+G2** | **覆盖率—稳定性权衡曲线（无互斥死线）** | 输出共识窗口 `±3 / ±5 / ±8` 三档的 **有效覆盖率 `(N - u) / N`** vs **非 `uncertain` 样本在 `±8` 起点偏移与 `-1/-2` 终点偏移下的剩余翻转率 `f / c`** 权衡曲线，由人工选定工作点（要求工作点覆盖率 `>= 70%` 且剩余翻转案例逐张可解释）。 |
-| **G3** | **解耦阈值扰动（`±35%`）下的决策稳定性** | 不确定带固定为绝对带宽（`efficiency ∈ [0.27, 0.41]`），**不随 `tr_efficiency_max` 扰动漂移**。对 `EngineThresholds` 各决策阈值做 **`±35%`** 扰动，输出 `BPA-NEV-003` 决策级翻转 **`k / N` + Wilson 95% 置信区间**，并**逐张列出所有翻转案例**（不以小样本单一百分比作伪硬门槛）。 |
+| **G1+G2** | **覆盖率—稳定性双权衡曲线（起点 vs 起点+终点）** | 同时输出两条曲线：（a）仅起点共识 `±3 / ±5 / ±8`；（b）起点 + 终点(`-2/-1/0`) 联合共识 `±3 / ±5 / ±8`。各档均给出 **有效覆盖率 `(N - u) / N`** vs **非 `uncertain` 样本在 `±8` 起点与 `-1/-2` 终点下的剩余翻转率 `f / c`**，由人工选定工作点（工作点覆盖率 `>= 70%` 且剩余翻转逐张可解释）。 |
+| **G3** | **解耦阈值扰动（`±35%`）下的决策稳定性（含硬门槛）** | 不确定带固定为绝对带宽（`efficiency ∈ [0.27, 0.41]`），不随 `tr_efficiency_max` 扰动漂移。对所有决策阈值做 **`±35%`** 扰动，**拆分为 `certain` 组与 `uncertain` 组分别报告** `BPA-NEV-003` 决策翻转 **`k / N` + Wilson 95% CI** 并逐张列出翻转明细；**硬通过线**：单批独立集（`N >= 20`）中 `certain` 组决策翻转率点估计 **`<= 10%`**（如 `N=20` 最多 `<= 2 / 20`）。 |
 | **G4** | **周期可接受集合命中率（联动覆盖率）** | 必须**同时报告三项**：（a）有效覆盖率 `(N - u) / N`；（b）覆盖内命中率 `hits_certain / (N - u)`（目标 `>= 85%` 且不低于 `human_self_consistency - 5%`）；（c）全量样本命中率 `hits_all / N`（防靠大量标 `UNCERTAIN` 刷高命中率）。 |
 | **G5a** | **必禁对象错误放行率（Precision / False Positive）** | **`0 / N`（零容忍）**：震荡上沿假多头双底、`CANDIDATE` 泄漏进 Pass-2 Prompt、已突破失效的假 MHL/MLH、未来函数/向左回填、重绘形态，全部必须为 `0`。 |
 | **G5b** | **必需对象检出召回率（Required-Object Recall）** | 对期望表标注的所有 `must_appear` 核心对象（关键未补缺口、有效 MHL/MLH、区间边界），代码检出比例 **`>= 80%`**（按 `detected / total_required` 报告，防止系统靠"少画/不画"蒙混 G5a）。 |
-| **G6** | **非循环分段拐点对齐检验** | 废除循环的 `ltf_market_cycle == segments[-1].cycle` 指标；改为比较 **代码分段边界 vs 人工标注的 `human_turning_points`**，允许误差 `±6` 根 K 线，记录对齐比例 `aligned / total_turning_points`（目标 `>= 80%`）并逐张输出偏差根数。 |
+| **G6** | **非循环分段拐点对齐检验** | 废除循环的 `ltf_market_cycle == segments[-1].cycle` 指标；改为比较 **代码分段边界 vs 人工标注的 `human_turning_points`**，初版容差严格限定为 **`±4` 根 K 线**，记录对齐比例 `aligned / total_turning_points`（目标 `>= 80%`）并逐张输出偏差根数。 |
 | **G7** | **严格零未来函数与因果前缀一致** | `detect_causal_swings`、`compute_atr`、`mark_major_swings` 在全部独立样本上执行前缀一致性测试：**`100%`（`N / N`）通过**。 |
-| **G8** | **参数消融、冗余清理与保守模式代价审计** | （a）每个核心参数须有独立触发或消融贡献（`tr_overlap_min` vs `tr_pullback_min` 若消融均为 `0 / N` 则精简）；（b）统计 `ValidationResult.rejected_by_cycle_uncertain_rr` 日志计数，明确量化 `cycle_uncertain=True` 强制 `2.0R` 拦掉顺势单的真实代价。 |
+| **G8** | **参数消融、冗余清理与保守模式代价审计** | （a）对 TR 判定（`tr_overlap_min` vs `tr_pullback_min`）与紧通道 4 条件（`tight_ema_side_min`、`tight_ema_touch_max`、`tight_wrong_ema_streak_max`、`tight_overlap_max`）逐项消融，无独立贡献的冗余阈值直接精简；（b）统计 `ValidationResult.rejected_by_cycle_uncertain_rr` 日志计数，量化 `cycle_uncertain=True` 强制 `2.0R` 拦掉顺势单的真实代价。 |
 
 ---
 

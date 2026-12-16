@@ -60,7 +60,7 @@ class EngineThresholds:
     tight_ema_touch_max: float = 0.32
     tight_wrong_ema_streak_max: int = 4
     tight_overlap_max: float = 0.62
-    # 2-touch TR boundary outlier-wick guard (single bar spike > 0.35 ATR beyond 2nd extreme uses 2-touch cluster)
+    # Single-bar outlier wick clamp: if extreme high/low pokes > 0.35 ATR beyond 2nd extreme, clamp to 2nd extreme
     tr_wick_outlier_atr: float = 0.35
 
 
@@ -2778,9 +2778,9 @@ def analyze_bpa_structure(
     raw_lows = np.sort(range_slice["low"].to_numpy(dtype=float))
     range_high = float(raw_highs[-1])
     range_low = float(raw_lows[0])
-    # 2-touch outlier-wick guard for confirmed TR boundaries:
+    # Single-bar outlier wick clamp for confirmed TR boundaries:
     # if a single bar's extreme wick pokes > tr_wick_outlier_atr * ATR beyond the 2nd extreme,
-    # anchor the TR envelope on the 2-touch cluster so one freak shadow cannot distort range_pos.
+    # clamp to the 2nd extreme (note: NOT an independent 2-touch cluster, simply outlier-wick trimming).
     if use_causal_tr_range and len(raw_highs) >= 2:
         sl_atr_vals = atr_ltf.iloc[tr_start_idx:].to_numpy(dtype=float) if tr_start_idx is not None else atr_ltf.to_numpy(dtype=float)
         fin_sl_atr = sl_atr_vals[np.isfinite(sl_atr_vals) & (sl_atr_vals > 0.0)]
