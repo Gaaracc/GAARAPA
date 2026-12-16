@@ -52,8 +52,6 @@ class EngineThresholds:
     db_dev_bounce_ratio: float = 0.42
     db_confirm_atr: float = 0.15
     tr_full_swing_ratio: float = 0.70
-    live_meso_atr: float = 1.20
-    live_macro_atr: float = 2.00
 
 
 DEFAULT_THRESHOLDS = EngineThresholds()
@@ -310,10 +308,10 @@ def fit_channel_window(
     ]
     avg_overlap = float(np.mean(overlaps)) if overlaps else 0.0
 
-    # Directional efficiency: 1.0 = straight line, 0.0 = pure chop
-    net_move = abs(closes[-1] - closes[0])
+    # Directional efficiency using robust Theil-Sen net drift (immune to single-bar closes[0] boundary jitter)
     total_range = max(float(highs.max() - lows.min()), 1e-9)
-    efficiency = net_move / total_range
+    net_move_robust = abs(slope) * float(max(w - 1, 1))
+    efficiency = float(min(1.0, net_move_robust / total_range))
 
     # Close-based counter-trend excursion (prevents single freak wick from faking deep pullback)
     close_span = max(float(closes.max() - closes.min()), 1e-9)
@@ -674,46 +672,9 @@ def _detect_swing_patterns(
     eff_range_lo = float(range_low) if range_low is not None else float(df["low"].iloc[-min(80, n) :].min())
     tr_height = max(eff_range_hi - eff_range_lo, 1e-9)
 
-    # Include an unconfirmed live leg endpoint with scale-aligned threshold;
-    # P0 invariant: any pattern ending on LIVE_* is strictly capped at CANDIDATE.
-    live_swings = list(swings)
-    last_s = swings[-1]
-    live_thresh = (thresholds.live_meso_atr if scale == "MESO" else thresholds.live_macro_atr) * atr_val
-    if n - 1 - last_s.bar_idx >= 3:
-        tail = df.iloc[last_s.bar_idx + 1 :]
-        if last_s.kind == "HIGH":
-            min_pos = int(np.argmin(tail["low"].to_numpy(dtype=float)))
-            live_idx = last_s.bar_idx + 1 + min_pos
-            live_price = float(df["low"].iloc[live_idx])
-            if last_s.price - live_price >= live_thresh:
-                live_swings.append(
-                    SwingPoint(
-                        bar_idx=live_idx,
-                        confirm_idx=n - 1,
-                        kind="LOW",
-                        price=live_price,
-                        scale=scale,
-                        label="LIVE_L",
-                    )
-                )
-        else:
-            max_pos = int(np.argmax(tail["high"].to_numpy(dtype=float)))
-            live_idx = last_s.bar_idx + 1 + max_pos
-            live_price = float(df["high"].iloc[live_idx])
-            if live_price - last_s.price >= live_thresh:
-                live_swings.append(
-                    SwingPoint(
-                        bar_idx=live_idx,
-                        confirm_idx=n - 1,
-                        kind="HIGH",
-                        price=live_price,
-                        scale=scale,
-                        label="LIVE_H",
-                    )
-                )
-
-    highs = [s for s in live_swings if s.kind == "HIGH"]
-    lows = [s for s in live_swings if s.kind == "LOW"]
+    # Use strictly confirmed causal ZigZag swings only (LIVE repainting virtual swings retired)
+    highs = [s for s in swings if s.kind == "HIGH"]
+    lows = [s for s in swings if s.kind == "LOW"]
     min_leg_atr = (
         thresholds.db_leg_min_atr_1d
         if (timeframe.upper() in ("1D", "1W") or scale == "MACRO")
@@ -2559,6 +2520,7 @@ def analyze_bpa_structure(
     # P2: Long-history warmup for ATR, EMA, and ZigZag so window-edge startup artifacts don't drift
     warmup_bars = min(len(df_ltf), max(context_bars * 2, 300))
     ltf_warm = df_ltf.iloc[-warmup_bars:].copy().reset_index(drop=False)
+    atr_warmup = len(ltf_warm) < 20
     warm_shift = max(0, len(ltf_warm) - context_bars)
     ltf = ltf_warm.iloc[warm_shift:].copy().reset_index(drop=True)
     htf = df_htf.iloc[-120:].copy().reset_index(drop=False)
@@ -2611,7 +2573,7 @@ def analyze_bpa_structure(
     htf_ch = fit_channel_window(htf, atr_htf, ema_htf, window_bars=min(60, len(htf)), thresholds=thresholds)
 
     # V3.1 P2: Segment FIRST at real structural turning points, then refit active_ch from segments[-1]
-    # so ltf_market_cycle and segments[-1].cycle share ONE single source of truth!
+    # and run -3 / 0 / +3 three-fit stability consensus (instability -> explicit cycle_uncertain=True!).
     segments = segment_market_structure(
         ltf,
         atr_ltf,
@@ -2624,6 +2586,7 @@ def analyze_bpa_structure(
     prior_tr_start_idx: Optional[int] = None
     prior_tr_high: Optional[float] = None
     prior_tr_low: Optional[float] = None
+    cycle_uncertain = False
 
     if segments and (segments[-1].end_idx - segments[-1].start_idx + 1) >= 20:
         last_seg = segments[-1]
@@ -2647,6 +2610,13 @@ def analyze_bpa_structure(
                     prior_tr_low = float(pre_tr_df["low"].min())
         else:
             active_ch = ch_seg
+            # -3 / 0 / +3 start-shift consensus: if boundary shift flips regime, mark cycle_uncertain=True
+            w_lo = max(14, seg_len - 3)
+            w_hi = min(len(ltf), seg_len + 3)
+            c_lo = fit_channel_window(ltf, atr_ltf, ema_ltf, window_bars=w_lo, thresholds=thresholds).classification
+            c_hi = fit_channel_window(ltf, atr_ltf, ema_ltf, window_bars=w_hi, thresholds=thresholds).classification
+            if len({c_lo, ch_seg.classification, c_hi}) > 1:
+                cycle_uncertain = True
     else:
         if ch_short.classification in ("SPIKE_BULL", "SPIKE_BEAR", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL"):
             active_ch = ch_short
@@ -2677,9 +2647,10 @@ def analyze_bpa_structure(
         tr_start_idx = max(0, len(ltf) - min(65, len(ltf)))
 
     # P2 Risk-control guard for BPA-NEV-003 (range_pos):
-    # ONLY adopt tr_start_idx boundary when unified cycle is TR AND both sides have >= 2 touches AND >= 15 bars!
+    # ONLY adopt tr_start_idx boundary when unified cycle is certain TR AND both sides have >= 2 touches AND >= 15 bars!
     use_causal_tr_range = (
-        active_ch.classification == "TRADING_RANGE"
+        not cycle_uncertain
+        and active_ch.classification == "TRADING_RANGE"
         and active_ch.upper_touches >= 2
         and active_ch.lower_touches >= 2
         and tr_start_idx is not None
@@ -2703,39 +2674,40 @@ def analyze_bpa_structure(
     # Trendline break detection + bars elapsed (CODE-21-01)
     has_tlb, tlb_bars_since = compute_tlb_bars_since(ltf, ema_ltf, ch_long, atr_val)
 
-    # Aggregate candidate geometric patterns across all scales (with full TR background context!)
+    # Aggregate candidate geometric patterns across all scales (skip ATR-gated swing patterns during atr_warmup)
     candidates: list[CandidatePattern] = []
     bo_candidates, measured_moves = _detect_breakout_candidates(ltf, atr_ltf, range_low, range_high)
     candidates.extend(bo_candidates)
-    candidates.extend(
-        _detect_swing_patterns(
-            ltf,
-            meso_swings,
-            atr_val,
-            ema_ltf,
-            scale="MESO",
-            cycle=active_ch.classification,
-            range_high=range_high,
-            range_low=range_low,
-            timeframe=ltf_timeframe,
-            thresholds=thresholds,
+    if not atr_warmup:
+        candidates.extend(
+            _detect_swing_patterns(
+                ltf,
+                meso_swings,
+                atr_val,
+                ema_ltf,
+                scale="MESO",
+                cycle=active_ch.classification,
+                range_high=range_high,
+                range_low=range_low,
+                timeframe=ltf_timeframe,
+                thresholds=thresholds,
+            )
         )
-    )
-    candidates.extend(
-        _detect_swing_patterns(
-            ltf,
-            macro_swings,
-            atr_val,
-            ema_ltf,
-            scale="MACRO",
-            cycle=active_ch.classification,
-            range_high=range_high,
-            range_low=range_low,
-            timeframe=ltf_timeframe,
-            thresholds=thresholds,
+        candidates.extend(
+            _detect_swing_patterns(
+                ltf,
+                macro_swings,
+                atr_val,
+                ema_ltf,
+                scale="MACRO",
+                cycle=active_ch.classification,
+                range_high=range_high,
+                range_low=range_low,
+                timeframe=ltf_timeframe,
+                thresholds=thresholds,
+            )
         )
-    )
-    candidates.extend(_detect_failed_tr_breakout(ltf, active_ch, atr_val, range_low, range_high))
+        candidates.extend(_detect_failed_tr_breakout(ltf, active_ch, atr_val, range_low, range_high))
 
     # Deduplicate same pattern_type preferring CONFIRMED > DEVELOPING > CANDIDATE, then wider scale
     _life_rank = {"CONFIRMED": 3, "DEVELOPING": 2, "CANDIDATE": 1}
@@ -2973,6 +2945,8 @@ def analyze_bpa_structure(
         prior_tr_low=prior_tr_low,
         prior_tr_start_idx=prior_tr_start_idx,
         cycle_segment_consistent=cycle_segment_consistent,
+        cycle_uncertain=cycle_uncertain,
+        atr_warmup=atr_warmup,
         buying_pressure_score=buy_score,
         selling_pressure_score=sell_score,
         tlb_bars_since=tlb_bars_since,

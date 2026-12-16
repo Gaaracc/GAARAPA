@@ -247,3 +247,93 @@ def test_spike_breakout_from_tr_preserves_prior_tr_bounds() -> None:
     assert 98.0 <= snap.prior_tr_low <= 102.5
 
 
+def test_tr_full_swing_ratio_triggers_independently_when_neck_below_range_high() -> None:
+    """Verify tr_full_swing_ratio (>=70% of TR height) independently downgrades DB even when neck << range_high."""
+    import numpy as np
+    from datetime import datetime, timedelta, timezone
+    from src.bpa_engine import EngineThresholds
+
+    waypoints = [
+        (0, 380.0), (12, 458.0), (26, 352.0), (40, 448.0), (58, 348.0),
+        (72, 430.0), (84, 349.0), (94, 405.0), (99, 412.0),
+    ]
+    xs = np.arange(100)
+    base = np.interp(xs, [w[0] for w in waypoints], [w[1] for w in waypoints])
+    cur_dt = datetime(2026, 5, 1, 20, 0, tzinfo=timezone.utc)
+    rows = []
+    for i in range(100):
+        c = float(base[i])
+        o = float(base[i - 1]) if i > 0 else c
+        h = max(o, c) + 2.2
+        l = min(o, c) - 2.2
+        if i == 12:
+            h = 460.0
+        elif i == 58:
+            l = 345.0
+        elif i == 72:
+            h = 432.0
+        elif i == 84:
+            l = 348.0
+        rows.append({"bar_close_utc": cur_dt, "open": o, "high": h, "low": l, "close": c, "volume": 1000})
+        cur_dt += timedelta(days=1)
+
+    df = pd.DataFrame(rows)
+    df_htf = df.iloc[::5].reset_index(drop=True)
+    snap_default = analyze_bpa_structure(df_htf, df, "FULL_SWING", htf_timeframe="1W", ltf_timeframe="1D")
+    dbs_default = [p for p in snap_default.candidate_patterns if p.pattern_type == "DOUBLE_BOTTOM"]
+    assert dbs_default, "Expected DOUBLE_BOTTOM on synthetic full-swing TR chart"
+    # Neck (432) is far below range_high (460), yet leg/tr >= 0.70 downgrades it to NEUTRAL CANDIDATE!
+    assert dbs_default[0].direction_hint == "NEUTRAL"
+    assert dbs_default[0].lifecycle_status == "CANDIDATE"
+
+    # Raising tr_full_swing_ratio to 0.99 proves that branch (not neck>=range_high) drove the downgrade!
+    snap_relaxed = analyze_bpa_structure(
+        df_htf, df, "FULL_SWING", htf_timeframe="1W", ltf_timeframe="1D",
+        thresholds=EngineThresholds(tr_full_swing_ratio=0.99),
+    )
+    dbs_relaxed = [p for p in snap_relaxed.candidate_patterns if p.pattern_type == "DOUBLE_BOTTOM"]
+    assert dbs_relaxed and dbs_relaxed[0].direction_hint == "BULLISH"
+
+
+def test_atr_warmup_true_on_short_history_suppresses_swing_patterns() -> None:
+    """History < 20 bars sets atr_warmup=True and suppresses ATR-thresholded geometric swing patterns."""
+    from datetime import datetime, timedelta, timezone
+
+    cur_dt = datetime(2026, 6, 1, 20, 0, tzinfo=timezone.utc)
+    rows = [
+        {
+            "bar_close_utc": cur_dt + timedelta(days=i),
+            "open": 100.0 + i,
+            "high": 102.0 + i,
+            "low": 99.0 + i,
+            "close": 101.0 + i,
+            "volume": 1000,
+        }
+        for i in range(12)
+    ]
+    df12 = pd.DataFrame(rows)
+    snap = analyze_bpa_structure(df12.iloc[:6], df12, "IPO12", htf_timeframe="1W", ltf_timeframe="1D")
+    assert snap.atr_warmup is True
+    assert snap.to_compact_prompt_dict()["flags"]["atr_warmup"] is True
+    assert all(p.pattern_type not in ("DOUBLE_BOTTOM", "DOUBLE_TOP", "WEDGE_BOTTOM", "WEDGE_TOP") for p in snap.candidate_patterns)
+
+
+def test_cycle_uncertain_flagged_on_boundary_flip_and_no_live_swings() -> None:
+    """Unstable -3/0/+3 boundary fit sets cycle_uncertain=True & exposes UNCERTAIN to AI; zero LIVE_* swings exist."""
+    cases = {meta.case_id: (meta, htf, ltf) for meta, htf, ltf in generate_poc1_golden_cases()}
+    # case_03 flips TIGHT_BEAR <-> BROAD_BEAR across -3/0/+3 boundary shift -> MUST be flagged cycle_uncertain=True!
+    _, h3, l3 = cases["case_03_wide_hl_double_bottom"]
+    s3 = analyze_bpa_structure(h3, l3, "TEST3")
+    assert s3.cycle_uncertain is True
+    prompt_d = s3.to_compact_prompt_dict()
+    assert prompt_d["ltf_market_cycle"] == "UNCERTAIN"
+    assert prompt_d["flags"]["cycle_uncertain"] is True
+
+    # Verify zero LIVE_* virtual swings exist across all 10 golden cases
+    for cid, (_, h, l) in cases.items():
+        snap = analyze_bpa_structure(h, l, cid)
+        for sw in snap.meso_swings + snap.macro_swings:
+            assert not sw.label.startswith("LIVE")
+
+
+

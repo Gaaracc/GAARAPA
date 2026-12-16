@@ -608,7 +608,7 @@ def _plot_context_panel(
         )
         origin_x_by_kind["1D_TR_HIGH"] = tr_start
         origin_x_by_kind["1D_TR_LOW"] = tr_start
-    else:
+    elif not snapshot.cycle_uncertain:
         drew_real = _draw_structural_lines(ax, snapshot.structural_lines, start_shift=snap_offset, n=n)
         if not drew_real:
             ch = snapshot.active_channel
@@ -821,8 +821,10 @@ def _plot_context_panel(
     _draw_current_price_tag(ax, ltf, n, x_right)
     _apply_time_xaxis(ax, ltf, snapshot.ltf_timeframe)
 
-    # Concise left->right pivot-based story summary (suppress contradictory segment tail if inconsistent)
-    if snapshot.segments and snapshot.cycle_segment_consistent:
+    # Concise left->right pivot-based story summary (show 结构未定 if -3/0/+3 fit is unstable)
+    if snapshot.cycle_uncertain:
+        seg_story = "结构未定"
+    elif snapshot.segments and snapshot.cycle_segment_consistent:
         seg_story = " → ".join(s.label_zh for s in snapshot.segments[-3:])
     else:
         seg_story = _cycle_cn(snapshot.ltf_market_cycle)

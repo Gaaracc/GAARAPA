@@ -301,6 +301,8 @@ class BPAStructureSnapshot(BaseModel):
     prior_tr_low: Optional[float] = None
     prior_tr_start_idx: Optional[int] = None
     cycle_segment_consistent: bool = True
+    cycle_uncertain: bool = False
+    atr_warmup: bool = False
     segments: list[MarketSegment] = Field(default_factory=list)
     structural_lines: list[StructuralLine] = Field(default_factory=list)
     climax_bars: list[int] = Field(default_factory=list)
@@ -346,7 +348,8 @@ class BPAStructureSnapshot(BaseModel):
             "ema20_ltf": round(self.ema20_ltf, 6),
             "ema20_htf": round(self.ema20_htf, 6),
             "htf_market_cycle": self.htf_market_cycle,
-            "ltf_market_cycle": self.ltf_market_cycle,
+            "ltf_market_cycle": "UNCERTAIN" if self.cycle_uncertain else self.ltf_market_cycle,
+            "ltf_market_cycle_raw": self.ltf_market_cycle,
             "always_in": self.always_in,
             "flags": {
                 "is_barbwire": self.is_barbwire,
@@ -360,6 +363,8 @@ class BPAStructureSnapshot(BaseModel):
                 "has_continuous_open_gaps": self.has_continuous_open_gaps,
                 "gap_classification": self.gap_classification,
                 "channel_type_uncertain": self.active_channel.channel_type_uncertain,
+                "cycle_uncertain": self.cycle_uncertain,
+                "atr_warmup": self.atr_warmup,
             },
             "active_flags": self.active_flags,
             "trend_and_pullback": {
