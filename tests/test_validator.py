@@ -221,7 +221,11 @@ def test_validator_bpa_nev_003_hysteresis_and_cycle_uncertain_conservative_guard
     assert val.validate(setup_15r, snap_cert_edge).passed
     res_unc_rr = val.validate(setup_15r, snap_unc_edge)
     assert not res_unc_rr.passed
-    assert any(i.rule_id == "BPA-EXT-002" for i in res_unc_rr.issues)
+    assert res_unc_rr.rejected_by_cycle_uncertain_rr is True
+    assert any(
+        i.rule_id == "BPA-EXT-002" and "[cycle_uncertain_rr_upgrade]" in i.expected
+        for i in res_unc_rr.issues
+    )
 
     # Mid-range position (0.48) + 2.50R setup: blocked by BPA-NEV-003 when cycle_uncertain=True
     snap_unc_mid = snap_h2.model_copy(update={"cycle_uncertain": True, "range_position_pct": 0.48})

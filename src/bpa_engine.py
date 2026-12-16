@@ -52,6 +52,16 @@ class EngineThresholds:
     db_dev_bounce_ratio: float = 0.42
     db_confirm_atr: float = 0.15
     tr_full_swing_ratio: float = 0.70
+    # Decoupled fixed absolute uncertainty band around canonical tr_efficiency_max (does NOT drift when tr_efficiency_max is perturbed!)
+    tr_efficiency_uncertain_center: float = 0.34
+    tr_efficiency_uncertain_halfwidth: float = 0.07
+    # Tight vs Broad Channel Brooks criteria (overlap + EMA20 touch & wrong-side close streak)
+    tight_ema_side_min: float = 0.78
+    tight_ema_touch_max: float = 0.32
+    tight_wrong_ema_streak_max: int = 4
+    tight_overlap_max: float = 0.62
+    # 2-touch TR boundary outlier-wick guard (single bar spike > 0.35 ATR beyond 2nd extreme uses 2-touch cluster)
+    tr_wick_outlier_atr: float = 0.35
 
 
 DEFAULT_THRESHOLDS = EngineThresholds()
@@ -353,7 +363,25 @@ def fit_channel_window(
         max_pb_c = float(np.max(closes - running_trough_c))
     pullback_depth = float(min(1.0, max_pb_c / close_span))
 
-    ema_side_ratio = float(np.mean(closes > sub_ema.to_numpy(dtype=float)))
+    ema_arr = sub_ema.to_numpy(dtype=float)
+    ema_side_ratio = float(np.mean(closes > ema_arr))
+    bull_ema_touch_ratio = float(np.mean(lows <= ema_arr))
+    bear_ema_touch_ratio = float(np.mean(highs >= ema_arr))
+
+    def _max_true_streak(flags: np.ndarray) -> int:
+        best = 0
+        cur = 0
+        for f in flags:
+            if f:
+                cur += 1
+                if cur > best:
+                    best = cur
+            else:
+                cur = 0
+        return best
+
+    bull_wrong_streak = _max_true_streak(closes <= ema_arr)
+    bear_wrong_streak = _max_true_streak(closes >= ema_arr)
 
     # Check recent 4-bar breakout spike energy
     recent_k = min(4, w)
@@ -395,7 +423,7 @@ def fit_channel_window(
         and (pullback_depth >= thresholds.tr_pullback_min or avg_overlap >= thresholds.tr_overlap_min)
     )
 
-    # Classify Al Brooks Market Cycle (strictly monotonic Tight vs Broad + CODE-12-01 gray-zone safety)
+    # Classify Al Brooks Market Cycle (strictly monotonic Tight vs Broad + overlap/EMA20-touch discipline)
     channel_type_uncertain = False
     if is_bull_spike:
         cycle: MarketCycle = "SPIKE_BULL"
@@ -407,33 +435,51 @@ def fit_channel_window(
         is_tight_bull = (
             norm_slope >= 0.07
             and pullback_depth <= 0.42
-            and ema_side_ratio >= 0.72
+            and ema_side_ratio >= thresholds.tight_ema_side_min
+            and bull_ema_touch_ratio <= thresholds.tight_ema_touch_max
+            and bull_wrong_streak <= thresholds.tight_wrong_ema_streak_max
+            and not (avg_overlap > thresholds.tight_overlap_max and bull_ema_touch_ratio > 0.15)
             and width_in_atr <= 5.2
         )
         if is_tight_bull:
-            strict_bull = norm_slope >= 0.09 and pullback_depth <= 0.36 and width_in_atr <= 4.5
+            strict_bull = (
+                norm_slope >= 0.09
+                and pullback_depth <= 0.36
+                and width_in_atr <= 4.5
+                and bull_ema_touch_ratio <= 0.24
+                and bull_wrong_streak <= 2
+            )
             channel_type_uncertain = not strict_bull
             cycle = "TIGHT_BULL_CHANNEL"
         else:
             cycle = "BROAD_BULL_CHANNEL"
     else:
+        bear_ema_side_ratio = 1.0 - ema_side_ratio
         is_tight_bear = (
             norm_slope <= -0.07
             and pullback_depth <= 0.42
-            and ema_side_ratio <= 0.28
+            and bear_ema_side_ratio >= thresholds.tight_ema_side_min
+            and bear_ema_touch_ratio <= thresholds.tight_ema_touch_max
+            and bear_wrong_streak <= thresholds.tight_wrong_ema_streak_max
+            and not (avg_overlap > thresholds.tight_overlap_max and bear_ema_touch_ratio > 0.15)
             and width_in_atr <= 5.2
         )
         if is_tight_bear:
-            strict_bear = norm_slope <= -0.09 and pullback_depth <= 0.36 and width_in_atr <= 4.5
+            strict_bear = (
+                norm_slope <= -0.09
+                and pullback_depth <= 0.36
+                and width_in_atr <= 4.5
+                and bear_ema_touch_ratio <= 0.24
+                and bear_wrong_streak <= 2
+            )
             channel_type_uncertain = not strict_bear
             cycle = "TIGHT_BEAR_CHANNEL"
         else:
             cycle = "BROAD_BEAR_CHANNEL"
 
-    # Threshold-distance uncertainty: when two-sided boundary tests exist and efficiency sits
-    # within ±20% of tr_efficiency_max (boundary zone between TR and Broad Channel), mark uncertain.
-    eff_lo_band = 0.80 * thresholds.tr_efficiency_max
-    eff_hi_band = 1.20 * thresholds.tr_efficiency_max
+    # Fixed absolute threshold-distance uncertainty band (decoupled from tr_efficiency_max perturbation!)
+    eff_lo_band = thresholds.tr_efficiency_uncertain_center - thresholds.tr_efficiency_uncertain_halfwidth
+    eff_hi_band = thresholds.tr_efficiency_uncertain_center + thresholds.tr_efficiency_uncertain_halfwidth
     cycle_boundary_uncertain = (
         cycle not in ("SPIKE_BULL", "SPIKE_BEAR")
         and has_two_sided_tests
@@ -1244,11 +1290,20 @@ def mark_major_swings(
     swings: list[SwingPoint],
     atr: pd.Series,
 ) -> tuple[Optional[float], Optional[float]]:
-    """CODE-14-01 & CODE-46-01: Strictly causal Major Higher Low (MHL) / Major Lower High (MLH).
+    """CODE-14-01 & CODE-46-01: Strictly causal, active Major Higher Low (MHL) / Major Lower High (MLH).
 
-    A swing LOW upgrades to Major HL only after a subsequent close breaks above the preceding
-    swing HIGH by >= 0.5 * ATR. Symmetric for Major LH.
+    An active MHL (swing LOW) must satisfy ALL THREE Al Brooks conditions:
+    1. Subsequent close breaks above the preceding swing HIGH by >= 0.5 * ATR.
+    2. Genuine Higher Low (or equal-low DB HL): if a prior swing LOW exists, curr_s.price >= prior_low - 0.25 * ATR.
+    3. Still ACTIVE (unbroken): NO subsequent close after curr_s closed decisively below curr_s.price (-0.10 * ATR).
+
+    Symmetric for an active MLH (swing HIGH):
+    1. Subsequent close breaks below the preceding swing LOW by >= 0.5 * ATR.
+    2. Genuine Lower High (or equal-high DT LH): if a prior swing HIGH exists, curr_s.price <= prior_high + 0.25 * ATR.
+    3. Still ACTIVE (unbroken): NO subsequent close after curr_s closed decisively above curr_s.price (+0.10 * ATR).
     """
+    for s in swings:
+        s.is_major = False
     if len(swings) < 2:
         return None, None
 
@@ -1258,24 +1313,37 @@ def mark_major_swings(
 
     major_hl: Optional[float] = None
     major_lh: Optional[float] = None
+    prior_lows: list[SwingPoint] = []
+    prior_highs: list[SwingPoint] = []
 
-    for idx in range(1, len(swings)):
-        prev_s = swings[idx - 1]
-        curr_s = swings[idx]
-        if curr_s.kind == "LOW" and prev_s.kind == "HIGH":
+    for idx, curr_s in enumerate(swings):
+        if idx >= 1:
+            prev_s = swings[idx - 1]
             post_start = min(curr_s.bar_idx + 1, n - 1)
-            if post_start < n:
-                ref_atr = max(float(atrs[min(curr_s.confirm_idx, n - 1)]), 1e-9)
-                if float(np.max(closes[post_start:])) >= prev_s.price + 0.5 * ref_atr:
+            ref_atr_raw = float(atrs[min(curr_s.confirm_idx, n - 1)])
+            ref_atr = ref_atr_raw if (math.isfinite(ref_atr_raw) and ref_atr_raw > 0.0) else 1e-9
+
+            if curr_s.kind == "LOW" and prev_s.kind == "HIGH" and post_start < n:
+                post_closes = closes[post_start:]
+                broke_prev_high = float(np.max(post_closes)) >= prev_s.price + 0.5 * ref_atr
+                still_active = float(np.min(post_closes)) >= curr_s.price - 0.10 * ref_atr
+                is_genuine_hl = (not prior_lows) or (curr_s.price >= prior_lows[-1].price - 0.25 * ref_atr)
+                if broke_prev_high and still_active and is_genuine_hl:
                     curr_s.is_major = True
                     major_hl = curr_s.price
-        elif curr_s.kind == "HIGH" and prev_s.kind == "LOW":
-            post_start = min(curr_s.bar_idx + 1, n - 1)
-            if post_start < n:
-                ref_atr = max(float(atrs[min(curr_s.confirm_idx, n - 1)]), 1e-9)
-                if float(np.min(closes[post_start:])) <= prev_s.price - 0.5 * ref_atr:
+            elif curr_s.kind == "HIGH" and prev_s.kind == "LOW" and post_start < n:
+                post_closes = closes[post_start:]
+                broke_prev_low = float(np.min(post_closes)) <= prev_s.price - 0.5 * ref_atr
+                still_active = float(np.max(post_closes)) <= curr_s.price + 0.10 * ref_atr
+                is_genuine_lh = (not prior_highs) or (curr_s.price <= prior_highs[-1].price + 0.25 * ref_atr)
+                if broke_prev_low and still_active and is_genuine_lh:
                     curr_s.is_major = True
                     major_lh = curr_s.price
+
+        if curr_s.kind == "LOW":
+            prior_lows.append(curr_s)
+        else:
+            prior_highs.append(curr_s)
 
     return major_hl, major_lh
 
@@ -2706,8 +2774,22 @@ def analyze_bpa_structure(
         range_slice = ltf.iloc[tr_start_idx:]
     else:
         range_slice = ltf.iloc[-min(80, len(ltf)) :]
-    range_high = float(range_slice["high"].max())
-    range_low = float(range_slice["low"].min())
+    raw_highs = np.sort(range_slice["high"].to_numpy(dtype=float))
+    raw_lows = np.sort(range_slice["low"].to_numpy(dtype=float))
+    range_high = float(raw_highs[-1])
+    range_low = float(raw_lows[0])
+    # 2-touch outlier-wick guard for confirmed TR boundaries:
+    # if a single bar's extreme wick pokes > tr_wick_outlier_atr * ATR beyond the 2nd extreme,
+    # anchor the TR envelope on the 2-touch cluster so one freak shadow cannot distort range_pos.
+    if use_causal_tr_range and len(raw_highs) >= 2:
+        sl_atr_vals = atr_ltf.iloc[tr_start_idx:].to_numpy(dtype=float) if tr_start_idx is not None else atr_ltf.to_numpy(dtype=float)
+        fin_sl_atr = sl_atr_vals[np.isfinite(sl_atr_vals) & (sl_atr_vals > 0.0)]
+        tr_atr_ref = float(np.median(fin_sl_atr)) if len(fin_sl_atr) > 0 else max(float(atr_ltf.iloc[-1]), 1e-9)
+        wick_tol = thresholds.tr_wick_outlier_atr * tr_atr_ref
+        if (raw_highs[-1] - raw_highs[-2]) > wick_tol and raw_highs[-2] > range_low:
+            range_high = float(raw_highs[-2])
+        if (raw_lows[1] - raw_lows[0]) > wick_tol and raw_lows[1] < range_high:
+            range_low = float(raw_lows[1])
     current_price = float(ltf["close"].iloc[-1])
     range_pos = float(np.clip((current_price - range_low) / max(range_high - range_low, 1e-9), 0.0, 1.0))
 

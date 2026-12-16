@@ -660,6 +660,7 @@ class ValidationResult(BaseModel):
     passed: bool
     issues: list[ValidationIssue] = Field(default_factory=list)
     computed_net_rr: Optional[float] = None
+    rejected_by_cycle_uncertain_rr: bool = False
 
 
 class LLMUsageStats(BaseModel):

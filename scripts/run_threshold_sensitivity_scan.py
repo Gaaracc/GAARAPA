@@ -8,6 +8,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 from dataclasses import fields, replace
 from datetime import datetime, timedelta, timezone
@@ -207,23 +208,48 @@ def _signature(df_htf: pd.DataFrame, df_ltf: pd.DataFrame, sym: str, tf: str, th
     }
 
 
-def run_sensitivity_scan(live_symbols: list[str], pct: float = 0.20) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+def _wilson_95_ci(k: int, n: int) -> tuple[float, float]:
+    """Wilson score 95% confidence interval (returns percentages 0..100)."""
+    if n <= 0:
+        return (0.0, 0.0)
+    z = 1.959963984540054
+    p = k / float(n)
+    denom = 1.0 + z * z / n
+    center = (p + z * z / (2.0 * n)) / denom
+    half = (z * math.sqrt((p * (1.0 - p) + z * z / (4.0 * n)) / n)) / denom
+    return (round(max(0.0, center - half) * 100.0, 1), round(min(1.0, center + half) * 100.0, 1))
+
+
+_FIXED_BAND_FIELDS = frozenset({"tr_efficiency_uncertain_center", "tr_efficiency_uncertain_halfwidth"})
+
+
+def run_sensitivity_scan(live_symbols: list[str], pct: float = 0.35) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     samples = _build_samples(live_symbols)
     base_sigs = {name: _signature(h, l, name, tf, DEFAULT_THRESHOLDS) for name, h, l, tf in samples}
     n_samples = len(samples)
     rows: list[dict[str, Any]] = []
 
     for f in fields(EngineThresholds):
-        base_val = float(getattr(DEFAULT_THRESHOLDS, f.name))
-        th_lo = replace(DEFAULT_THRESHOLDS, **{f.name: round(base_val * (1.0 - pct), 6)})
-        th_hi = replace(DEFAULT_THRESHOLDS, **{f.name: round(base_val * (1.0 + pct), 6)})
-        th_ex_lo = replace(DEFAULT_THRESHOLDS, **{f.name: round(base_val * 0.30, 6)})
-        th_ex_hi = replace(DEFAULT_THRESHOLDS, **{f.name: round(base_val * 3.00, 6)})
+        if f.name in _FIXED_BAND_FIELDS:
+            continue
+        raw_base = getattr(DEFAULT_THRESHOLDS, f.name)
+        is_int = isinstance(raw_base, int) and not isinstance(raw_base, bool)
+        base_val = float(raw_base)
+
+        def _scale(mult: float) -> Any:
+            val = base_val * mult
+            return max(1, int(round(val))) if is_int else round(val, 6)
+
+        th_lo = replace(DEFAULT_THRESHOLDS, **{f.name: _scale(1.0 - pct)})
+        th_hi = replace(DEFAULT_THRESHOLDS, **{f.name: _scale(1.0 + pct)})
+        th_ex_lo = replace(DEFAULT_THRESHOLDS, **{f.name: _scale(0.30)})
+        th_ex_hi = replace(DEFAULT_THRESHOLDS, **{f.name: _scale(3.00)})
 
         cycle_flips = seg_flips = pat_flips = any_flips = 0
         nev003_flips = cont_flips = extreme_hits = 0
         max_drp = 0.0
         flipped_names: list[str] = []
+        nev003_flipped_names: list[str] = []
 
         for name, h, l, tf in samples:
             b = base_sigs[name]
@@ -247,6 +273,7 @@ def run_sensitivity_scan(live_symbols: list[str], pct: float = 0.20) -> tuple[li
                 pat_flips += 1
             if d_flip:
                 nev003_flips += 1
+                nev003_flipped_names.append(name)
             if k_flip:
                 cont_flips += 1
             if c_flip or g_flip or p_flip:
@@ -270,6 +297,8 @@ def run_sensitivity_scan(live_symbols: list[str], pct: float = 0.20) -> tuple[li
                 "seg_flips": seg_flips,
                 "pat_flips": pat_flips,
                 "nev003_flips": nev003_flips,
+                "nev003_ci95": _wilson_95_ci(nev003_flips, n_samples),
+                "nev003_flipped_names": nev003_flipped_names,
                 "cont_flips": cont_flips,
                 "max_drp": round(max_drp, 4),
                 "extreme_hits": extreme_hits,
@@ -282,56 +311,90 @@ def run_sensitivity_scan(live_symbols: list[str], pct: float = 0.20) -> tuple[li
 
     rows.sort(key=lambda r: (-r["nev003_flips"], -r["any_flips"], -r["cont_flips"], r["param"]))
 
-    # Non-tautological stability metrics:
-    # 1. Total cycle_uncertain share (u / N)
-    # 2. Non-uncertain stability under WIDER start shifts (±5, ±8 bars)
-    # 3. Non-uncertain stability under ENDPOINT shifts (-1, -2 bars)
-    uncertain_count = 0
-    certain_checked = 0
+    # Coverage-vs-Stability trade-off curve across consensus half-widths ±3 / ±5 / ±8
+    precomputed: list[dict[str, Any]] = []
+    for name, h, l, tf in samples:
+        snap = analyze_bpa_structure(h, l, name, htf_timeframe="1W", ltf_timeframe=tf)
+        ltf = l.iloc[-140:].copy().reset_index(drop=True)
+        atr_s = compute_atr(ltf, 20)
+        ema_s = compute_ema(ltf["close"], 20)
+        seg_len = (snap.segments[-1].end_idx - snap.segments[-1].start_idx + 1) if snap.segments else 0
+        eligible = bool(snap.segments and seg_len >= 20 and snap.ltf_market_cycle not in ("SPIKE_BULL", "SPIKE_BEAR"))
+        bnd_unc = bool(snap.active_channel.cycle_boundary_uncertain)
+
+        shifts: dict[int, set[str]] = {}
+        if eligible:
+            for rad in (3, 5, 8):
+                shifts[rad] = {
+                    fit_channel_window(ltf, atr_s, ema_s, window_bars=max(14, min(len(ltf), seg_len + d))).classification
+                    for d in (-rad, 0, +rad)
+                }
+            c_end = {snap.ltf_market_cycle}
+            for trim in (1, 2):
+                if len(l) - trim >= 25:
+                    s_trim = analyze_bpa_structure(h, l.iloc[:-trim], name, htf_timeframe="1W", ltf_timeframe=tf)
+                    c_end.add(s_trim.ltf_market_cycle)
+        else:
+            c_end = {snap.ltf_market_cycle}
+
+        precomputed.append(
+            {
+                "name": name,
+                "snap_unc": snap.cycle_uncertain,
+                "bnd_unc": bnd_unc,
+                "eligible": eligible,
+                "shifts": shifts,
+                "c_end": c_end,
+            }
+        )
+
+    tradeoff_curve: list[dict[str, Any]] = []
+    for rad in (3, 5, 8):
+        unc_n = 0
+        cert_n = 0
+        flip_pm8 = 0
+        flip_end12 = 0
+        for item in precomputed:
+            is_unc = item["bnd_unc"] or (item["eligible"] and len(item["shifts"][rad]) > 1)
+            if is_unc:
+                unc_n += 1
+            elif item["eligible"]:
+                cert_n += 1
+                if len(item["shifts"][8]) > 1:
+                    flip_pm8 += 1
+                if len(item["c_end"]) > 1:
+                    flip_end12 += 1
+        tradeoff_curve.append(
+            {
+                "consensus_radius": rad,
+                "uncertain_count": unc_n,
+                "coverage_count": n_samples - unc_n,
+                "coverage_pct": round(100.0 * (n_samples - unc_n) / max(n_samples, 1), 1),
+                "certain_eligible": cert_n,
+                "rem_flip_pm8": flip_pm8,
+                "rem_flip_end12": flip_end12,
+            }
+        )
+
+    # Baseline (±3 production) non-tautological flip details
+    uncertain_count = sum(1 for item in precomputed if item["snap_unc"])
+    certain_checked = sum(1 for item in precomputed if (not item["snap_unc"]) and item["eligible"])
     certain_flip_pm5 = 0
     certain_flip_pm8 = 0
     certain_flip_end12 = 0
     certain_flip_details: list[str] = []
-
-    for name, h, l, tf in samples:
-        snap = analyze_bpa_structure(h, l, name, htf_timeframe="1W", ltf_timeframe=tf)
-        if snap.cycle_uncertain:
-            uncertain_count += 1
+    for item in precomputed:
+        if item["snap_unc"] or not item["eligible"]:
             continue
-        if not snap.segments:
-            continue
-        seg_len = snap.segments[-1].end_idx - snap.segments[-1].start_idx + 1
-        if seg_len < 20 or snap.ltf_market_cycle in ("SPIKE_BULL", "SPIKE_BEAR"):
-            continue
-        certain_checked += 1
-        ltf = l.iloc[-140:].copy().reset_index(drop=True)
-        atr_s = compute_atr(ltf, 20)
-        ema_s = compute_ema(ltf["close"], 20)
-
-        c_pm5 = {
-            fit_channel_window(ltf, atr_s, ema_s, window_bars=max(14, min(len(ltf), seg_len + d))).classification
-            for d in (-5, 0, +5)
-        }
-        c_pm8 = {
-            fit_channel_window(ltf, atr_s, ema_s, window_bars=max(14, min(len(ltf), seg_len + d))).classification
-            for d in (-8, 0, +8)
-        }
-        # Endpoint shift: remove last 1 or 2 bars and re-run full analyze_bpa_structure
-        c_end = {snap.ltf_market_cycle}
-        for trim in (1, 2):
-            if len(l) - trim >= 25:
-                s_trim = analyze_bpa_structure(h, l.iloc[:-trim], name, htf_timeframe="1W", ltf_timeframe=tf)
-                c_end.add(s_trim.ltf_market_cycle)
-
-        if len(c_pm5) > 1:
+        if len(item["shifts"][5]) > 1:
             certain_flip_pm5 += 1
-            certain_flip_details.append(f"[±5 start] {name}: {sorted(c_pm5)}")
-        if len(c_pm8) > 1:
+            certain_flip_details.append(f"[±5 start] {item['name']}: {sorted(item['shifts'][5])}")
+        if len(item["shifts"][8]) > 1:
             certain_flip_pm8 += 1
-            certain_flip_details.append(f"[±8 start] {name}: {sorted(c_pm8)}")
-        if len(c_end) > 1:
+            certain_flip_details.append(f"[±8 start] {item['name']}: {sorted(item['shifts'][8])}")
+        if len(item["c_end"]) > 1:
             certain_flip_end12 += 1
-            certain_flip_details.append(f"[-1/-2 end] {name}: {sorted(c_end)}")
+            certain_flip_details.append(f"[-1/-2 end] {item['name']}: {sorted(item['c_end'])}")
 
     # Ablation for OR-paired TR criteria (disable tr_overlap_min vs disable tr_pullback_min)
     th_no_overlap = replace(DEFAULT_THRESHOLDS, tr_overlap_min=1.01)
@@ -352,35 +415,51 @@ def run_sensitivity_scan(live_symbols: list[str], pct: float = 0.20) -> tuple[li
         "certain_flip_end12": certain_flip_end12,
         "ablate_overlap_cycle_flips": ablate_overlap,
         "ablate_pullback_cycle_flips": ablate_pb,
+        "tradeoff_curve": tradeoff_curve,
         "details": certain_flip_details,
     }
     return rows, stability_summary
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run P3 sensitivity, decision-level, plumbing, non-tautological shift & ablation audit.")
+    parser = argparse.ArgumentParser(description="Run P3 decoupled sensitivity (±35%), Wilson 95% CI, coverage-stability curve & ablation audit.")
     parser.add_argument("--live-symbols", default="", help="Optional comma-separated live Yahoo symbols (e.g. ES=F,NQ=F,TSLA)")
-    parser.add_argument("--pct", type=float, default=0.20, help="Perturbation fraction (default: 0.20 = ±20%%)")
+    parser.add_argument("--pct", type=float, default=0.35, help="Perturbation fraction (default: 0.35 = ±35%%)")
     args = parser.parse_args()
     live_syms = [s.strip() for s in args.live_symbols.split(",") if s.strip()]
 
     results, stab = run_sensitivity_scan(live_syms, pct=args.pct)
     n = stab["n_samples"]
-    print(f"=== P3 Sensitivity & Plumbing Audit (±{int(args.pct * 100)}%, n={n} charts) ===")
+    print(f"=== P3 Decoupled Sensitivity & Plumbing Audit (±{int(args.pct * 100)}%, n={n} charts) ===")
     print(
-        f"{'Parameter':<22} {'Base':>5} {'Cyc':>6} {'Seg':>6} {'Pat':>6} "
-        f"{'NEV003':>7} {'Cont':>6} {'MaxΔrp':>7} {'x0.3/3':>6}"
+        f"{'Parameter':<26} {'Base':>5} {'Cyc':>6} {'Seg':>6} {'Pat':>6} "
+        f"{'NEV003 (95% CI)':>18} {'Cont':>6} {'MaxΔrp':>7} {'x0.3/3':>6}"
     )
-    print("-" * 82)
+    print("-" * 98)
     for r in results:
+        ci_lo, ci_hi = r["nev003_ci95"]
+        nev_str = f"{r['nev003_flips']:>2d}/{n:<2d} [{ci_lo:>4.1f},{ci_hi:>4.1f}%]"
         print(
-            f"{r['param']:<22} {r['base']:>5.2f} "
+            f"{r['param']:<26} {r['base']:>5.2f} "
             f"{r['cycle_flips']:>2d}/{n:<3d} {r['seg_flips']:>2d}/{n:<3d} {r['pat_flips']:>2d}/{n:<3d} "
-            f"{r['nev003_flips']:>2d}/{n:<4d} {r['cont_flips']:>2d}/{n:<3d} {r['max_drp']:>7.4f} {r['extreme_hits']:>6d}"
+            f"{nev_str:>18} {r['cont_flips']:>2d}/{n:<3d} {r['max_drp']:>7.4f} {r['extreme_hits']:>6d}"
+        )
+        if r["nev003_flipped_names"]:
+            print(f"    -> NEV003 flipped: {r['nev003_flipped_names']}")
+
+    print(f"\n=== Coverage vs Stability Trade-off Curve (n={n} total, fixed ±0.07 eff band) ===")
+    print(f"{'Consensus':<10} {'Uncertain':>10} {'Coverage':>14} {'Rem ±8 Flip':>13} {'Rem -1/-2 Flip':>15}")
+    print("-" * 66)
+    for pt in stab["tradeoff_curve"]:
+        print(
+            f"±{pt['consensus_radius']:<9d} {pt['uncertain_count']:>3d}/{n:<6d} "
+            f"{pt['coverage_count']:>3d}/{n:<3d} ({pt['coverage_pct']:>5.1f}%) "
+            f"{pt['rem_flip_pm8']:>5d}/{pt['certain_eligible']:<7d} "
+            f"{pt['rem_flip_end12']:>6d}/{pt['certain_eligible']:<8d}"
         )
 
     cc = stab["certain_checked"]
-    print(f"\n=== Non-Tautological Stability Audit (n={n} total) ===")
+    print(f"\n=== Baseline (±3) Non-Tautological Stability & Ablation (n={n} total) ===")
     print(f"  - cycle_uncertain share: {stab['uncertain_count']}/{n} ({100.0 * stab['uncertain_count'] / max(n, 1):.1f}%)")
     print(f"  - Non-uncertain ±5 start-shift flips: {stab['certain_flip_pm5']}/{cc}")
     print(f"  - Non-uncertain ±8 start-shift flips: {stab['certain_flip_pm8']}/{cc}")

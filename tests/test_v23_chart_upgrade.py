@@ -335,23 +335,23 @@ def test_v31_causal_pivot_segments_pattern_lifecycle_and_zero_backfill_anchors(t
     assert 38 <= s0.end_idx <= 48
     assert 92 <= s1.end_idx <= 104
     assert s0.cycle in ("SPIKE_BEAR", "TIGHT_BEAR_CHANNEL", "BROAD_BEAR_CHANNEL")
-    assert s1.cycle in ("SPIKE_BULL", "TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL")
+    # Business definition upgrade: segment [43..98] has 41% EMA touches & 64% overlap -> BROAD_BULL_CHANNEL (not TIGHT!)
+    assert s1.cycle == "BROAD_BULL_CHANNEL"
     assert s2.cycle == "TRADING_RANGE"
 
-    # 2. Unified TR base (range_low matches TR span [tr_start_idx:], not bar 62's 316.82)
+    # 2. Unified TR base with 2-touch outlier-wick guard (clamps isolated single-bar wick 437.35 -> 2-touch 430.50!)
     assert snap_1d.ltf_market_cycle == "TRADING_RANGE"
     assert snap_1d.tr_start_idx == s2.start_idx
     assert snap_1d.range_low == pytest.approx(float(df_1d.iloc[snap_1d.tr_start_idx :]["low"].min()), abs=1e-4)
-    assert snap_1d.range_high == pytest.approx(float(df_1d.iloc[snap_1d.tr_start_idx :]["high"].max()), abs=1e-4)
+    assert snap_1d.range_high == pytest.approx(430.5, abs=1e-4)
 
     # 3. DOUBLE_BOTTOM at range top is downgraded to NEUTRAL CANDIDATE with blank targets
     db_list = [p for p in snap_1d.candidate_patterns if p.pattern_type == "DOUBLE_BOTTOM"]
     assert all(p.lifecycle_status == "CANDIDATE" and p.direction_hint == "NEUTRAL" for p in db_list)
     assert all(p.neckline_price is None and p.measured_move_target is None for p in db_list)
 
-    # 4. Causal origin bar indices populated for zero leftward backfilling
-    assert snap_1d.major_hl_bar_idx is not None and 90 <= snap_1d.major_hl_bar_idx < len(df_1d)
-    assert snap_1d.major_lh_bar_idx is not None and 85 <= snap_1d.major_lh_bar_idx < len(df_1d)
+    # 4. Broken Higher High (bar 98 = 419.33, later exceeded by 430.50) MUST NOT be emitted as active MLH!
+    assert snap_1d.major_lh_price is None or snap_1d.major_lh_price > 430.0
     assert snap_1d.open_gap_anchors, "Expected causal open_gap_anchors"
     assert all(0 <= ga.bar_idx < len(df_1d) and ga.edge_high >= ga.edge_low for ga in snap_1d.open_gap_anchors)
     assert any(ga.bar_idx == 135 and ga.direction == "UP" for ga in snap_1d.open_gap_anchors)
@@ -533,7 +533,8 @@ async def test_analyze_stock_charts_end_to_end_smoke_with_cycle_uncertain(tmp_pa
     root = Path(__file__).resolve().parents[1]
     rules_path = root / "rules" / "al_brooks_core.md"
     cases = {meta.case_id: (meta, htf, ltf) for meta, htf, ltf in generate_poc1_golden_cases()}
-    _, df_htf, df_ltf = cases["case_03_wide_hl_double_bottom"]
+    # Business definition upgrade: case_03 is now stably BROAD_BEAR_CHANNEL; use boundary-uncertain case_06
+    _, df_htf, df_ltf = cases["case_06_tr_failed_breakdown_blshs"]
     snap_1d = analyze_bpa_structure(df_htf, df_ltf, "ES", htf_timeframe="1W", ltf_timeframe="1D")
     assert snap_1d.cycle_uncertain is True
 

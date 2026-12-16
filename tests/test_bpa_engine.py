@@ -334,13 +334,14 @@ def test_atr_warmup_true_on_short_history_suppresses_swing_patterns() -> None:
 
 
 def test_cycle_uncertain_flagged_on_boundary_flip_and_no_live_swings() -> None:
-    """Unstable -3/0/+3 boundary fit sets cycle_uncertain=True & exposes UNCERTAIN to AI; zero LIVE_* swings exist."""
+    """Boundary-uncertain case sets cycle_uncertain=True & exposes UNCERTAIN to AI; zero LIVE_* swings exist."""
     cases = {meta.case_id: (meta, htf, ltf) for meta, htf, ltf in generate_poc1_golden_cases()}
-    # case_03 flips TIGHT_BEAR <-> BROAD_BEAR across -3/0/+3 boundary shift -> MUST be flagged cycle_uncertain=True!
-    _, h3, l3 = cases["case_03_wide_hl_double_bottom"]
-    s3 = analyze_bpa_structure(h3, l3, "TEST3")
-    assert s3.cycle_uncertain is True
-    prompt_d = s3.to_compact_prompt_dict()
+    # Business definition upgrade: case_03 is now stably BROAD_BEAR_CHANNEL after Tight-channel EMA-touch discipline;
+    # case_06 sits inside the fixed efficiency boundary uncertainty band -> MUST be flagged cycle_uncertain=True!
+    _, h6, l6 = cases["case_06_tr_failed_breakdown_blshs"]
+    s6 = analyze_bpa_structure(h6, l6, "TEST6")
+    assert s6.cycle_uncertain is True
+    prompt_d = s6.to_compact_prompt_dict()
     assert prompt_d["ltf_market_cycle"] == "UNCERTAIN"
     assert prompt_d["flags"]["cycle_uncertain"] is True
 
@@ -349,6 +350,38 @@ def test_cycle_uncertain_flagged_on_boundary_flip_and_no_live_swings() -> None:
         snap = analyze_bpa_structure(h, l, cid)
         for sw in snap.meso_swings + snap.macro_swings:
             assert not sw.label.startswith("LIVE")
+
+
+def test_mark_major_swings_rejects_broken_and_higher_high_fake_mlh() -> None:
+    """Active MHL/MLH rule: broken levels and non-LH Higher Highs MUST NEVER be emitted as MLH."""
+    from src.bpa_engine import mark_major_swings
+    from src.schemas import SwingPoint
+
+    # 1. Higher High (376 -> 419) that is also broken later (close=430.5) -> MUST NOT be MLH!
+    closes = [360.0] * 10 + [376.0] + [357.0] * 5 + [419.0] + [338.0] * 5 + [430.5] * 5
+    df = pd.DataFrame({"open": closes, "high": closes, "low": closes, "close": closes})
+    atr = pd.Series([10.0] * len(df))
+    swings = [
+        SwingPoint(bar_idx=10, confirm_idx=12, kind="HIGH", price=376.0, scale="MESO", label="mH1"),
+        SwingPoint(bar_idx=13, confirm_idx=15, kind="LOW", price=357.0, scale="MESO", label="mL1"),
+        SwingPoint(bar_idx=16, confirm_idx=18, kind="HIGH", price=419.0, scale="MESO", label="mH2"),
+        SwingPoint(bar_idx=20, confirm_idx=22, kind="LOW", price=338.0, scale="MESO", label="mL2"),
+    ]
+    _, mlh = mark_major_swings(df, swings, atr)
+    assert mlh is None, f"Broken Higher High must never be labeled MLH, got {mlh}"
+
+    # 2. Genuine unbroken Lower High (420 -> 400 followed by break below 380 -> 350) -> MUST be active MLH=400!
+    closes2 = [420.0] * 5 + [380.0] * 5 + [400.0] * 3 + [350.0] * 7
+    df2 = pd.DataFrame({"open": closes2, "high": closes2, "low": closes2, "close": closes2})
+    atr2 = pd.Series([10.0] * len(df2))
+    swings2 = [
+        SwingPoint(bar_idx=2, confirm_idx=4, kind="HIGH", price=420.0, scale="MESO", label="mH1"),
+        SwingPoint(bar_idx=7, confirm_idx=9, kind="LOW", price=380.0, scale="MESO", label="mL1"),
+        SwingPoint(bar_idx=11, confirm_idx=13, kind="HIGH", price=400.0, scale="MESO", label="mH2"),
+    ]
+    _, mlh2 = mark_major_swings(df2, swings2, atr2)
+    assert mlh2 == 400.0
+
 
 
 

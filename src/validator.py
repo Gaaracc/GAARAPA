@@ -7,6 +7,7 @@ independently enforced in deterministic Python (<5 ms, 0-Token) with Expected-vs
 
 from __future__ import annotations
 
+import logging
 import re
 from pathlib import Path
 from typing import Optional
@@ -20,6 +21,7 @@ from src.schemas import (
     ValidationResult,
 )
 
+logger = logging.getLogger(__name__)
 RULE_ID_PATTERN = re.compile(r"\b(?:BPA-(?:MC|ENT|EXT|NEV)|STK-NEV)-\d{3}\b")
 
 
@@ -262,9 +264,9 @@ class AlBrooksHardValidator:
             if (setup.trade_style == "SCALP" and self.allow_scalp)
             else self.min_with_trend_rr
         )
-        is_reversal_or_ct = (
-            self._is_countertrend_or_reversal_setup(setup, snapshot) or snapshot.cycle_uncertain
-        )
+        is_base_reversal_or_ct = self._is_countertrend_or_reversal_setup(setup, snapshot)
+        is_reversal_or_ct = is_base_reversal_or_ct or snapshot.cycle_uncertain
+        rejected_by_cycle_uncertain_rr = False
 
         if net_rr + 1e-9 < floor_rr:
             issues.append(
@@ -279,17 +281,39 @@ class AlBrooksHardValidator:
             best_rr = max(net_rr, net_rr_tp2) if net_rr_tp2 is not None else net_rr
             if best_rr + 1e-9 < self.min_swing_rr:
                 tp2_note = f", TP2={tp2} ({net_rr_tp2:.2f}R)" if net_rr_tp2 is not None else ""
-                issues.append(
-                    ValidationIssue(
-                        rule_id="BPA-EXT-002",
-                        location="take_profit_1",
-                        expected=(
-                            f"Counter-trend/MTR reversal (~40% win rate) requires magnet target >= "
-                            f"{self.min_swing_rr:.2f}R (CARD-21-01/22-02)"
-                        ),
-                        saw=f"max net R:R = {best_rr:.3f} (Entry={entry}, SL={sl}, TP1={tp1}{tp2_note})",
+                if (not is_base_reversal_or_ct) and snapshot.cycle_uncertain:
+                    rejected_by_cycle_uncertain_rr = True
+                    logger.info(
+                        "cycle_uncertain_rr_upgrade_reject symbol=%s tf=%s direction=%s net_rr=%.3f required=%.2f",
+                        snapshot.symbol,
+                        snapshot.ltf_timeframe,
+                        setup.direction,
+                        best_rr,
+                        self.min_swing_rr,
                     )
-                )
+                    issues.append(
+                        ValidationIssue(
+                            rule_id="BPA-EXT-002",
+                            location="take_profit_1",
+                            expected=(
+                                f"[cycle_uncertain_rr_upgrade] cycle_uncertain=True requires magnet target >= "
+                                f"{self.min_swing_rr:.2f}R (with-trend 1.0R relaxation disabled)"
+                            ),
+                            saw=f"max net R:R = {best_rr:.3f} (Entry={entry}, SL={sl}, TP1={tp1}{tp2_note})",
+                        )
+                    )
+                else:
+                    issues.append(
+                        ValidationIssue(
+                            rule_id="BPA-EXT-002",
+                            location="take_profit_1",
+                            expected=(
+                                f"Counter-trend/MTR reversal (~40% win rate) requires magnet target >= "
+                                f"{self.min_swing_rr:.2f}R (CARD-21-01/22-02)"
+                            ),
+                            saw=f"max net R:R = {best_rr:.3f} (Entry={entry}, SL={sl}, TP1={tp1}{tp2_note})",
+                        )
+                    )
 
         # [Rule 3] VAL-003 / BPA-EXT-001: Structural invalidation width within ATR bounds
         effective_max_sl_atr = (
@@ -789,6 +813,7 @@ class AlBrooksHardValidator:
             passed=len(issues) == 0,
             issues=issues,
             computed_net_rr=round(net_rr, 3),
+            rejected_by_cycle_uncertain_rr=rejected_by_cycle_uncertain_rr,
         )
 
 

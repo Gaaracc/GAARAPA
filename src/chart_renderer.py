@@ -555,10 +555,6 @@ def _plot_context_panel(
     atr_ref = max(float(snapshot.atr_20_ltf), 1e-6)
     y_pad = max(y_span * 0.16, atr_ref * 2.2)
 
-    # Subtle micro-zoom shading on rightmost 30 bars
-    micro_start = max(0, n - 30)
-    ax.axvspan(micro_start - 0.5, n - 0.5, color="#94A3B8", alpha=0.055, zorder=1)
-
     # Unified level collection with causal origin_x & semantic deduplication via merge_same_price_levels
     level_items: list[PriceLevelItem] = []
     origin_x_by_kind: dict[str, int] = {}
@@ -572,14 +568,16 @@ def _plot_context_panel(
         "1D_PB_50": ("#7C3AED", ":", 0.95, "#FFFFFF"),
     }
 
-    if snapshot.ltf_market_cycle == "TRADING_RANGE":
+    if snapshot.ltf_market_cycle == "TRADING_RANGE" or snapshot.cycle_uncertain:
         tr_start = _to_local_x(snapshot.tr_start_idx, max(0, n - min(65, n)))
         tr_start = max(0, min(tr_start, max(0, n - 4)))
+        tr_h = max(snapshot.range_high - snapshot.range_low, 1e-6)
+        tr_w = (n - 1 - tr_start) + 0.8
         ax.add_patch(
             mpatches.Rectangle(
                 (tr_start - 0.4, snapshot.range_low),
-                (n - 1 - tr_start) + 0.8,
-                max(snapshot.range_high - snapshot.range_low, 1e-6),
+                tr_w,
+                tr_h,
                 facecolor="#F8FAFC",
                 edgecolor="#94A3B8",
                 linestyle="--",
@@ -587,6 +585,32 @@ def _plot_context_panel(
                 alpha=0.50,
                 zorder=1,
             )
+        )
+        # Draw BPA-NEV-003 core mid-range no-chase band [0.38, 0.62] strictly inside the TR span
+        mid_lo = snapshot.range_low + 0.38 * tr_h
+        mid_hi = snapshot.range_low + 0.62 * tr_h
+        ax.add_patch(
+            mpatches.Rectangle(
+                (tr_start - 0.4, mid_lo),
+                tr_w,
+                mid_hi - mid_lo,
+                facecolor="#FDE68A",
+                edgecolor="none",
+                alpha=0.22,
+                zorder=1,
+            )
+        )
+        ax.text(
+            tr_start + 0.6,
+            mid_lo + 0.02 * tr_h,
+            "区间中部禁追带 (38%–62%)",
+            fontsize=7.0,
+            color="#92400E",
+            alpha=0.88,
+            va="bottom",
+            ha="left",
+            bbox=dict(boxstyle="round,pad=0.18", facecolor="#FEF3C7", edgecolor="none", alpha=0.72),
+            zorder=6,
         )
         level_items.append(
             PriceLevelItem(
@@ -608,7 +632,7 @@ def _plot_context_panel(
         )
         origin_x_by_kind["1D_TR_HIGH"] = tr_start
         origin_x_by_kind["1D_TR_LOW"] = tr_start
-    elif not snapshot.cycle_uncertain:
+    else:
         drew_real = _draw_structural_lines(ax, snapshot.structural_lines, start_shift=snap_offset, n=n)
         if not drew_real:
             ch = snapshot.active_channel
@@ -658,7 +682,10 @@ def _plot_context_panel(
                     zorder=1,
                 )
             )
-        gap_lbl_prefix = "未补缺口" if nearest_ga.status == "OPEN" else "缺口(测)"
+        if nearest_ga.gap_kind == "BREAKOUT_GAP":
+            gap_lbl_prefix = "突破微缺口" if nearest_ga.status == "OPEN" else "突破缺口(测)"
+        else:
+            gap_lbl_prefix = "未补缺口" if nearest_ga.status == "OPEN" else "缺口(测)"
         level_items.append(
             PriceLevelItem(
                 price=nearest_ga.price,
@@ -821,11 +848,19 @@ def _plot_context_panel(
     _draw_current_price_tag(ax, ltf, n, x_right)
     _apply_time_xaxis(ax, ltf, snapshot.ltf_timeframe)
 
-    # Concise left->right pivot-based story summary (show 结构未定 if -3/0/+3 fit is unstable)
+    # Concise left->right pivot-based story summary restricted strictly to VISIBLE segments (>=8 bars on canvas)
     if snapshot.cycle_uncertain:
         seg_story = "结构未定"
     elif snapshot.segments and snapshot.cycle_segment_consistent:
-        seg_story = " → ".join(s.label_zh for s in snapshot.segments[-3:])
+        vis_segs = [
+            s
+            for s in snapshot.segments
+            if (min(s.end_idx, snap_last_idx) - max(s.start_idx, snap_offset) + 1) >= 8
+        ]
+        if vis_segs:
+            seg_story = " → ".join(s.label_zh for s in vis_segs[-3:])
+        else:
+            seg_story = _cycle_cn(snapshot.ltf_market_cycle)
     else:
         seg_story = _cycle_cn(snapshot.ltf_market_cycle)
     last_close = float(ltf["close"].iloc[-1])

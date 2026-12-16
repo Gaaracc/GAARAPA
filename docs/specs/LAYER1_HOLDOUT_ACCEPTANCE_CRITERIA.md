@@ -1,51 +1,57 @@
-# Layer-1 Deterministic PA Holdout Acceptance Criteria (Frozen Pre-Annotation)
+# Layer-1 确定性 PA 结构底座 · 独立样本集冻结验收标准（V2）
 
-> **Purpose**: Formal pass/fail contract committed **BEFORE** labeling or evaluating the 25–30 unseen real-market holdout sample set (preventing post-hoc threshold or metric shopping).
-> **Scope**: Layer-1 deterministic geometry, market-cycle classification, causal ZigZag, gap detection, and Layer-3 risk-control handoff (`BPA-NEV-003`). The AI Pass-1/Pass-2 layer remains **FROZEN** until Layer-1 passes every gate below.
-
----
-
-## 1. Holdout Dataset Construction Rules (25–30 Unseen Charts)
-
-1. **Zero Overlap / Time Independence**:
-   - None of the 25–30 holdout charts may overlap in `(symbol, timeframe, date_window)` with any chart used during tuning (the 10 POC-1 golden cases, the synthetic TSLA 140-bar case, or the live TSLA 2026-12-16 chart).
-   - Must draw from distinct calendar windows and instruments:
-     - `ES=F` and `NQ=F` on both `1D` and `1H`
-     - High-volatility US equities & core ETFs (e.g., `NVDA`, `META`, `AMD`, `COIN`, `PLTR`, `AAPL`, `MSFT`, `AMZN`, `SPY`, `QQQ`, `IWM`, `TLT`, `GLD`)
-2. **Mandatory Adversarial Coverage**:
-   - At least **2** sharp V-reversals / inverted-V reversals (must NOT be classified as `TRADING_RANGE`)
-   - At least **2** post-gap breakout consolidations / Breakout Pullbacks (must preserve pre-breakout TR edge or major gap)
-   - At least **2** tight-noise coincidental double tops/bottoms (must NOT emit directional `DEVELOPING`/`CONFIRMED` reversal)
-   - At least **2** expanding trading ranges / range-top rejections
-   - At least **2** strong tight trends with deep pullbacks (must NOT be misclassified as `TRADING_RANGE`)
-3. **Human-First Blind Labeling Protocol**:
-   - Render bare, unannotated OHLC + EMA20 charts first — **zero** engine outputs shown during labeling.
-   - Each sample record in `tests/fixtures/holdout_manifest.yaml` specifies:
-     - `primary_cycle`: human's primary `MarketCycle` (or `UNCERTAIN`)
-     - `acceptable_cycles`: list of acceptable alternative `MarketCycle` labels (recognizing legitimate PA ambiguity)
-     - `key_range_low` / `key_range_high` (when in TR)
-     - `must_have_objects`: required facts/structures (e.g. major unfilled gap, prior TR edge)
-     - `must_not_have_objects`: forbidden false outputs (e.g. `BULLISH_DB_CONFIRMED`, `TRADING_RANGE` on V-reversal)
-   - **Intra-rater human baseline**: Re-label a blind subset of 8–10 charts on a separate pass to measure human self-consistency (`H_self`); code targets are evaluated honestly relative to `H_self`.
+> **状态**：**冻结生效（V2 — 已剔除循环指标、补充 A/B 防污染与召回门禁，在任何独立集标注前提交锁定）**  
+> **适用范围**：Layer-1 确定性结构层（[`src/bpa_engine.py`](../../src/bpa_engine.py)、[`src/validator.py`](../../src/validator.py)、[`src/chart_renderer.py`](../../src/chart_renderer.py)）  
+> **前置铁律**：在 Layer-1 通过本验收文档全部门禁之前，**AI 主观读图层（Pass-1 / Pass-2）继续保持冻结**，严禁同时调两层。
 
 ---
 
-## 2. Frozen Quantitative Pass/Fail Gates (Always Reported as `k / N`)
+## 1. 独立样本集构建、时间隔离与 A/B 批防污染铁律
 
-| Gate ID | Metric | Pass Criterion (on Holdout `N = 25..30`) | Rationale |
-|---|---|---|---|
-| **G1** | Acceptable-set Cycle Accuracy | `hits / N >= 85%` (e.g. `>= 26 / 30`, or `>= 22 / 25`), AND every miss audited individually | Measures real unseen-chart structural accuracy while respecting PA ambiguity |
-| **G2** | `cycle_uncertain` Share Upper Bound | `uncertain / N <= 25%` (e.g. `<= 7 / 30`) | Prevents the engine from degenerating into constant conservative fallback |
-| **G3** | Non-Uncertain Stability under Wider Start Shifts (`±5`, `±8` bars) | `flips / N_certain <= 10%` (e.g. `<= 2 / 23`) | Non-tautological check that `cycle_uncertain` actually separates genuinely stable charts from boundary charts |
-| **G4** | Non-Uncertain Stability under Endpoint Shifts (`-1`, `-2` bars) | `flips / N_certain <= 10%` (e.g. `<= 2 / 23`) | Verifies labels don't thrash every time a new daily/hourly bar closes |
-| **G5** | Decision-Level `BPA-NEV-003` Flip Rate under `±20%` Threshold Perturbation | For EVERY parameter in `EngineThresholds`: `nev003_flips / N <= 5%` (e.g. `<= 1 / 25` or `<= 1 / 30`) | Ensures risk-control decisions are robust to parameter uncertainty |
-| **G6** | Must-Not-Have Violation Rate (False Positives) | `0 / N` (`0.0%`) on forbidden directional reversals (`BULLISH_DB_DEVELOPING_OR_CONFIRMED` at TR top, `CANDIDATE` leaking into Pass-2 prompt) | Zero-tolerance precision priority (V3.1 Rule R8) |
-| **G7** | Threshold Plumbing & Ablation Audit | Every active threshold in `EngineThresholds` must fire independently (`>= 1` hit on extreme `×0.3/×3` or synthetic unit test); any `or`-paired thresholds (`tr_overlap_min` vs `tr_pullback_min`) must pass ablation proving non-zero marginal utility or be simplified/merged | Eliminates dead or redundant magic numbers |
-| **G8** | End-to-End Safety on `UNCERTAIN` & `atr_warmup` | `0` runtime/Pydantic errors across full `/analyze` pipeline; `cycle_uncertain=True` NEVER relaxes R:R or bypasses `BPA-NEV-003` | Guarantees uncertainty degrades strictly toward safety |
+1. **严格时间隔离（Out-of-Time）**：
+   - 所有独立样本必须取自**调参所用时间段之后，或完全不同的历史年份**（如 2022–2024 历史真实切片，与 2025–2026 调参样本物理错开），防止隐含宏观行情重叠。
+2. **A / B 两批物理拆分（防过拟合与污染）**：
+   - **A 批（首轮评估集，15–20 张）**：用于首次真实检验；若 A 批发现问题，**仅允许回到原开发集修改代码**，禁止对着 A 批反复微调参数。
+   - **B 批（封存终考集，15–20 张）**：物理封存，在开发/修复期间**AI 与工程师均不得查看 B 批图表与标注**；仅在所有修复彻底封版后执行**唯一一次终考**。
+3. **先裸图盲标、后跑代码**：
+   - 仅向标注人展示**裸 K + EMA20**（无分段、无通道、无双底、无区间框），标注人先填写期望表并提交 Git 冻结，再运行代码评测。
+4. **标的与对抗分布（A/B 批各自均衡覆盖）**：
+   - 标的与周期：`ES=F` / `NQ=F` 的 `1D` + `1H`，外加非调参高/中波动美股正股（如 `NVDA`、`META`、`AMZN`、`AMD`、`MSFT`、`JPM` 等）；
+   - 必须包含的对抗场景：强单边趋势、窄幅震荡、宽幅震荡、扩张型震荡、刚突破的 `SPIKE`、V 形反转、倒 V 反转、跳空突破后的整理、窄幅噪音里的巧合双底/三底、以及人工复盘中最容易误导实盘的边界图。
+5. **人工自身一致性基线（Intra-rater Baseline）**：
+   - 间隔 >= 3 天从 A 批随机抽取 >= 10 张打乱重标一次，记录 `human_self_consistency = k_same / n_retest`。代码准确率目标不得脱离人类自身一致率上界。
 
 ---
 
-## 3. Freeze & Promotion Rule
+## 2. 期望表字段规范（盲标填写）
 
-- Only after **G1–G8 ALL PASS** on the frozen unseen holdout set may `fix/pa-v31-layer1-hardening` be merged into `main` and AI-layer (Pass-1/Pass-2 / M4) evaluation resume.
-- If any gate fails, the failing charts are analyzed individually **without** tuning thresholds to overfit the holdout set (structural fixes only, documented in git commit history).
+每张独立样本必须事先记录：
+- `acceptable_cycles`：可接受周期集合（1–2 个，允许包含 `UNCERTAIN`）
+- `human_turning_points`：图上清晰可见的 0–2 个主要结构拐点日期/K 线索引（用于非循环的 G6 检验）
+- `must_appear`：**必须出现**的核心确定性对象（如：关键未补跳空/突破缺口、有效未破的 MHL/MLH、明显区间上下沿）
+- `must_not_appear`：**绝对禁止出现**的误导对象（如：区间上沿的 `BULLISH` 双底、已突破失效的假 MLH、把 V 反转判成震荡、假窄通道等）
+
+---
+
+## 3. 正式验收门禁（全部以 `分子 / 分母` + 置信区间报告）
+
+| 编号 | 检验维度 | 评测口径与通过标准（禁止循环指标） |
+|---|---|---|
+| **G1+G2** | **覆盖率—稳定性权衡曲线（无互斥死线）** | 输出共识窗口 `±3 / ±5 / ±8` 三档的 **有效覆盖率 `(N - u) / N`** vs **非 `uncertain` 样本在 `±8` 起点偏移与 `-1/-2` 终点偏移下的剩余翻转率 `f / c`** 权衡曲线，由人工选定工作点（要求工作点覆盖率 `>= 70%` 且剩余翻转案例逐张可解释）。 |
+| **G3** | **解耦阈值扰动（`±35%`）下的决策稳定性** | 不确定带固定为绝对带宽（`efficiency ∈ [0.27, 0.41]`），**不随 `tr_efficiency_max` 扰动漂移**。对 `EngineThresholds` 各决策阈值做 **`±35%`** 扰动，输出 `BPA-NEV-003` 决策级翻转 **`k / N` + Wilson 95% 置信区间**，并**逐张列出所有翻转案例**（不以小样本单一百分比作伪硬门槛）。 |
+| **G4** | **周期可接受集合命中率（联动覆盖率）** | 必须**同时报告三项**：（a）有效覆盖率 `(N - u) / N`；（b）覆盖内命中率 `hits_certain / (N - u)`（目标 `>= 85%` 且不低于 `human_self_consistency - 5%`）；（c）全量样本命中率 `hits_all / N`（防靠大量标 `UNCERTAIN` 刷高命中率）。 |
+| **G5a** | **必禁对象错误放行率（Precision / False Positive）** | **`0 / N`（零容忍）**：震荡上沿假多头双底、`CANDIDATE` 泄漏进 Pass-2 Prompt、已突破失效的假 MHL/MLH、未来函数/向左回填、重绘形态，全部必须为 `0`。 |
+| **G5b** | **必需对象检出召回率（Required-Object Recall）** | 对期望表标注的所有 `must_appear` 核心对象（关键未补缺口、有效 MHL/MLH、区间边界），代码检出比例 **`>= 80%`**（按 `detected / total_required` 报告，防止系统靠"少画/不画"蒙混 G5a）。 |
+| **G6** | **非循环分段拐点对齐检验** | 废除循环的 `ltf_market_cycle == segments[-1].cycle` 指标；改为比较 **代码分段边界 vs 人工标注的 `human_turning_points`**，允许误差 `±6` 根 K 线，记录对齐比例 `aligned / total_turning_points`（目标 `>= 80%`）并逐张输出偏差根数。 |
+| **G7** | **严格零未来函数与因果前缀一致** | `detect_causal_swings`、`compute_atr`、`mark_major_swings` 在全部独立样本上执行前缀一致性测试：**`100%`（`N / N`）通过**。 |
+| **G8** | **参数消融、冗余清理与保守模式代价审计** | （a）每个核心参数须有独立触发或消融贡献（`tr_overlap_min` vs `tr_pullback_min` 若消融均为 `0 / N` 则精简）；（b）统计 `ValidationResult.rejected_by_cycle_uncertain_rr` 日志计数，明确量化 `cycle_uncertain=True` 强制 `2.0R` 拦掉顺势单的真实代价。 |
+
+---
+
+## 4. 报告与变更纪律
+
+1. 任何评测报告必须同时给出 **`分子 / 分母`** 与 **Wilson 95% CI**（必要时附逐张样本明细），严禁在小样本上只报裸百分比。
+2. 任何单测修改必须在提交信息与变更说明中明确标注：**"修正失真合成测试数据"** 还是 **"业务口径变更"**。
+3. 仅当 **封存的 B 批终考** 通过全部门禁并获用户明确确认后，才允许：
+   - 将 `fix/pa-v31-layer1-hardening` 合入 `main`；
+   - 解冻并进入 AI Pass-1 / Pass-2 读图层评测。
