@@ -189,7 +189,7 @@ def _extract_1d_anchors(
                 AnchorLine(
                     kind="1D_MAJOR_HL",
                     price=round(snap_1d.major_hl_price, 4),
-                    label=f"1D MHL {snap_1d.major_hl_price:.2f}",
+                    label=f"1D 主要支撑 {snap_1d.major_hl_price:.2f}",
                     priority=1,
                 )
             )
@@ -198,7 +198,7 @@ def _extract_1d_anchors(
                 AnchorLine(
                     kind="1D_MAJOR_LH",
                     price=round(snap_1d.major_lh_price, 4),
-                    label=f"1D MLH {snap_1d.major_lh_price:.2f}",
+                    label=f"1D 主要压力 {snap_1d.major_lh_price:.2f}",
                     priority=1,
                 )
             )
@@ -242,7 +242,7 @@ def _extract_1d_anchors(
                 AnchorLine(
                     kind="1D_MAJOR_HL",
                     price=round(snap_1d.major_hl_price, 4),
-                    label=f"1D MHL {snap_1d.major_hl_price:.2f}",
+                    label=f"1D 主要支撑 {snap_1d.major_hl_price:.2f}",
                     priority=1 if is_bull_ch else 2,
                 )
             )
@@ -251,7 +251,7 @@ def _extract_1d_anchors(
                 AnchorLine(
                     kind="1D_MAJOR_LH",
                     price=round(snap_1d.major_lh_price, 4),
-                    label=f"1D MLH {snap_1d.major_lh_price:.2f}",
+                    label=f"1D 主要压力 {snap_1d.major_lh_price:.2f}",
                     priority=1 if not is_bull_ch else 2,
                 )
             )

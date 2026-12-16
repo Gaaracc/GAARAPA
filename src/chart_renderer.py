@@ -534,6 +534,18 @@ def _plot_context_panel(
     ema = full_ema[start_shift:]
     n = len(ltf)
 
+    # Exact coordinate mapping from snapshot bar_idx -> local display x (handles df_1d > 140 bars cleanly)
+    snap_last_idx = snapshot.active_channel.end_idx if snapshot.active_channel is not None else (n_total - 1)
+    snap_offset = snap_last_idx - (n - 1)
+
+    def _to_local_x(bar_idx: Optional[int], default_x: int) -> int:
+        if bar_idx is None:
+            return max(0, min(default_x, max(0, n - 2)))
+        lx = int(bar_idx) - snap_offset
+        if lx < 0:
+            return 0  # Confirmed before left edge of visible window -> legitimately spans from x=0
+        return min(lx, max(0, n - 2))
+
     _draw_candlesticks(ax, ltf)
     ax.plot(np.arange(n), ema, color=EMA_COLOR, linewidth=1.35, alpha=0.88, zorder=4)
 
@@ -547,11 +559,22 @@ def _plot_context_panel(
     micro_start = max(0, n - 30)
     ax.axvspan(micro_start - 0.5, n - 0.5, color="#94A3B8", alpha=0.055, zorder=1)
 
-    # State-adaptive primary structure (clean, restrained)
-    ray_levels: list[tuple[float, dict[str, Any]]] = []
+    # Unified level collection with causal origin_x & semantic deduplication via merge_same_price_levels
+    level_items: list[PriceLevelItem] = []
+    origin_x_by_kind: dict[str, int] = {}
+    style_by_kind: dict[str, tuple[str, str, float, str]] = {
+        "1D_GAP_EDGE": (GAP_COLOR, ":", 1.0, "#FFFBEB"),
+        "1D_TR_HIGH": ("#475569", "--", 0.95, "#F8FAFC"),
+        "1D_TR_LOW": ("#475569", "--", 0.95, "#F8FAFC"),
+        "1D_MAJOR_HL": ("#059669", "-.", 0.95, "#FFFFFF"),
+        "1D_MAJOR_LH": ("#DC2626", "-.", 0.95, "#FFFFFF"),
+        "1D_MM_TARGET": (MM_COLOR, "--", 0.95, "#F0F9FF"),
+        "1D_PB_50": ("#7C3AED", ":", 0.95, "#FFFFFF"),
+    }
 
     if snapshot.ltf_market_cycle == "TRADING_RANGE":
-        tr_start = max(0, n - min(65, n))
+        tr_start = _to_local_x(snapshot.tr_start_idx, max(0, n - min(65, n)))
+        tr_start = max(0, min(tr_start, max(0, n - 4)))
         ax.add_patch(
             mpatches.Rectangle(
                 (tr_start - 0.4, snapshot.range_low),
@@ -565,27 +588,41 @@ def _plot_context_panel(
                 zorder=1,
             )
         )
-        ray_levels.append(
-            (snapshot.range_high, {"x0": tr_start, "lbl": f"区间上沿 {snapshot.range_high:.2f}", "col": "#475569", "ls": "--", "lw": 0.95, "bg": "#F8FAFC", "bold": False})
+        level_items.append(
+            PriceLevelItem(
+                price=snapshot.range_high,
+                label=f"区间上沿 {snapshot.range_high:.2f}",
+                layer="LAYER_1B",
+                kind="1D_TR_HIGH",
+                priority=1,
+            )
         )
-        ray_levels.append(
-            (snapshot.range_low, {"x0": tr_start, "lbl": f"区间下沿 {snapshot.range_low:.2f}", "col": "#475569", "ls": "--", "lw": 0.95, "bg": "#F8FAFC", "bold": False})
+        level_items.append(
+            PriceLevelItem(
+                price=snapshot.range_low,
+                label=f"区间下沿 {snapshot.range_low:.2f}",
+                layer="LAYER_1B",
+                kind="1D_TR_LOW",
+                priority=1,
+            )
         )
+        origin_x_by_kind["1D_TR_HIGH"] = tr_start
+        origin_x_by_kind["1D_TR_LOW"] = tr_start
     else:
-        drew_real = _draw_structural_lines(ax, snapshot.structural_lines, start_shift=start_shift, n=n)
+        drew_real = _draw_structural_lines(ax, snapshot.structural_lines, start_shift=snap_offset, n=n)
         if not drew_real:
             ch = snapshot.active_channel
-            x0 = max(0, ch.start_idx - start_shift)
-            x1 = min(n - 1, ch.end_idx - start_shift)
+            x0 = max(0, ch.start_idx - snap_offset)
+            x1 = min(n - 1, ch.end_idx - snap_offset)
             if x1 > x0:
                 ax.plot([x0, x1], [ch.upper_start, ch.upper_end], color=CHANNEL_COLOR, linestyle="--", linewidth=1.05, alpha=0.65, zorder=5)
                 ax.plot([x0, x1], [ch.lower_start, ch.lower_end], color=CHANNEL_COLOR, linestyle="--", linewidth=1.05, alpha=0.65, zorder=5)
 
-    # TTR / Barbwire subtle hatched zone (if inside visible range)
+    # TTR / Barbwire subtle hatched zone (only inside its real causal span)
     if snapshot.ttr_box is not None:
         tb_s, tb_e, tb_lo, tb_hi = snapshot.ttr_box
-        ls_i = max(0, tb_s - start_shift)
-        le_i = min(n - 1, tb_e - start_shift)
+        ls_i = max(0, tb_s - snap_offset)
+        le_i = min(n - 1, tb_e - snap_offset)
         if le_i > ls_i:
             ax.add_patch(
                 mpatches.Rectangle(
@@ -601,39 +638,140 @@ def _plot_context_panel(
                 )
             )
 
-    # At most 1 nearest unfilled gap within visible range (ray from right 40%)
-    vis_gaps = [g for g in snapshot.open_gap_edges if y_vis_min - y_pad <= g <= y_vis_max + y_pad]
-    if vis_gaps:
-        nearest_g = min(vis_gaps, key=lambda g: abs(g - snapshot.current_price))
-        ray_levels.append(
-            (nearest_g, {"x0": int(n * 0.55), "lbl": f"缺口 {nearest_g:.2f}", "col": GAP_COLOR, "ls": ":", "lw": 1.0, "bg": "#FFFBEB", "bold": False})
+    # At most 1 nearest unfilled gap within visible range — strictly projected RIGHTWARD from causal origin bar
+    vis_gap_anchors = [
+        ga for ga in snapshot.open_gap_anchors
+        if y_vis_min - y_pad <= ga.price <= y_vis_max + y_pad
+    ]
+    if vis_gap_anchors:
+        nearest_ga = min(vis_gap_anchors, key=lambda ga: abs(ga.price - snapshot.current_price))
+        gx0 = _to_local_x(nearest_ga.bar_idx, int(n * 0.60))
+        if nearest_ga.edge_high > nearest_ga.edge_low:
+            ax.add_patch(
+                mpatches.Rectangle(
+                    (gx0 - 0.3, nearest_ga.edge_low),
+                    (n - 1 - gx0) + 0.95,
+                    max(nearest_ga.edge_high - nearest_ga.edge_low, 1e-6),
+                    facecolor="#F59E0B",
+                    edgecolor="none",
+                    alpha=0.11,
+                    zorder=1,
+                )
+            )
+        level_items.append(
+            PriceLevelItem(
+                price=nearest_ga.price,
+                label=f"未补缺口 {nearest_ga.price:.2f}",
+                layer="LAYER_1A",
+                kind="1D_GAP_EDGE",
+                priority=1,
+            )
         )
+        origin_x_by_kind["1D_GAP_EDGE"] = gx0
+    else:
+        vis_gaps = [g for g in snapshot.open_gap_edges if y_vis_min - y_pad <= g <= y_vis_max + y_pad]
+        if vis_gaps:
+            nearest_g = min(vis_gaps, key=lambda g: abs(g - snapshot.current_price))
+            level_items.append(
+                PriceLevelItem(
+                    price=nearest_g,
+                    label=f"未补缺口 {nearest_g:.2f}",
+                    layer="LAYER_1A",
+                    kind="1D_GAP_EDGE",
+                    priority=1,
+                )
+            )
+            origin_x_by_kind["1D_GAP_EDGE"] = int(n * 0.60)
+
+    # Major structural support / resistance strictly projected rightward from causal swing bar_idx
+    if snapshot.major_hl_price is not None and (y_vis_min - y_pad <= snapshot.major_hl_price <= y_vis_max + y_pad):
+        level_items.append(
+            PriceLevelItem(
+                price=snapshot.major_hl_price,
+                label=f"主要支撑 {snapshot.major_hl_price:.2f}",
+                layer="LAYER_1B",
+                kind="1D_MAJOR_HL",
+                priority=1,
+            )
+        )
+        origin_x_by_kind["1D_MAJOR_HL"] = _to_local_x(snapshot.major_hl_bar_idx, int(n * 0.55))
+    if snapshot.major_lh_price is not None and (y_vis_min - y_pad <= snapshot.major_lh_price <= y_vis_max + y_pad):
+        level_items.append(
+            PriceLevelItem(
+                price=snapshot.major_lh_price,
+                label=f"主要压力 {snapshot.major_lh_price:.2f}",
+                layer="LAYER_1B",
+                kind="1D_MAJOR_LH",
+                priority=1,
+            )
+        )
+        origin_x_by_kind["1D_MAJOR_LH"] = _to_local_x(snapshot.major_lh_bar_idx, int(n * 0.55))
 
     # At most 1 nearest Measured Move target within visible range
     vis_mms = [mm for mm in snapshot.measured_moves if y_vis_min - y_pad <= mm.price <= y_vis_max + y_pad]
     if vis_mms:
         nearest_mm = min(vis_mms, key=lambda m_item: abs(m_item.price - snapshot.current_price))
-        ray_levels.append(
-            (nearest_mm.price, {"x0": int(n * 0.65), "lbl": f"MM {nearest_mm.price:.2f}", "col": MM_COLOR, "ls": "--", "lw": 0.95, "bg": "#F0F9FF", "bold": False})
+        level_items.append(
+            PriceLevelItem(
+                price=nearest_mm.price,
+                label=f"等距目标 {nearest_mm.price:.2f}",
+                layer="LAYER_1B",
+                kind="1D_MM_TARGET",
+                priority=2,
+            )
         )
+        origin_x_by_kind["1D_MM_TARGET"] = int(n * 0.65)
 
-    # Extra caller-provided levels (e.g., MHL / MLH / on-demand 50% PB)
+    # Extra caller-provided levels (e.g., on-demand 50% PB)
     if extra_levels:
-        for y_v, lbl, col, ls, x_frac in extra_levels:
+        for idx_ex, (y_v, lbl, col, ls, x_frac) in enumerate(extra_levels):
             if y_vis_min - y_pad <= y_v <= y_vis_max + y_pad:
-                ray_levels.append(
-                    (y_v, {"x0": int(n * x_frac), "lbl": lbl, "col": col, "ls": ls, "lw": 0.95, "bg": "#FFFFFF", "bold": False})
+                ex_kind = f"EXTRA_{idx_ex}"
+                level_items.append(
+                    PriceLevelItem(
+                        price=y_v,
+                        label=lbl,
+                        layer="LAYER_1B",
+                        kind=ex_kind,
+                        priority=2,
+                    )
                 )
+                origin_x_by_kind[ex_kind] = int(n * x_frac)
+                style_by_kind[ex_kind] = (col, ls, 0.95, "#FFFFFF")
 
-    # Keep at most 4 cleanest levels by proximity to current price
-    ray_levels.sort(key=lambda item: abs(item[0] - snapshot.current_price))
-    ray_levels = ray_levels[:4]
+    # Semantic deduplication (merges co-located levels e.g. 主要压力 430.50 + 区间上沿)
+    merged_levels = merge_same_price_levels(
+        level_items,
+        atr=atr_ref,
+        current_price=snapshot.current_price,
+        tol_atr=0.14,
+        max_layer1a=1,
+        max_layer1b=3,
+    )
+
+    ray_levels: list[tuple[float, dict[str, Any]]] = []
+    for lv in merged_levels:
+        col, ls, lw, bg = style_by_kind.get(lv.kind, ("#475569", "--", 0.95, "#FFFFFF"))
+        ray_levels.append(
+            (
+                lv.price,
+                {
+                    "x0": origin_x_by_kind.get(lv.kind, int(n * 0.55)),
+                    "lbl": lv.label,
+                    "col": col,
+                    "ls": ls,
+                    "lw": lw,
+                    "bg": bg,
+                    "bold": False,
+                },
+            )
+        )
 
     extra_ys = [item[0] for item in ray_levels]
     y_lo_f, y_hi_f = _set_clean_ylim(ax, ltf, ema, extra_ys=extra_ys)
     min_gap = max((y_hi_f - y_lo_f) * 0.058, 1e-6)
     x_ray_end = n + 0.5
-    x_right = n + 13.5
+    x_right = n + 14.5
 
     for orig_y, adj_y, meta in _spread_y_positions(ray_levels, min_gap=min_gap):
         _draw_ray_with_label(
@@ -646,7 +784,7 @@ def _plot_context_panel(
             color=meta["col"],
             linestyle=meta["ls"],
             linewidth=meta["lw"],
-            alpha=0.78,
+            alpha=0.80,
             bg_face=meta["bg"],
             is_bold=meta["bold"],
             zorder=5,
@@ -656,8 +794,8 @@ def _plot_context_panel(
     _draw_current_price_tag(ax, ltf, n, x_right)
     _apply_time_xaxis(ax, ltf, snapshot.ltf_timeframe)
 
-    # Concise left->right story summary in subtitle (no bulky pastel banner!)
-    seg_story = " → ".join(s.label_zh for s in snapshot.segments[-2:]) if snapshot.segments else _cycle_cn(snapshot.ltf_market_cycle)
+    # Concise left->right pivot-based story summary in subtitle (no bulky pastel banner!)
+    seg_story = " → ".join(s.label_zh for s in snapshot.segments[-3:]) if snapshot.segments else _cycle_cn(snapshot.ltf_market_cycle)
     last_close = float(ltf["close"].iloc[-1])
     last_ema = float(ema[-1])
     flags: list[str] = []
@@ -1071,7 +1209,7 @@ def _plot_1h_drilldown_panel(
     y_lo_f, y_hi_f = _set_clean_ylim(ax, sub, sub_ema, extra_ys=extra_ys)
     min_gap = max((y_hi_f - y_lo_f) * 0.058, 1e-6)
     x_ray_end = m + 0.4
-    x_right = m + 12.0
+    x_right = m + 15.5
 
     visible_items: list[tuple[float, PriceLevelItem]] = [(lv.price, lv) for lv in merged_levels]
     for orig_y, adj_y, lv in _spread_y_positions(visible_items, min_gap=min_gap):
@@ -1182,11 +1320,7 @@ def render_four_scale_charts(
         fig, ax = plt.subplots(figsize=(1500 / 150, 700 / 150), dpi=150)
         extra_1d: list[tuple[float, str, str, str, float]] = []
         if should_plot_pb50(snapshot_1d) and snapshot_1d.pb_50_price is not None:
-            extra_1d.append((snapshot_1d.pb_50_price, f"50%PB {snapshot_1d.pb_50_price:.2f}", "#7C3AED", ":", 0.65))
-        if snapshot_1d.major_hl_price is not None:
-            extra_1d.append((snapshot_1d.major_hl_price, f"MHL {snapshot_1d.major_hl_price:.2f}", "#059669", "-.", 0.55))
-        if snapshot_1d.major_lh_price is not None:
-            extra_1d.append((snapshot_1d.major_lh_price, f"MLH {snapshot_1d.major_lh_price:.2f}", "#DC2626", "-.", 0.55))
+            extra_1d.append((snapshot_1d.pb_50_price, f"50%回调 {snapshot_1d.pb_50_price:.2f}", "#7C3AED", ":", 0.65))
         _plot_context_panel(ax, df_1d_ctx, snapshot_1d, show_bars=100, extra_levels=extra_1d)
         fig.subplots_adjust(top=0.90, bottom=0.10, left=0.02, right=0.915)
         fig.savefig(p_1d_ctx, facecolor=BG_COLOR)
@@ -1389,7 +1523,7 @@ def render_invalidation_chart(
     _draw_candlesticks(ax, sub)
     ax.plot(np.arange(m), sub_ema, color=EMA_COLOR, linewidth=1.4, alpha=0.90, zorder=4)
 
-    swing_tag = "MHL" if direction.upper() == "LONG" else "MLH"
+    swing_tag = "主要支撑" if direction.upper() == "LONG" else "主要压力"
     x_ray_end = m + 0.4
     x_right = m + 11.5
     y_lo_f, y_hi_f = _set_clean_ylim(

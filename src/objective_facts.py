@@ -644,8 +644,14 @@ def merge_same_price_levels(
         else:
             ex = merged[hit_idx]
             combined_srcs = list(dict.fromkeys(ex.source_labels + (item.source_labels or [item.label])))
-            # Build concise dual-source display label (e.g., "PDH 6012.50 + 1D 区间上沿")
-            short_new = item.label.split(" ")[0] if len(item.label) > 12 else item.label
+            # Build concise dual-source display label (e.g., "主要压力 430.50 + 区间上沿")
+            parts = item.label.rsplit(" ", 1)
+            if len(parts) == 2 and parts[1].replace(".", "", 1).replace("-", "", 1).isdigit():
+                short_new = parts[0]
+            else:
+                short_new = item.label.split(" ")[0] if len(item.label) > 12 else item.label
+            if ex.label.startswith("1D ") and short_new.startswith("1D "):
+                short_new = short_new[3:]
             if short_new not in ex.label:
                 new_lbl = f"{ex.label} + {short_new}"
             else:

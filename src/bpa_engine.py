@@ -24,6 +24,7 @@ from src.schemas import (
     MarketCycle,
     MarketSegment,
     MeasuredMoveLevel,
+    OpenGapAnchor,
     StructuralLine,
     SwingPoint,
 )
@@ -295,7 +296,11 @@ def fit_channel_window(
         cycle: MarketCycle = "SPIKE_BULL"
     elif is_bear_spike:
         cycle = "SPIKE_BEAR"
-    elif abs(norm_slope) < 0.045 or (efficiency < 0.28 and pullback_depth > 0.62):
+    elif (
+        abs(norm_slope) < 0.045
+        or (efficiency < 0.28 and pullback_depth > 0.62)
+        or (pullback_depth >= 0.78 and efficiency < 0.48)
+    ):
         cycle = "TRADING_RANGE"
     elif norm_slope > 0:
         if (
@@ -637,9 +642,14 @@ def _detect_swing_patterns(
     highs = [s for s in live_swings if s.kind == "HIGH"]
     lows = [s for s in live_swings if s.kind == "LOW"]
 
-    # 1. Double Bottom (including HL DB and LL fakeout DB flags)
+    # 1. Double Bottom (with honest lifecycle: CANDIDATE / DEVELOPING / CONFIRMED + no skipped deeper low)
     if len(lows) >= 2:
         p1, p2 = lows[-2], lows[-1]
+        # Avoid skipping a significantly deeper swing low right before p1 (e.g. TR bottom triple test)
+        if len(lows) >= 3:
+            p0 = lows[-3]
+            if (p1.bar_idx - p0.bar_idx) <= 18 and p0.price < min(p1.price, p2.price) - 0.35 * atr_val:
+                p1 = p0
         span = p2.bar_idx - p1.bar_idx
         between_highs = [s for s in highs if p1.bar_idx < s.bar_idx < p2.bar_idx]
         if between_highs and 6 <= span <= 140 and (n - 1 - p2.bar_idx) <= recency_limit:
@@ -650,12 +660,20 @@ def _detect_swing_patterns(
             if leg_height >= 1.1 * atr_val and price_diff <= max(1.1 * atr_val, 0.28 * leg_height):
                 if current_close >= p2.price - 0.15 * atr_val and current_close <= neck.price + 1.2 * atr_val:
                     variant = "HL DB" if p2.price > p1.price + 0.1 * atr_val else ("LL DB" if p2.price < p1.price - 0.1 * atr_val else "Exact DB")
+                    bounce_ratio = (current_close - p2.price) / leg_height
+                    if current_close > neck.price + 0.15 * atr_val:
+                        db_lifecycle: Literal["CANDIDATE", "DEVELOPING", "CONFIRMED"] = "CONFIRMED"
+                    elif bounce_ratio >= 0.42:
+                        db_lifecycle = "DEVELOPING"
+                    else:
+                        db_lifecycle = "CANDIDATE"
                     mm = float(neck.price + leg_height)
                     patterns.append(
                         CandidatePattern(
                             pattern_type="DOUBLE_BOTTOM",
                             scale=scale,
                             direction_hint="BULLISH",
+                            lifecycle_status=db_lifecycle,
                             span_bars=span,
                             confidence_geom=float(max(0.55, 0.90 - 0.22 * (price_diff / max(atr_val, 1e-9)))),
                             key_points=[
@@ -665,13 +683,20 @@ def _detect_swing_patterns(
                             ],
                             neckline_price=neck.price,
                             measured_move_target=mm,
-                            description=f"{scale} {variant} across {span} bars (DB1={p1.price:.4f}, DB2={p2.price:.4f}, Neck={neck.price:.4f})",
+                            description=(
+                                f"{scale} {variant} [{db_lifecycle}] across {span} bars "
+                                f"(DB1={p1.price:.4f}, DB2={p2.price:.4f}, Neck={neck.price:.4f})"
+                            ),
                         )
                     )
 
-    # 2. Double Top (including LH DT and HH fakeout DT flags)
+    # 2. Double Top (with honest lifecycle: CANDIDATE / DEVELOPING / CONFIRMED + no skipped higher high)
     if len(highs) >= 2:
         p1, p2 = highs[-2], highs[-1]
+        if len(highs) >= 3:
+            p0 = highs[-3]
+            if (p1.bar_idx - p0.bar_idx) <= 18 and p0.price > max(p1.price, p2.price) + 0.35 * atr_val:
+                p1 = p0
         span = p2.bar_idx - p1.bar_idx
         between_lows = [s for s in lows if p1.bar_idx < s.bar_idx < p2.bar_idx]
         if between_lows and 6 <= span <= 140 and (n - 1 - p2.bar_idx) <= recency_limit:
@@ -681,12 +706,20 @@ def _detect_swing_patterns(
             if leg_height >= 1.1 * atr_val and price_diff <= max(1.1 * atr_val, 0.28 * leg_height):
                 if current_close <= p2.price + 0.15 * atr_val and current_close >= neck.price - 1.2 * atr_val:
                     variant = "LH DT" if p2.price < p1.price - 0.1 * atr_val else ("HH DT" if p2.price > p1.price + 0.1 * atr_val else "Exact DT")
+                    drop_ratio = (p2.price - current_close) / leg_height
+                    if current_close < neck.price - 0.15 * atr_val:
+                        dt_lifecycle: Literal["CANDIDATE", "DEVELOPING", "CONFIRMED"] = "CONFIRMED"
+                    elif drop_ratio >= 0.42:
+                        dt_lifecycle = "DEVELOPING"
+                    else:
+                        dt_lifecycle = "CANDIDATE"
                     mm = float(neck.price - leg_height)
                     patterns.append(
                         CandidatePattern(
                             pattern_type="DOUBLE_TOP",
                             scale=scale,
                             direction_hint="BEARISH",
+                            lifecycle_status=dt_lifecycle,
                             span_bars=span,
                             confidence_geom=float(max(0.55, 0.90 - 0.22 * (price_diff / max(atr_val, 1e-9)))),
                             key_points=[
@@ -696,7 +729,10 @@ def _detect_swing_patterns(
                             ],
                             neckline_price=neck.price,
                             measured_move_target=mm,
-                            description=f"{scale} {variant} across {span} bars (DT1={p1.price:.4f}, DT2={p2.price:.4f}, Neck={neck.price:.4f})",
+                            description=(
+                                f"{scale} {variant} [{dt_lifecycle}] across {span} bars "
+                                f"(DT1={p1.price:.4f}, DT2={p2.price:.4f}, Neck={neck.price:.4f})"
+                            ),
                         )
                     )
 
@@ -1715,72 +1751,181 @@ _SEGMENT_LABEL_ZH: dict[str, str] = {
 }
 
 
+def extract_open_gap_anchors(df: pd.DataFrame, lookback: int = 24) -> list[OpenGapAnchor]:
+    """Return strictly causal unfilled gaps with exact origin bar_idx (prevents leftward backfilling)."""
+    n = len(df)
+    if n < 3:
+        return []
+    h = df["high"].to_numpy(dtype=float)
+    l = df["low"].to_numpy(dtype=float)
+    scan_start = max(1, n - lookback)
+    anchors: list[OpenGapAnchor] = []
+    seen_prices: set[float] = set()
+
+    for i in range(scan_start, n):
+        # 1. Traditional adjacent open gap (bar[i] vs bar[i-1])
+        if l[i] > h[i - 1] and float(np.min(l[i:])) > h[i - 1]:
+            p = round(float(h[i - 1]), 4)
+            if p not in seen_prices:
+                seen_prices.add(p)
+                anchors.append(
+                    OpenGapAnchor(bar_idx=i - 1, price=p, edge_low=p, edge_high=round(float(l[i]), 4), direction="UP")
+                )
+        elif h[i] < l[i - 1] and float(np.max(h[i:])) < l[i - 1]:
+            p = round(float(l[i - 1]), 4)
+            if p not in seen_prices:
+                seen_prices.add(p)
+                anchors.append(
+                    OpenGapAnchor(bar_idx=i - 1, price=p, edge_low=round(float(h[i]), 4), edge_high=p, direction="DOWN")
+                )
+        # 2. 3-bar micro/breakout gap (bar[i] vs bar[i-2])
+        if i >= 2:
+            if l[i] > h[i - 2] and float(np.min(l[i:])) > h[i - 2]:
+                p = round(float(h[i - 2]), 4)
+                if p not in seen_prices:
+                    seen_prices.add(p)
+                    anchors.append(
+                        OpenGapAnchor(bar_idx=i - 2, price=p, edge_low=p, edge_high=round(float(l[i]), 4), direction="UP")
+                    )
+            elif h[i] < l[i - 2] and float(np.max(h[i:])) < l[i - 2]:
+                p = round(float(l[i - 2]), 4)
+                if p not in seen_prices:
+                    seen_prices.add(p)
+                    anchors.append(
+                        OpenGapAnchor(bar_idx=i - 2, price=p, edge_low=round(float(h[i]), 4), edge_high=p, direction="DOWN")
+                    )
+
+    return anchors[-4:]
+
+
+def _is_expanding_trading_range(sub_df: pd.DataFrame) -> bool:
+    """True when second half of a TRADING_RANGE segment expands both high and low wider than first half."""
+    w = len(sub_df)
+    if w < 14:
+        return False
+    mid = w // 2
+    h1, l1 = float(sub_df["high"].iloc[:mid].max()), float(sub_df["low"].iloc[:mid].min())
+    h2, l2 = float(sub_df["high"].iloc[mid:].max()), float(sub_df["low"].iloc[mid:].min())
+    r1 = max(h1 - l1, 1e-9)
+    r2 = max(h2 - l2, 1e-9)
+    return (r2 >= 1.22 * r1) and (h2 > h1) and (l2 < l1)
+
+
 def segment_market_structure(
     df: pd.DataFrame,
     atr: pd.Series,
     ema20: pd.Series,
     max_segments: int = 4,
+    swings: Optional[list[SwingPoint]] = None,
 ) -> list[MarketSegment]:
-    """Causally partition the active window [0..n-1] into 1..4 non-overlapping market-cycle segments."""
+    """Causally partition [0..n-1] at REAL structural turning points (never fixed 25%/75% quarters)."""
     n = len(df)
-    if n < 16:
+    if n < 18:
         ch = fit_channel_window(df, atr, ema20, window_bars=n)
         return [
             MarketSegment(
                 start_idx=0,
                 end_idx=max(0, n - 1),
                 cycle=ch.classification,
+                local_regime=ch.classification,
                 label_zh=_SEGMENT_LABEL_ZH.get(ch.classification, "震荡区间"),
             )
         ]
 
-    # Divide into 3-4 causal chunks of ~28-38 bars, classify each chunk, then merge same-regime neighbors
-    num_chunks = 4 if n >= 100 else (3 if n >= 60 else 2)
-    edges = [int(round(i * n / num_chunks)) for i in range(num_chunks + 1)]
+    min_seg_len = max(14, n // 7)
+    atr_ref = max(float(atr.iloc[-1]), 1e-9)
+    highs = df["high"].to_numpy(dtype=float)
+    lows = df["low"].to_numpy(dtype=float)
+
+    # 1. Gather real structural turning points: global extrema + major confirmed swings
+    pivot_candidates: list[tuple[float, int]] = []
+    g_lo_idx = int(np.argmin(lows))
+    g_hi_idx = int(np.argmax(highs))
+    total_span_px = max(float(highs[g_hi_idx] - lows[g_lo_idx]), atr_ref)
+    for g_idx in (g_lo_idx, g_hi_idx):
+        if min_seg_len <= g_idx <= n - min_seg_len:
+            pivot_candidates.append((total_span_px * 2.0, g_idx))
+
+    if swings:
+        for k in range(1, len(swings) - 1):
+            prev_s, curr_s, next_s = swings[k - 1], swings[k], swings[k + 1]
+            if not (min_seg_len <= curr_s.bar_idx <= n - min_seg_len):
+                continue
+            prom = min(abs(curr_s.price - prev_s.price), abs(curr_s.price - next_s.price))
+            if prom >= 2.2 * atr_ref:
+                pivot_candidates.append((prom, curr_s.bar_idx))
+
+    # Pick up to 3 most prominent well-spaced structural split points
+    pivot_candidates.sort(key=lambda item: (-item[0], item[1]))
+    chosen_splits: list[int] = []
+    for _, idx in pivot_candidates:
+        if all(abs(idx - ex) >= min_seg_len for ex in chosen_splits):
+            chosen_splits.append(idx)
+        if len(chosen_splits) >= 3:
+            break
+
+    edges = [0] + sorted(chosen_splits) + [n - 1]
+
     raw_segs: list[MarketSegment] = []
-    for k in range(num_chunks):
+    for k in range(len(edges) - 1):
         s_idx = edges[k]
-        e_idx = max(s_idx + 1, edges[k + 1] - 1)
-        if e_idx >= n:
-            e_idx = n - 1
+        e_idx = edges[k + 1]
+        if e_idx - s_idx < 5:
+            continue
         sub_df = df.iloc[s_idx : e_idx + 1]
         sub_atr = atr.iloc[s_idx : e_idx + 1]
         sub_ema = ema20.iloc[s_idx : e_idx + 1]
-        if len(sub_df) < 5:
-            continue
         ch = fit_channel_window(sub_df, sub_atr, sub_ema, window_bars=len(sub_df))
+        cyc = ch.classification
+        local_reg: str = cyc
+        lbl = _SEGMENT_LABEL_ZH.get(cyc, "震荡区间")
+        if cyc == "TRADING_RANGE" and _is_expanding_trading_range(sub_df):
+            local_reg = "EXPANDING_TRADING_RANGE"
+            lbl = "扩张震荡区间"
         raw_segs.append(
             MarketSegment(
                 start_idx=s_idx,
                 end_idx=e_idx,
-                cycle=ch.classification,
-                label_zh=_SEGMENT_LABEL_ZH.get(ch.classification, "震荡区间"),
+                cycle=cyc,
+                local_regime=local_reg,
+                label_zh=lbl,
             )
         )
 
     if not raw_segs:
-        return []
+        ch = fit_channel_window(df, atr, ema20, window_bars=n)
+        return [
+            MarketSegment(
+                start_idx=0,
+                end_idx=n - 1,
+                cycle=ch.classification,
+                local_regime=ch.classification,
+                label_zh=_SEGMENT_LABEL_ZH.get(ch.classification, "震荡区间"),
+            )
+        ]
 
+    # Merge adjacent segments sharing the exact same regime
     merged: list[MarketSegment] = [raw_segs[0]]
     for seg in raw_segs[1:]:
         prev = merged[-1]
-        if seg.cycle == prev.cycle:
+        if seg.cycle == prev.cycle and seg.local_regime == prev.local_regime:
             merged[-1] = MarketSegment(
                 start_idx=prev.start_idx,
                 end_idx=seg.end_idx,
                 cycle=prev.cycle,
+                local_regime=prev.local_regime,
                 label_zh=prev.label_zh,
             )
         else:
             merged.append(seg)
 
-    # Ensure last segment extends strictly to n - 1
     if merged[-1].end_idx != n - 1:
         last = merged[-1]
         merged[-1] = MarketSegment(
             start_idx=last.start_idx,
             end_idx=n - 1,
             cycle=last.cycle,
+            local_regime=last.local_regime,
             label_zh=last.label_zh,
         )
     return merged[-max_segments:]
@@ -2210,7 +2355,7 @@ def analyze_bpa_structure(
     is_ttr = detect_ttr_low_space(ltf)
     is_micro_ch, micro_dir = detect_micro_channel(ltf)
 
-    # Dual-scale causal swings (zero look-ahead) + Major HL/LH upgrade
+    # Dual-scale causal swings (zero look-ahead) + Major HL/LH upgrade with causal origin bar_idx
     meso_swings = detect_causal_swings(ltf, atr_ltf, atr_mult=1.7, scale="MESO")
     macro_swings = detect_causal_swings(ltf, atr_ltf, atr_mult=3.2, scale="MACRO")
     major_hl_meso, major_lh_meso = mark_major_swings(ltf, meso_swings, atr_ltf)
@@ -2218,8 +2363,31 @@ def analyze_bpa_structure(
     major_hl_price = major_hl_meso if major_hl_meso is not None else major_hl_macro
     major_lh_price = major_lh_meso if major_lh_meso is not None else major_lh_macro
 
-    # Range reference over the active context window
-    range_slice = ltf.iloc[-min(80, len(ltf)) :]
+    hl_src = meso_swings if major_hl_meso is not None else macro_swings
+    lh_src = meso_swings if major_lh_meso is not None else macro_swings
+    major_hl_swings = [s for s in hl_src if s.kind == "LOW" and s.is_major]
+    major_lh_swings = [s for s in lh_src if s.kind == "HIGH" and s.is_major]
+    major_hl_bar_idx = major_hl_swings[-1].bar_idx if major_hl_swings else None
+    major_lh_bar_idx = major_lh_swings[-1].bar_idx if major_lh_swings else None
+
+    # V3.1 Unified causal segments at real structural turning points + TR start index (single source of truth)
+    segments = segment_market_structure(
+        ltf,
+        atr_ltf,
+        ema_ltf,
+        swings=macro_swings if len(macro_swings) >= 3 else meso_swings,
+    )
+    tr_start_idx: Optional[int] = None
+    if segments and segments[-1].cycle == "TRADING_RANGE":
+        tr_start_idx = segments[-1].start_idx
+    elif active_ch.classification == "TRADING_RANGE":
+        tr_start_idx = max(0, len(ltf) - min(65, len(ltf)))
+
+    # Range reference unified with causal TR start when in TRADING_RANGE (never leaks earlier trend bars!)
+    if active_ch.classification == "TRADING_RANGE" and tr_start_idx is not None and (len(ltf) - tr_start_idx) >= 15:
+        range_slice = ltf.iloc[tr_start_idx:]
+    else:
+        range_slice = ltf.iloc[-min(80, len(ltf)) :]
     range_high = float(range_slice["high"].max())
     range_low = float(range_slice["low"].min())
     current_price = float(ltf["close"].iloc[-1])
@@ -2266,12 +2434,11 @@ def analyze_bpa_structure(
         pb_metrics["trend_bars_count"],
         recent_bars,
     )
+    open_gap_anchors = extract_open_gap_anchors(ltf)
     measured_moves.extend(gap_mms)
     buy_score, sell_score, streak_flags = compute_pressure_and_streaks(ltf)
     opening_bar_idx = infer_opening_bar_index(ltf, ltf_timeframe)
 
-    # V2.3 Causal segments, real swing lines, TTR box, MAG20 span, climax bars & expanded setups
-    segments = segment_market_structure(ltf, atr_ltf, ema_ltf)
     structural_lines = fit_swing_structural_lines(
         ltf,
         meso_swings if len(meso_swings) >= 3 else macro_swings,
@@ -2445,7 +2612,11 @@ def analyze_bpa_structure(
         pb_618_price=pb_metrics["pb_618_price"],
         major_hl_price=major_hl_price,
         major_lh_price=major_lh_price,
+        major_hl_bar_idx=major_hl_bar_idx,
+        major_lh_bar_idx=major_lh_bar_idx,
         open_gap_edges=open_gap_edges,
+        open_gap_anchors=open_gap_anchors,
+        tr_start_idx=tr_start_idx,
         buying_pressure_score=buy_score,
         selling_pressure_score=sell_score,
         tlb_bars_since=tlb_bars_since,

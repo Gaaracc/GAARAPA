@@ -257,3 +257,110 @@ def test_chart_protocol_verified_annotation_drawability_gate_and_window_hash() -
         )
 
     assert len(ReasonCode) == 11
+
+
+def test_v31_causal_pivot_segments_pattern_lifecycle_and_zero_backfill_anchors(tmp_path: Path) -> None:
+    """Verify V3.1 underlying engine fixes on a 140-bar TSLA-like trajectory:
+    1. Pivot-based segmentation (splits near real turning points ~42 & ~98, NOT fixed 35/105).
+    2. Right wide two-way swing classified as TRADING_RANGE (NOT BROAD_BEAR_CHANNEL), unified with tr_start_idx & range_low.
+    3. Unconfirmed DOUBLE_BOTTOM marked CANDIDATE (NOT CONFIRMED) and anchors the deeper low (~336-338).
+    4. Unfilled gaps & major swings carry causal origin bar_idx for zero leftward backfilling.
+    """
+    import numpy as np
+    import pandas as pd
+    from src.chart_renderer import render_four_scale_charts
+
+    rng = np.random.default_rng(7)
+    waypoints = [
+        (0, 440.0), (12, 412.0), (20, 422.0), (32, 345.0), (42, 298.0),
+        (54, 338.0), (62, 322.0), (76, 376.0), (84, 360.0), (98, 416.0),
+        (112, 338.0), (118, 388.0), (124, 430.5), (130, 392.0), (134, 344.0), (139, 375.0),
+    ]
+    xs = np.arange(140)
+    base = np.interp(xs, [w[0] for w in waypoints], [w[1] for w in waypoints])
+
+    rows = []
+    cur_dt = datetime(2026, 5, 1, 20, 0, tzinfo=timezone.utc)
+    for i in range(140):
+        while cur_dt.weekday() >= 5:
+            cur_dt += timedelta(days=1)
+        c = float(base[i])
+        prev_c = float(base[i - 1]) if i > 0 else c + 2.0
+        o = prev_c + float(rng.normal(0, 1.5))
+        if i == 135:
+            o, c, h, l = 348.0, 351.0, 353.0, 344.5
+        elif i == 136:
+            o, c, h, l = 360.0, 366.0, 368.5, 358.5
+        elif i == 137:
+            o, c, h, l = 366.0, 370.0, 373.0, 364.0
+        elif i == 138:
+            o, c, h, l = 370.0, 372.5, 376.0, 367.5
+        elif i == 139:
+            o, c, h, l = 372.5, 375.0, 378.5, 370.0
+        else:
+            body_hi, body_lo = max(o, c), min(o, c)
+            h = body_hi + abs(float(rng.normal(3.2, 1.2)))
+            l = body_lo - abs(float(rng.normal(3.2, 1.2)))
+        if i == 42:
+            l = 298.0
+        elif i == 112:
+            l = 338.0
+        elif i == 124:
+            h = 430.5
+        elif i == 134:
+            l = 344.0
+        rows.append(
+            {
+                "bar_close_utc": cur_dt,
+                "open": round(o, 2),
+                "high": round(h, 2),
+                "low": round(l, 2),
+                "close": round(c, 2),
+                "volume": 1_000_000,
+            }
+        )
+        cur_dt += timedelta(days=1)
+
+    df_1d = pd.DataFrame(rows)
+    df_1w = df_1d.iloc[::5].reset_index(drop=True)
+    df_1h = df_1d.iloc[-80:].reset_index(drop=True)
+
+    snap_1d = analyze_bpa_structure(df_1w, df_1d, "TSLA", htf_timeframe="1W", ltf_timeframe="1D")
+
+    # 1. Real turning-point segmentation (not hardcoded 35 / 105)
+    assert len(snap_1d.segments) == 3
+    s0, s1, s2 = snap_1d.segments
+    assert 38 <= s0.end_idx <= 48
+    assert 92 <= s1.end_idx <= 104
+    assert s0.cycle in ("SPIKE_BEAR", "TIGHT_BEAR_CHANNEL", "BROAD_BEAR_CHANNEL")
+    assert s1.cycle in ("SPIKE_BULL", "TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL")
+    assert s2.cycle == "TRADING_RANGE"
+
+    # 2. Unified TR base (range_low matches TR span [tr_start_idx:], not bar 62's 316.82)
+    assert snap_1d.ltf_market_cycle == "TRADING_RANGE"
+    assert snap_1d.tr_start_idx == s2.start_idx
+    assert snap_1d.range_low == pytest.approx(float(df_1d.iloc[snap_1d.tr_start_idx :]["low"].min()), abs=1e-4)
+    assert snap_1d.range_high == pytest.approx(float(df_1d.iloc[snap_1d.tr_start_idx :]["high"].max()), abs=1e-4)
+
+    # 3. DOUBLE_BOTTOM lifecycle is honest (CANDIDATE, not CONFIRMED) and captures deeper low
+    db_list = [p for p in snap_1d.candidate_patterns if p.pattern_type == "DOUBLE_BOTTOM"]
+    assert db_list, "Expected DOUBLE_BOTTOM candidate on 338/344 double test"
+    db = db_list[0]
+    assert db.lifecycle_status == "CANDIDATE"
+    assert db.key_points[0][1] <= 340.0  # Anchored to deeper low (~336-338), not skipped
+
+    # 4. Causal origin bar indices populated for zero leftward backfilling
+    assert snap_1d.major_hl_bar_idx is not None and 90 <= snap_1d.major_hl_bar_idx < len(df_1d)
+    assert snap_1d.major_lh_bar_idx is not None and 85 <= snap_1d.major_lh_bar_idx < len(df_1d)
+    assert snap_1d.open_gap_anchors, "Expected causal open_gap_anchors"
+    assert all(0 <= ga.bar_idx < len(df_1d) and ga.edge_high >= ga.edge_low for ga in snap_1d.open_gap_anchors)
+    assert any(ga.bar_idx == 135 and ga.direction == "UP" for ga in snap_1d.open_gap_anchors)
+
+    # 5. Clear Chinese anchor labels + clean 4-scale render
+    htf_anc = _extract_1d_anchors("TSLA", df_1d, snap_1d, ["TR_EXTREME"], BenchmarkContext(), None)
+    assert all("MHL" not in a.label and "MLH" not in a.label for a in htf_anc.anchor_lines)
+    snap_1h = analyze_bpa_structure(df_1d, df_1h, "TSLA", htf_timeframe="1D", ltf_timeframe="1H", htf_anchors=htf_anc)
+    paths = render_four_scale_charts(df_1w, df_1d, df_1h, snap_1d, snap_1h, tmp_path, "tsla_v31", htf_anchors=htf_anc)
+    assert len(paths) == 4
+    assert all(p.exists() and p.stat().st_size > 10_240 for p in paths.values())
+

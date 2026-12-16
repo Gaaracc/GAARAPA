@@ -1546,9 +1546,9 @@ class FridayPAAssistant:
                 if should_plot_pb50(snapshot_1d) and snapshot_1d.pb_50_price is not None:
                     anchor_bits.append(f"50%回调 {snapshot_1d.pb_50_price:.2f}")
                 if snapshot_1d.major_hl_price is not None:
-                    anchor_bits.append(f"MHL {snapshot_1d.major_hl_price:.2f}")
+                    anchor_bits.append(f"主要支撑 {snapshot_1d.major_hl_price:.2f}")
                 if snapshot_1d.major_lh_price is not None:
-                    anchor_bits.append(f"MLH {snapshot_1d.major_lh_price:.2f}")
+                    anchor_bits.append(f"主要压力 {snapshot_1d.major_lh_price:.2f}")
 
         # State-machine invariant: when Layer-3 forces a downgrade to WAIT, NEVER emit
         # the stale rejected LONG/SHORT/CONDITIONAL entry verdict as the headline conclusion.

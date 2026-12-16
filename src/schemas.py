@@ -129,7 +129,18 @@ class MarketSegment(BaseModel):
     start_idx: int = Field(ge=0)
     end_idx: int = Field(ge=0)
     cycle: MarketCycle
+    local_regime: Optional[str] = Field(default=None, max_length=36)
     label_zh: str = Field(max_length=24)
+
+
+class OpenGapAnchor(BaseModel):
+    """Causal origin-anchored unfilled gap (prevents leftward visual backfilling)."""
+
+    bar_idx: int = Field(ge=0)
+    price: float
+    edge_low: float
+    edge_high: float
+    direction: Literal["UP", "DOWN"]
 
 
 class StructuralLine(BaseModel):
@@ -175,6 +186,7 @@ class CandidatePattern(BaseModel):
     ]
     scale: Literal["MICRO", "MESO", "MACRO"]
     direction_hint: Literal["BULLISH", "BEARISH"]
+    lifecycle_status: Literal["CANDIDATE", "DEVELOPING", "CONFIRMED"] = "CANDIDATE"
     span_bars: int = Field(description="Total horizontal span of the pattern in bars")
     confidence_geom: float = Field(ge=0.0, le=1.0)
     key_points: list[tuple[int, float, str]] = Field(
@@ -268,7 +280,11 @@ class BPAStructureSnapshot(BaseModel):
     active_flags: list[str] = Field(default_factory=list)
     htf_anchors: Optional[HTFAnchors] = None
 
-    # --- V2.3 De-mechanized Causal Structure & Rendering Fields ---
+    # --- V2.3 / V3.1 Causal Structure Origin & Rendering Fields ---
+    major_hl_bar_idx: Optional[int] = None
+    major_lh_bar_idx: Optional[int] = None
+    open_gap_anchors: list[OpenGapAnchor] = Field(default_factory=list)
+    tr_start_idx: Optional[int] = None
     segments: list[MarketSegment] = Field(default_factory=list)
     structural_lines: list[StructuralLine] = Field(default_factory=list)
     climax_bars: list[int] = Field(default_factory=list)
@@ -332,6 +348,7 @@ class BPAStructureSnapshot(BaseModel):
             "candidate_patterns": [
                 {
                     "type": p.pattern_type,
+                    "lifecycle": p.lifecycle_status,
                     "scale": p.scale,
                     "direction": p.direction_hint,
                     "span_bars": p.span_bars,
@@ -365,6 +382,7 @@ class BPAStructureSnapshot(BaseModel):
                     "start_idx": s.start_idx,
                     "end_idx": s.end_idx,
                     "cycle": s.cycle,
+                    "local_regime": s.local_regime,
                     "label_zh": s.label_zh,
                 }
                 for s in self.segments
