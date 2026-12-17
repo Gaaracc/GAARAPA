@@ -33,7 +33,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from src.bpa_engine import compute_ema
+from src.bpa_engine import compute_atr, compute_ema, fit_channel_window
 from src.chart_protocol import VerifiedAnnotation, parse_bar_offset
 from src.objective_facts import ObjectiveFactsBundle, PriceLevelItem, merge_same_price_levels
 from src.schemas import (
@@ -58,7 +58,7 @@ plt.rcParams["axes.unicode_minus"] = False
 
 NY_TZ = ZoneInfo("America/New_York")
 
-# TradingView Pro Light aesthetic palette
+# TradingView Pro Light aesthetic palette (distinct non-colliding EMA & Channel colors)
 BG_COLOR = "#FFFFFF"
 GRID_COLOR = "#EEF1F6"
 SPINE_COLOR = "#CBD5E1"
@@ -66,7 +66,14 @@ BULL_FILL = "#26A69A"
 BULL_EDGE = "#26A69A"
 BEAR_FILL = "#EF5350"
 BEAR_EDGE = "#EF5350"
-EMA_COLOR = "#2962FF"
+EMA_COLOR = "#2563EB"       # Legacy default / 1H EMA20 (Royal Blue)
+EMA_1H_COLOR = "#2563EB"    # 1H EMA20: Royal Blue
+EMA_1D_COLOR = "#EA580C"    # 1D EMA20: Vibrant Orange (consistent across 1D & 1H!)
+EMA_1W_COLOR = "#7C3AED"    # 1W EMA20: Violet
+BULL_CH_LINE = "#0F766E"    # Bull Channel boundary: Deep Teal
+BULL_CH_FILL = "#14B8A6"    # Bull Channel subtle fill
+BEAR_CH_LINE = "#BE123C"    # Bear Channel boundary: Deep Rose
+BEAR_CH_FILL = "#F43F5E"    # Bear Channel subtle fill
 CHANNEL_COLOR = "#6366F1"
 TRENDLINE_COLOR = "#4F46E5"
 WEDGE_COLOR = "#D97706"
@@ -486,13 +493,214 @@ def _draw_structural_lines(ax: plt.Axes, lines: list[StructuralLine], start_shif
     return drew_any
 
 
+def _ema_color_for_tf(timeframe: str) -> str:
+    tf = (timeframe or "").upper().strip()
+    if tf == "1H":
+        return EMA_1H_COLOR
+    if tf == "1D":
+        return EMA_1D_COLOR
+    if tf == "1W":
+        return EMA_1W_COLOR
+    return EMA_COLOR
+
+
+def _align_causal_htf_ema(
+    df_ltf_vis: pd.DataFrame,
+    df_htf: Optional[pd.DataFrame],
+    fallback_value: Optional[float] = None,
+) -> Optional[np.ndarray]:
+    """Map strictly closed HTF EMA20 onto each visible LTF bar (zero look-ahead bias)."""
+    m = len(df_ltf_vis)
+    if m == 0:
+        return None
+    if (
+        df_htf is not None
+        and len(df_htf) >= 2
+        and "bar_close_utc" in df_htf.columns
+        and "bar_close_utc" in df_ltf_vis.columns
+    ):
+        htf_sorted = df_htf.sort_values("bar_close_utc").reset_index(drop=True)
+        htf_ema = compute_ema(htf_sorted["close"], 20).to_numpy(dtype=float)
+        ts_htf = pd.to_datetime(htf_sorted["bar_close_utc"], utc=True).astype("int64").to_numpy()
+        ts_ltf = pd.to_datetime(df_ltf_vis["bar_close_utc"], utc=True).astype("int64").to_numpy()
+        idx = np.searchsorted(ts_htf, ts_ltf, side="right") - 1
+        valid_mask = idx >= 0
+        if np.any(valid_mask):
+            out = np.full(m, np.nan, dtype=float)
+            out[valid_mask] = htf_ema[idx[valid_mask]]
+            # Only fill leading NaN before first HTF bar if fallback exists, never peeking forward
+            if fallback_value is not None and not np.all(valid_mask):
+                out[~valid_mask] = float(fallback_value)
+            return out
+    if fallback_value is not None and np.isfinite(fallback_value):
+        return np.full(m, float(fallback_value), dtype=float)
+    return None
+
+
+def _draw_ema_legend(ax: plt.Axes, entries: list[tuple[str, str, str]]) -> None:
+    """Draw a compact TradingView-style color-coded EMA legend strip in the upper-left corner."""
+    if not entries:
+        return
+    from matplotlib.lines import Line2D
+
+    handles = [
+        Line2D([0], [0], color=col, linestyle=ls, linewidth=1.8, label=lbl)
+        for lbl, col, ls in entries
+    ]
+    leg = ax.legend(
+        handles=handles,
+        loc="upper left",
+        ncol=len(handles),
+        frameon=True,
+        fancybox=True,
+        framealpha=0.86,
+        facecolor="#FFFFFF",
+        edgecolor="#E2E8F0",
+        fontsize=7.8,
+        handlelength=1.6,
+        handletextpad=0.45,
+        columnspacing=0.95,
+        borderpad=0.32,
+    )
+    leg.set_zorder(10)
+    for txt, (_, col, _) in zip(leg.get_texts(), entries):
+        txt.set_color(col)
+        txt.set_fontweight("bold")
+
+
+def _draw_segment_channels(
+    ax: plt.Axes,
+    df_snap: pd.DataFrame,
+    snapshot: BPAStructureSnapshot,
+    snap_offset: int,
+    n_vis: int,
+) -> tuple[bool, list[float]]:
+    """Draw causal parallel channel boundaries + subtle fill + pill label for ALL visible channel segments.
+
+    Strictly respects `snapshot.cycle_uncertain`: NEVER draws channel lines on an uncertain active rightmost segment.
+    Returns `(drew_active_channel, extra_ys)` for clean Y-axis fitting.
+    """
+    if len(df_snap) < 12 or n_vis < 8:
+        return False, []
+
+    atr_full = compute_atr(df_snap, 20)
+    ema_full = compute_ema(df_snap["close"], 20)
+    drew_active = False
+    extra_ys: list[float] = []
+
+    def _draw_one_channel(
+        s_idx: int,
+        e_idx: int,
+        u0: float,
+        u1: float,
+        l0: float,
+        l1: float,
+        cycle_code: str,
+        label_text: str,
+    ) -> None:
+        vis_s = max(s_idx, snap_offset)
+        vis_e = min(e_idx, snap_offset + n_vis - 1)
+        if vis_e - vis_s + 1 < 6 or e_idx <= s_idx:
+            return
+        span_full = float(e_idx - s_idx)
+        t0 = (vis_s - s_idx) / span_full
+        t1 = (vis_e - s_idx) / span_full
+        yu0 = u0 + (u1 - u0) * t0
+        yu1 = u0 + (u1 - u0) * t1
+        yl0 = l0 + (l1 - l0) * t0
+        yl1 = l0 + (l1 - l0) * t1
+        x0_loc = float(vis_s - snap_offset)
+        x1_loc = float(vis_e - snap_offset)
+
+        is_bull = "BULL" in cycle_code
+        line_col = BULL_CH_LINE if is_bull else BEAR_CH_LINE
+        fill_col = BULL_CH_FILL if is_bull else BEAR_CH_FILL
+        pill_bg = "#F0FDFA" if is_bull else "#FFF1F2"
+
+        ax.fill_between(
+            [x0_loc, x1_loc],
+            [yl0, yl1],
+            [yu0, yu1],
+            color=fill_col,
+            alpha=0.065,
+            zorder=1,
+        )
+        ax.plot([x0_loc, x1_loc], [yu0, yu1], color=line_col, linestyle="--", linewidth=1.20, alpha=0.80, zorder=5)
+        ax.plot([x0_loc, x1_loc], [yl0, yl1], color=line_col, linestyle="--", linewidth=1.20, alpha=0.80, zorder=5)
+
+        x_mid = 0.5 * (x0_loc + x1_loc)
+        y_u_mid = 0.5 * (yu0 + yu1)
+        ax.text(
+            x_mid,
+            y_u_mid,
+            label_text,
+            fontsize=7.2,
+            fontweight="bold",
+            color=line_col,
+            ha="center",
+            va="bottom",
+            bbox=dict(boxstyle="round,pad=0.20", facecolor=pill_bg, edgecolor=line_col, linewidth=0.55, alpha=0.88),
+            zorder=7,
+        )
+        extra_ys.extend([yu0, yu1, yl0, yl1])
+
+    channel_cycles = ("TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BEAR_CHANNEL")
+
+    if snapshot.segments:
+        last_i = len(snapshot.segments) - 1
+        for seg_i, seg in enumerate(snapshot.segments):
+            if seg_i == last_i and snapshot.cycle_uncertain:
+                continue  # Never draw channel lines for an uncertain active regime
+            if seg.cycle not in channel_cycles:
+                continue
+            s_clamped = max(0, min(seg.start_idx, len(df_snap) - 1))
+            e_clamped = max(s_clamped, min(seg.end_idx, len(df_snap) - 1))
+            vis_s = max(s_clamped, snap_offset)
+            vis_e = min(e_clamped, snap_offset + n_vis - 1)
+            if vis_e - vis_s + 1 < 8:
+                continue
+            sub_df = df_snap.iloc[s_clamped : e_clamped + 1].reset_index(drop=True)
+            sub_atr = atr_full.iloc[s_clamped : e_clamped + 1].reset_index(drop=True)
+            sub_ema = ema_full.iloc[s_clamped : e_clamped + 1].reset_index(drop=True)
+            if len(sub_df) < 8:
+                continue
+            ch_fit = fit_channel_window(sub_df, sub_atr, sub_ema, window_bars=len(sub_df))
+            _draw_one_channel(
+                s_clamped,
+                e_clamped,
+                ch_fit.upper_start,
+                ch_fit.upper_end,
+                ch_fit.lower_start,
+                ch_fit.lower_end,
+                seg.cycle,
+                seg.label_zh,
+            )
+            if seg_i == last_i:
+                drew_active = True
+    elif (not snapshot.cycle_uncertain) and snapshot.ltf_market_cycle in channel_cycles:
+        ch = snapshot.active_channel
+        _draw_one_channel(
+            ch.start_idx,
+            ch.end_idx,
+            ch.upper_start,
+            ch.upper_end,
+            ch.lower_start,
+            ch.lower_end,
+            snapshot.ltf_market_cycle,
+            _cycle_cn(snapshot.ltf_market_cycle),
+        )
+        drew_active = True
+
+    return drew_active, extra_ys
+
+
 def _plot_macro_panel(
     ax: plt.Axes,
     df_htf: pd.DataFrame,
     snapshot: BPAStructureSnapshot,
     benchmark_note: str = "",
 ) -> None:
-    """Chart 1/4: Clean Weekly / HTF macro context chart (candles + EMA20 + current close)."""
+    """Chart 1/4: Clean Weekly / HTF macro context chart (candles + distinct 1W EMA20 + current close)."""
     n_total = len(df_htf)
     bars_show = min(100, n_total)
     start_idx = max(0, n_total - bars_show)
@@ -500,9 +708,10 @@ def _plot_macro_panel(
     htf = df_htf.iloc[start_idx:].copy().reset_index(drop=True)
     ema = full_ema[start_idx:]
     m = len(htf)
+    ema_col = _ema_color_for_tf(snapshot.htf_timeframe)
 
     _draw_candlesticks(ax, htf)
-    ax.plot(np.arange(m), ema, color=EMA_COLOR, linewidth=1.35, alpha=0.88, zorder=4)
+    ax.plot(np.arange(m), ema, color=ema_col, linewidth=1.45, alpha=0.92, zorder=4)
     _set_clean_ylim(ax, htf, ema)
     x_right = m + 1.8
     ax.set_xlim(-1.2, x_right)
@@ -511,11 +720,9 @@ def _plot_macro_panel(
 
     last_close = float(htf["close"].iloc[-1])
     last_ema = float(ema[-1])
+    _draw_ema_legend(ax, [(f"{snapshot.htf_timeframe} EMA20 {last_ema:.2f}", ema_col, "-")])
     title_l = f"{snapshot.symbol} · 周线 {snapshot.htf_timeframe}  |  {last_close:.2f}  ·  {_cycle_cn(snapshot.htf_market_cycle)}"
-    right_bits = [f"EMA20 {last_ema:.2f}"]
-    if benchmark_note:
-        right_bits.append(benchmark_note)
-    _apply_clean_style(ax, title_l, "  ·  ".join(right_bits))
+    _apply_clean_style(ax, title_l, benchmark_note)
 
 
 def _plot_context_panel(
@@ -526,17 +733,21 @@ def _plot_context_panel(
     show_bars: int = 100,
     extra_levels: Optional[list[tuple[float, str, str, str, float]]] = None,
 ) -> None:
-    """Chart 2/4: Clean Daily / Context chart with ray-style structural levels & zero legend clutter."""
+    """Chart 2/4: Clean Daily / Context chart with distinct 1D EMA20 color, visible segment channels & TR box."""
     full_ema = compute_ema(df_ltf_ctx["close"], 20).to_numpy(dtype=float)
     n_total = len(df_ltf_ctx)
     start_shift = max(0, n_total - show_bars)
     ltf = df_ltf_ctx.iloc[start_shift:].copy().reset_index(drop=True)
     ema = full_ema[start_shift:]
     n = len(ltf)
+    ema_col = _ema_color_for_tf(snapshot.ltf_timeframe)
 
     # Exact coordinate mapping from snapshot bar_idx -> local display x (handles df_1d > 140 bars cleanly)
     snap_last_idx = snapshot.active_channel.end_idx if snapshot.active_channel is not None else (n_total - 1)
     snap_offset = snap_last_idx - (n - 1)
+    # Alignment slice matching snapshot indices [0..snap_last_idx]
+    snap_df_start = max(0, n_total - (snap_last_idx + 1))
+    df_snap = df_ltf_ctx.iloc[snap_df_start:].copy().reset_index(drop=True)
 
     def _to_local_x(bar_idx: Optional[int], default_x: int) -> int:
         if bar_idx is None:
@@ -547,13 +758,16 @@ def _plot_context_panel(
         return min(lx, max(0, n - 2))
 
     _draw_candlesticks(ax, ltf)
-    ax.plot(np.arange(n), ema, color=EMA_COLOR, linewidth=1.35, alpha=0.88, zorder=4)
+    ax.plot(np.arange(n), ema, color=ema_col, linewidth=1.55, alpha=0.92, zorder=4)
 
     y_vis_min = float(ltf["low"].min())
     y_vis_max = float(ltf["high"].max())
     y_span = max(y_vis_max - y_vis_min, 1e-6)
     atr_ref = max(float(snapshot.atr_20_ltf), 1e-6)
     y_pad = max(y_span * 0.16, atr_ref * 2.2)
+
+    # Draw ALL visible Bull/Bear channel segments (left/mid/right) with distinct Teal/Rose parallel lines + pill labels
+    drew_active_ch, ch_extra_ys = _draw_segment_channels(ax, df_snap, snapshot, snap_offset, n)
 
     # Unified level collection with causal origin_x & semantic deduplication via merge_same_price_levels
     level_items: list[PriceLevelItem] = []
@@ -632,15 +846,8 @@ def _plot_context_panel(
         )
         origin_x_by_kind["1D_TR_HIGH"] = tr_start
         origin_x_by_kind["1D_TR_LOW"] = tr_start
-    else:
-        drew_real = _draw_structural_lines(ax, snapshot.structural_lines, start_shift=snap_offset, n=n)
-        if not drew_real:
-            ch = snapshot.active_channel
-            x0 = max(0, ch.start_idx - snap_offset)
-            x1 = min(n - 1, ch.end_idx - snap_offset)
-            if x1 > x0:
-                ax.plot([x0, x1], [ch.upper_start, ch.upper_end], color=CHANNEL_COLOR, linestyle="--", linewidth=1.05, alpha=0.65, zorder=5)
-                ax.plot([x0, x1], [ch.lower_start, ch.lower_end], color=CHANNEL_COLOR, linestyle="--", linewidth=1.05, alpha=0.65, zorder=5)
+    elif not drew_active_ch:
+        _draw_structural_lines(ax, snapshot.structural_lines, start_shift=snap_offset, n=n)
 
     # TTR / Barbwire subtle hatched zone (only inside its real causal span)
     if snapshot.ttr_box is not None:
@@ -821,7 +1028,7 @@ def _plot_context_panel(
             )
         )
 
-    extra_ys = [item[0] for item in ray_levels]
+    extra_ys = [item[0] for item in ray_levels] + ch_extra_ys
     y_lo_f, y_hi_f = _set_clean_ylim(ax, ltf, ema, extra_ys=extra_ys)
     min_gap = max((y_hi_f - y_lo_f) * 0.058, 1e-6)
     x_ray_end = n + 0.5
@@ -865,6 +1072,7 @@ def _plot_context_panel(
         seg_story = _cycle_cn(snapshot.ltf_market_cycle)
     last_close = float(ltf["close"].iloc[-1])
     last_ema = float(ema[-1])
+    _draw_ema_legend(ax, [(f"{snapshot.ltf_timeframe} EMA20 {last_ema:.2f}", ema_col, "-")])
     flags: list[str] = []
     if snapshot.is_barbwire:
         flags.append("铁丝网禁区")
@@ -872,9 +1080,8 @@ def _plot_context_panel(
         flags.append("窄震荡TTR")
     if snapshot.is_mag_20_gap_bar:
         flags.append("20均线缺口")
-    flag_tail = f"  ·  {' / '.join(flags)}" if flags else ""
+    sub_r = " / ".join(flags)
     title_l = f"{snapshot.symbol} · 日线 {snapshot.ltf_timeframe}  |  {last_close:.2f}  ·  {seg_story}"
-    sub_r = f"EMA20 {last_ema:.2f}{flag_tail}"
     _apply_clean_style(ax, title_l, sub_r)
 
 
@@ -886,16 +1093,17 @@ def _plot_micro_panel(
     micro_bars: int = 35,
     right_note: str = "",
 ) -> None:
-    """Chart 3/4: Clean zoomed 35-bar Daily micro chart with borderless bar counts & real dates."""
+    """Chart 3/4: Clean zoomed 35-bar Daily micro chart with distinct 1D EMA20 color & borderless bar counts."""
     full_ema = compute_ema(df_ltf_ctx["close"], 20).to_numpy(dtype=float)
     n_total = len(df_ltf_ctx)
     start_idx = max(0, n_total - micro_bars)
     sub = df_ltf_ctx.iloc[start_idx:].copy().reset_index(drop=True)
     sub_ema = full_ema[start_idx:]
     m = len(sub)
+    ema_col = _ema_color_for_tf(snapshot.ltf_timeframe)
 
     _draw_candlesticks(ax, sub)
-    ax.plot(np.arange(m), sub_ema, color=EMA_COLOR, linewidth=1.45, alpha=0.90, zorder=4)
+    ax.plot(np.arange(m), sub_ema, color=ema_col, linewidth=1.55, alpha=0.92, zorder=4)
     _draw_clean_bar_counts(ax, sub, snapshot, m, max_lookback=14)
 
     # Optional approved trade plan overlay (Entry / SL / TP1 shaded risk-reward zones)
@@ -922,9 +1130,9 @@ def _plot_micro_panel(
 
     last_close = float(sub["close"].iloc[-1])
     last_ema = float(sub_ema[-1])
+    _draw_ema_legend(ax, [(f"{snapshot.ltf_timeframe} EMA20 {last_ema:.2f}", ema_col, "-")])
     title_l = f"{snapshot.symbol} · 日线局部 {snapshot.ltf_timeframe}  |  {last_close:.2f}  ·  近 {m} 根 K 线"
-    sub_r = f"EMA20 {last_ema:.2f}" + (f"  ·  {right_note}" if right_note else "")
-    _apply_clean_style(ax, title_l, sub_r)
+    _apply_clean_style(ax, title_l, right_note)
 
 
 def render_three_scale_charts(
@@ -1114,8 +1322,9 @@ def _plot_1h_drilldown_panel(
     bars_to_show: int = 68,
     objective_facts: Optional[ObjectiveFactsBundle] = None,
     verified_annotations: Optional[list[VerifiedAnnotation]] = None,
+    df_1d: Optional[pd.DataFrame] = None,
 ) -> None:
-    """Chart 4/4: Trader-grade 1H drilldown with ray-style Layer-1A facts, subtle 1B refs & Layer-2 verified."""
+    """Chart 4/4: Trader-grade 1H drilldown with distinct 1H (blue) + 1D (orange) EMA20, visible 1H channels & facts."""
     full_ema = compute_ema(df_1h["close"], 20).to_numpy(dtype=float)
     n_total = len(df_1h)
     start_idx = max(0, n_total - bars_to_show)
@@ -1125,13 +1334,43 @@ def _plot_1h_drilldown_panel(
 
     _draw_session_day_dividers(ax, sub)
     _draw_candlesticks(ax, sub)
-    ax.plot(np.arange(m), sub_ema, color=EMA_COLOR, linewidth=1.4, alpha=0.90, zorder=4)
+    ax.plot(np.arange(m), sub_ema, color=EMA_1H_COLOR, linewidth=1.50, alpha=0.92, zorder=4)
 
     y_min_vis = float(sub["low"].min())
     y_max_vis = float(sub["high"].max())
     y_span = max(y_max_vis - y_min_vis, 1e-6)
     y_pad = max(y_span * 0.22, snapshot_1h.atr_20_ltf * 1.8, 1e-6)
     today_start, prior_start = _find_session_start_indices(sub)
+
+    # Distinct-color causal 1D EMA20 (Vibrant Orange) overlaid on 1H bars (zero look-ahead)
+    d1_ema_fallback: Optional[float] = None
+    if htf_anchors is not None:
+        for anc in htf_anchors.anchor_lines:
+            if anc.kind == "1D_EMA20":
+                d1_ema_fallback = float(anc.price)
+                break
+    if d1_ema_fallback is None and snapshot_1h.ema20_htf is not None:
+        d1_ema_fallback = float(snapshot_1h.ema20_htf)
+    d1_ema_on_1h = _align_causal_htf_ema(sub, df_1d, fallback_value=d1_ema_fallback)
+    d1_ema_drawn = False
+    d1_ema_last_val: Optional[float] = d1_ema_fallback
+    d1_ema_extra_ys: list[float] = []
+    if d1_ema_on_1h is not None:
+        finite_vals = d1_ema_on_1h[np.isfinite(d1_ema_on_1h)]
+        if len(finite_vals) > 0:
+            d1_ema_last_val = float(finite_vals[-1])
+            in_band = finite_vals[(finite_vals >= y_min_vis - y_pad) & (finite_vals <= y_max_vis + y_pad)]
+            if len(in_band) > 0:
+                ax.plot(np.arange(m), d1_ema_on_1h, color=EMA_1D_COLOR, linewidth=1.50, linestyle="-", alpha=0.88, zorder=4)
+                d1_ema_drawn = True
+                d1_ema_extra_ys.extend([float(np.min(in_band)), float(np.max(in_band))])
+
+    # Draw visible 1H Bull/Bear channel segments (respecting snapshot_1h.cycle_uncertain)
+    snap_last_1h = snapshot_1h.active_channel.end_idx if snapshot_1h.active_channel is not None else (n_total - 1)
+    snap_offset_1h = snap_last_1h - (m - 1)
+    snap_df_start_1h = max(0, n_total - (snap_last_1h + 1))
+    df_1h_snap = df_1h.iloc[snap_df_start_1h:].copy().reset_index(drop=True)
+    _, ch_1h_extra_ys = _draw_segment_channels(ax, df_1h_snap, snapshot_1h, snap_offset_1h, m)
 
     # Subtle 1H TTR / Barbwire zone if inside visible window
     if snapshot_1h.ttr_box is not None:
@@ -1237,9 +1476,11 @@ def _plot_1h_drilldown_panel(
             )
             origin_x_by_kind["FACT_GAP"] = gx0
 
-    # Layer 1B 1D anchors (restrained right-zone rays, strictly capped)
+    # Layer 1B 1D anchors (restrained right-zone rays; skip 1D_EMA20 when already drawn as orange curve!)
     anchors: list[AnchorLine] = (htf_anchors.anchor_lines if htf_anchors else [])[:4]
     for anc in anchors:
+        if d1_ema_drawn and anc.kind == "1D_EMA20":
+            continue
         if y_min_vis - y_pad <= anc.price <= y_max_vis + y_pad:
             level_items.append(
                 PriceLevelItem(price=anc.price, label=anc.label, layer="LAYER_1B", kind=anc.kind, priority=anc.priority)
@@ -1261,7 +1502,7 @@ def _plot_1h_drilldown_panel(
         "FACT_OR_HIGH": "#0F766E",
         "FACT_OR_LOW": "#0F766E",
         "FACT_GAP": "#B45309",
-        "1D_EMA20": "#2962FF",
+        "1D_EMA20": EMA_1D_COLOR,
         "1D_TR_HIGH": "#64748B",
         "1D_TR_LOW": "#64748B",
         "1D_TR_MID": "#B45309",
@@ -1272,7 +1513,7 @@ def _plot_1h_drilldown_panel(
         "1D_MAJOR_LH": "#DC2626",
     }
 
-    extra_ys = [lv.price for lv in merged_levels]
+    extra_ys = [lv.price for lv in merged_levels] + d1_ema_extra_ys + ch_1h_extra_ys
     y_lo_f, y_hi_f = _set_clean_ylim(ax, sub, sub_ema, extra_ys=extra_ys)
     min_gap = max((y_hi_f - y_lo_f) * 0.058, 1e-6)
     x_ray_end = m + 0.4
@@ -1326,13 +1567,20 @@ def _plot_1h_drilldown_panel(
     _draw_current_price_tag(ax, sub, m, x_right)
     _apply_time_xaxis(ax, sub, "1H", show_b_sublabels=True)
 
-    # Crisp institutional header (zero Python enums, zero overlapping boxes!)
+    # Color-coded top-left EMA legend strip (1H Royal Blue vs 1D Vibrant Orange)
     last_close = float(sub["close"].iloc[-1])
     last_ema = float(sub_ema[-1])
-    d1_str = f"1D {_cycle_cn(htf_anchors.htf_1d_cycle)} → " if htf_anchors else ""
-    title_l = f"{snapshot_1h.symbol} · 1H 精细入场  |  {last_close:.2f}  ·  {d1_str}1H {_cycle_cn(snapshot_1h.ltf_market_cycle)}"
+    ema_entries: list[tuple[str, str, str]] = [(f"1H EMA20 {last_ema:.2f}", EMA_1H_COLOR, "-")]
+    if d1_ema_last_val is not None:
+        ema_entries.append((f"1D EMA20 {d1_ema_last_val:.2f}", EMA_1D_COLOR, "-"))
+    _draw_ema_legend(ax, ema_entries)
 
-    right_bits = [f"1H EMA20 {last_ema:.2f}"]
+    # Crisp institutional header (zero Python enums, zero overlapping boxes!)
+    d1_str = f"1D {_cycle_cn(htf_anchors.htf_1d_cycle)} → " if htf_anchors else ""
+    h1_lbl = "结构未定" if snapshot_1h.cycle_uncertain else _cycle_cn(snapshot_1h.ltf_market_cycle)
+    title_l = f"{snapshot_1h.symbol} · 1H 精细入场  |  {last_close:.2f}  ·  {d1_str}1H {h1_lbl}"
+
+    right_bits: list[str] = []
     is_roll_warn = False
     if objective_facts is not None:
         if objective_facts.adr_20 is not None and objective_facts.today_range_pct_of_adr is not None:
@@ -1417,6 +1665,7 @@ def render_four_scale_charts(
             plan=plan,
             objective_facts=objective_facts,
             verified_annotations=verified_annotations,
+            df_1d=df_1d,
         )
         fig.subplots_adjust(top=0.905, bottom=0.12, left=0.02, right=0.918)
         fig.savefig(p_1h, facecolor=BG_COLOR)
