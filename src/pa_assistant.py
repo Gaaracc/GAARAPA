@@ -1020,9 +1020,10 @@ class FridayPAAssistant:
                 d1_dict["segments"] = [s.label_zh for s in snapshot_1d.segments]
             if snapshot_1d.open_gap_edges:
                 d1_dict["open_gap_edges"] = [round(g, 2) for g in snapshot_1d.open_gap_edges[-2:]]
-            if snapshot_1d.measured_moves:
+            if snapshot_1d.active_measured_moves:
                 d1_dict["measured_moves"] = [
-                    {"name": m.name, "price": round(m.price, 2)} for m in snapshot_1d.measured_moves[:2]
+                    {"name": m.name, "price": round(m.price, 2), "status": m.status}
+                    for m in snapshot_1d.active_measured_moves[:2]
                 ]
             facts_payload["1d_anchors"] = d1_dict
 

@@ -118,7 +118,7 @@ def _extract_1d_anchors(
     """F03-P06 (V2.3): Cycle-aware + proximity-scored extraction of <= 5 actionable 1D AnchorLines."""
     anchors: list[AnchorLine] = []
     ch = snap_1d.active_channel
-    c1d = snap_1d.ltf_market_cycle
+    c1d = snap_1d.effective_market_cycle
     px = float(snap_1d.current_price)
     atr_1d = max(float(snap_1d.atr_20_ltf), 1e-6)
 
@@ -132,8 +132,8 @@ def _extract_1d_anchors(
         )
     )
 
-    if c1d == "TRADING_RANGE":
-        # Inside TR: prioritize TR High / TR Low / TR Mid (never slanted parallel channels or 50%PB!)
+    if c1d in ("TRADING_RANGE", "UNCERTAIN"):
+        # Inside TR or UNCERTAIN: prioritize range bounds (never slanted parallel channels or 50%PB!)
         tr_mid = 0.5 * (snap_1d.range_high + snap_1d.range_low)
         anchors.append(
             AnchorLine(
@@ -151,14 +151,15 @@ def _extract_1d_anchors(
                 priority=1,
             )
         )
-        anchors.append(
-            AnchorLine(
-                kind="1D_TR_MID",
-                price=round(tr_mid, 4),
-                label=f"1D 区间中轴 {tr_mid:.2f}",
-                priority=1,
+        if c1d == "TRADING_RANGE":
+            anchors.append(
+                AnchorLine(
+                    kind="1D_TR_MID",
+                    price=round(tr_mid, 4),
+                    label=f"1D 区间中轴 {tr_mid:.2f}",
+                    priority=1,
+                )
             )
-        )
     elif c1d in ("SPIKE_BULL", "SPIKE_BEAR"):
         # Breakout / Spike: prioritize prior TR edge (for BO Pullback) + Breakout Level + MM Target + Major Swing
         if c1d == "SPIKE_BULL" and snap_1d.prior_tr_high is not None:
@@ -192,7 +193,7 @@ def _extract_1d_anchors(
                     )
                     break
         want_dir = "BULLISH" if c1d == "SPIKE_BULL" else "BEARISH"
-        dir_mms = [m for m in snap_1d.measured_moves if m.direction == want_dir]
+        dir_mms = [m for m in snap_1d.active_measured_moves if m.direction == want_dir]
         if dir_mms:
             best_mm = min(dir_mms, key=lambda m: abs(m.price - px))
             anchors.append(
@@ -286,8 +287,8 @@ def _extract_1d_anchors(
                 priority=1 if abs(edge - px) <= 1.5 * atr_1d else 2,
             )
         )
-    if not any(a.kind == "1D_MM_TARGET" for a in anchors) and snap_1d.measured_moves:
-        near_mm = min(snap_1d.measured_moves, key=lambda m: abs(m.price - px))
+    if not any(a.kind == "1D_MM_TARGET" for a in anchors) and snap_1d.active_measured_moves:
+        near_mm = min(snap_1d.active_measured_moves, key=lambda m: abs(m.price - px))
         if abs(near_mm.price - px) <= 4.0 * atr_1d:
             anchors.append(
                 AnchorLine(
@@ -327,10 +328,10 @@ def _extract_1d_anchors(
             break
     anchors = deduped
 
-    # Directional hard lock per DD-F03 F03-P06
+    # Directional hard lock per DD-F03 F03-P06 (never lock direction on UNCERTAIN 1D structure)
     allowed: list[Literal["LONG", "SHORT"]]
     forbidden: list[Literal["LONG", "SHORT"]]
-    c1d = snap_1d.ltf_market_cycle
+    c1d = snap_1d.effective_market_cycle
     if c1d in ("SPIKE_BULL", "TIGHT_BULL_CHANNEL") and not snap_1d.has_trendline_break:
         allowed, forbidden = ["LONG"], ["SHORT"]
     elif c1d in ("SPIKE_BEAR", "TIGHT_BEAR_CHANNEL") and not snap_1d.has_trendline_break:

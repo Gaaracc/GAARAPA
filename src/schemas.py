@@ -135,6 +135,10 @@ class MarketSegment(BaseModel):
     cycle: MarketCycle
     local_regime: Optional[str] = Field(default=None, max_length=36)
     label_zh: str = Field(max_length=24)
+    nested_sub_legs: list[str] = Field(
+        default_factory=list,
+        description="Nested directional breakout sub-legs inside a broader segment (structure-within-structure)",
+    )
 
 
 class OpenGapAnchor(BaseModel):
@@ -233,11 +237,30 @@ class BarFeature(BaseModel):
     bar_count_tag: Optional[str] = None  # H1 / H2 / H3 / L1 / L2 / L3
 
 
+MM_BASIS_PRIOR_TR_BREAKOUT = "PRIOR_TR_BREAKOUT_MM"
+MM_BASIS_GAP_BREAKOUT = "GAP_BREAKOUT_MM"
+
+MeasuredMoveBasis = Literal[
+    "PRIOR_TR_BREAKOUT_MM",
+    "GAP_BREAKOUT_MM",
+    "2x breakout body projection",
+    "Trading range height upward projection",
+    "Trading range height downward projection",
+    "CODE-11-02 Measuring Gap midpoint projection",
+    "CODE-15-03 3-bar bull give-up leg projection",
+    "CODE-15-03 3-bar bear give-up leg projection",
+]
+
+
 class MeasuredMoveLevel(BaseModel):
     name: str
     direction: Literal["BULLISH", "BEARISH"]
     price: float
-    basis: str
+    basis: MeasuredMoveBasis
+    status: Literal["ACTIVE", "REACHED"] = Field(
+        default="ACTIVE",
+        description="ACTIVE=still ahead of current price; REACHED=already achieved/surpassed by price",
+    )
 
 
 class BPAStructureSnapshot(BaseModel):
@@ -314,11 +337,21 @@ class BPAStructureSnapshot(BaseModel):
     ttr_box: Optional[tuple[int, int, float, float]] = None
     mag20_span: Optional[tuple[int, int]] = None
 
+    @property
+    def effective_market_cycle(self) -> str:
+        """Single source of truth for downstream consumers: returns 'UNCERTAIN' whenever cycle_uncertain=True."""
+        return "UNCERTAIN" if self.cycle_uncertain else self.ltf_market_cycle
+
+    @property
+    def active_measured_moves(self) -> list[MeasuredMoveLevel]:
+        """Return only unreached (ACTIVE) measured move targets."""
+        return [m for m in self.measured_moves if m.status == "ACTIVE"]
+
     def to_compact_prompt_dict(self) -> dict:
         """Compact JSON view for Layer-2 prompt to save attention budget (pure PA, zero macro/TG).
 
         P0 invariant: NEVER exposes CANDIDATE or DEVELOPING patterns, nor uncalibrated
-        confidence_geom scores, into the Pass-2 LLM prompt.
+        confidence_geom scores, nor already-reached stale measured moves as active targets.
         """
         range_ctx: dict = {
             "range_low": round(self.range_low, 6),
@@ -353,7 +386,7 @@ class BPAStructureSnapshot(BaseModel):
             "ema20_ltf": round(self.ema20_ltf, 6),
             "ema20_htf": round(self.ema20_htf, 6),
             "htf_market_cycle": self.htf_market_cycle,
-            "ltf_market_cycle": "UNCERTAIN" if self.cycle_uncertain else self.ltf_market_cycle,
+            "ltf_market_cycle": self.effective_market_cycle,
             "ltf_market_cycle_raw": self.ltf_market_cycle,
             "always_in": self.always_in,
             "flags": {
@@ -386,7 +419,7 @@ class BPAStructureSnapshot(BaseModel):
             "range_context": range_ctx,
             "channel_summary": {
                 "window_bars": self.active_channel.window_bars,
-                "classification": self.active_channel.classification,
+                "classification": self.effective_market_cycle,
                 "normalized_slope": round(self.active_channel.normalized_slope, 4),
                 "width_in_atr": round(self.active_channel.width_in_atr, 2),
                 "upper_end": round(self.active_channel.upper_end, 6),
@@ -396,7 +429,7 @@ class BPAStructureSnapshot(BaseModel):
             },
             "latest_bar_count": self.latest_bar_count,
             "confirmed_patterns": confirmed_only,
-            "measured_moves": [m.model_dump() for m in self.measured_moves[:4]],
+            "measured_moves": [m.model_dump() for m in self.active_measured_moves[:4]],
             "recent_bars": [
                 {
                     "label": b.label,

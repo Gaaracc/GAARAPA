@@ -478,15 +478,16 @@ class AlBrooksHardValidator:
             )
 
         # [Rule 9] BPA-NEV-002: Never fade Tight Channel / Spike / Micro Channel / Continuous Open Gaps without TLB
+        eff_cycle = snapshot.effective_market_cycle
         htf_c = snapshot.htf_anchors.htf_1d_cycle if snapshot.htf_anchors else None
         is_strong_bull_env = (
-            snapshot.ltf_market_cycle in ("SPIKE_BULL", "TIGHT_BULL_CHANNEL")
+            eff_cycle in ("SPIKE_BULL", "TIGHT_BULL_CHANNEL")
             or (htf_c in ("SPIKE_BULL", "TIGHT_BULL_CHANNEL") and not snapshot.has_trendline_break)
             or ("MICRO_CHANNEL_BULL" in flags)
             or (snapshot.has_continuous_open_gaps and snapshot.always_in == "ALWAYS_IN_LONG")
         )
         is_strong_bear_env = (
-            snapshot.ltf_market_cycle in ("SPIKE_BEAR", "TIGHT_BEAR_CHANNEL")
+            eff_cycle in ("SPIKE_BEAR", "TIGHT_BEAR_CHANNEL")
             or (htf_c in ("SPIKE_BEAR", "TIGHT_BEAR_CHANNEL") and not snapshot.has_trendline_break)
             or ("MICRO_CHANNEL_BEAR" in flags)
             or (snapshot.has_continuous_open_gaps and snapshot.always_in == "ALWAYS_IN_SHORT")
@@ -497,7 +498,7 @@ class AlBrooksHardValidator:
                     rule_id="BPA-NEV-002",
                     location="direction",
                     expected="No counter-trend SHORT in tight bull channel/spike/micro-channel without TLB",
-                    saw=f"SHORT in {snapshot.ltf_market_cycle} (has_trendline_break=False)",
+                    saw=f"SHORT in {eff_cycle} (has_trendline_break=False)",
                 )
             )
         if is_strong_bear_env and setup.direction == "LONG" and not snapshot.has_trendline_break:
@@ -506,12 +507,12 @@ class AlBrooksHardValidator:
                     rule_id="BPA-NEV-002",
                     location="direction",
                     expected="No counter-trend LONG in tight bear channel/spike/micro-channel without TLB",
-                    saw=f"LONG in {snapshot.ltf_market_cycle} (has_trendline_break=False)",
+                    saw=f"LONG in {eff_cycle} (has_trendline_break=False)",
                 )
             )
 
         # [Rule 12] BPA-NEV-006: Broad channel first-attempt counter-trend veto (no TLB/EMA break)
-        if snapshot.ltf_market_cycle == "BROAD_BULL_CHANNEL" and snapshot.always_in == "ALWAYS_IN_LONG":
+        if eff_cycle == "BROAD_BULL_CHANNEL" and snapshot.always_in == "ALWAYS_IN_LONG":
             if setup.direction == "SHORT" and not snapshot.has_trendline_break:
                 issues.append(
                     ValidationIssue(
@@ -521,7 +522,7 @@ class AlBrooksHardValidator:
                         saw="SHORT in ALWAYS_IN_LONG BROAD_BULL_CHANNEL with has_trendline_break=False",
                     )
                 )
-        if snapshot.ltf_market_cycle == "BROAD_BEAR_CHANNEL" and snapshot.always_in == "ALWAYS_IN_SHORT":
+        if eff_cycle == "BROAD_BEAR_CHANNEL" and snapshot.always_in == "ALWAYS_IN_SHORT":
             if setup.direction == "LONG" and not snapshot.has_trendline_break:
                 issues.append(
                     ValidationIssue(
@@ -635,9 +636,9 @@ class AlBrooksHardValidator:
 
         # [Rule 13] BPA-NEV-007: Late-trend Climax / Exhaustion Gap & TR 2nd Leg Trap chasing veto
         climax_hit = ("CLIMAX_EXHAUSTION_RISK" in flags) or ("EXHAUSTION_GAP_ALERT" in flags)
-        # CODE-11-06 exemption: tight channel with continuous open gaps and NO BAD_FT
+        # CODE-11-06 exemption: tight channel with continuous open gaps and NO BAD_FT (never exempt when cycle_uncertain)
         climax_exempt = (
-            snapshot.ltf_market_cycle in ("TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL")
+            eff_cycle in ("TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL")
             and snapshot.has_continuous_open_gaps
             and ("BAD_FT" not in flags)
         )
@@ -743,7 +744,7 @@ class AlBrooksHardValidator:
                 )
 
         # [Rule 19] CODE-46-02: Broad Bear Channel forbids chasing SHORT at fresh lows (symmetric Broad Bull at highs)
-        if snapshot.ltf_market_cycle == "BROAD_BEAR_CHANNEL" and setup.direction == "SHORT":
+        if eff_cycle == "BROAD_BEAR_CHANNEL" and setup.direction == "SHORT":
             if snapshot.range_position_pct < 0.12 and "BPA-ENT-002" not in setup.matched_rule_ids:
                 issues.append(
                     ValidationIssue(
@@ -753,7 +754,7 @@ class AlBrooksHardValidator:
                         saw=f"SHORT at range_pos={snapshot.range_position_pct:.2f}",
                     )
                 )
-        if snapshot.ltf_market_cycle == "BROAD_BULL_CHANNEL" and setup.direction == "LONG":
+        if eff_cycle == "BROAD_BULL_CHANNEL" and setup.direction == "LONG":
             if snapshot.range_position_pct > 0.88 and "BPA-ENT-002" not in setup.matched_rule_ids:
                 issues.append(
                     ValidationIssue(

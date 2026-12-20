@@ -16,6 +16,8 @@ import numpy as np
 import pandas as pd
 
 from src.schemas import (
+    MM_BASIS_GAP_BREAKOUT,
+    MM_BASIS_PRIOR_TR_BREAKOUT,
     AlwaysInBias,
     BarFeature,
     BPAStructureSnapshot,
@@ -36,7 +38,7 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class EngineThresholds:
-    """Centralized, auditable thresholds for P3 ±20% sensitivity scans (no buried magic numbers)."""
+    """Centralized, auditable thresholds for P3 ±35% sensitivity scans (no buried magic numbers)."""
 
     tr_total_drift_atr: float = 2.2
     tr_efficiency_max: float = 0.34
@@ -60,6 +62,15 @@ class EngineThresholds:
     tight_ema_touch_max: float = 0.32
     tight_wrong_ema_streak_max: int = 4
     tight_overlap_max: float = 0.62
+    # Structural segmentation & regime-transition thresholds (auditable under ±35% sensitivity scans)
+    v_reversal_pb_min: float = 0.65
+    gap_split_min_atr: float = 1.8
+    interior_tr_min_bars: int = 22
+    interior_tr_max_width_atr: float = 3.6
+    leading_shelf_ema_min: float = 0.88
+    terminal_tr_min_bars: int = 16
+    terminal_tr_max_drift_atr: float = 1.35
+    terminal_tr_max_width_atr: float = 4.8
 
 
 DEFAULT_THRESHOLDS = EngineThresholds()
@@ -466,7 +477,7 @@ def fit_channel_window(
         and not is_bear_spike
         and not is_tr
         and total_drift_atr < thresholds.tr_total_drift_atr
-        and pullback_depth >= 0.65
+        and pullback_depth >= thresholds.v_reversal_pb_min
         and alt_legs <= 2
     )
 
@@ -2157,6 +2168,68 @@ def _is_expanding_trading_range(
     return (r2 >= thresholds.expanding_tr_ratio * r1) and (h2 > h1) and (l2 < l1)
 
 
+def _regime_family(cycle: MarketCycle) -> str:
+    """Coarse Al Brooks directional regime family: BULL trend, BEAR trend, or TR."""
+    if cycle in ("SPIKE_BULL", "TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL"):
+        return "BULL"
+    if cycle in ("SPIKE_BEAR", "TIGHT_BEAR_CHANNEL", "BROAD_BEAR_CHANNEL"):
+        return "BEAR"
+    return "TR"
+
+
+def _detect_nested_breakout_sub_legs(
+    df: pd.DataFrame,
+    atr: pd.Series,
+    ema20: pd.Series,
+    seg: MarketSegment,
+) -> list[str]:
+    """Detect strong interior directional breakout sub-legs inside a broader Channel or TR (structure-within-structure)."""
+    seg_len = seg.end_idx - seg.start_idx + 1
+    if seg_len < 24 or seg.cycle not in ("BROAD_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TRADING_RANGE"):
+        return []
+
+    sub = df.iloc[seg.start_idx : seg.end_idx + 1]
+    highs = sub["high"].to_numpy(dtype=float)
+    lows = sub["low"].to_numpy(dtype=float)
+    closes = sub["close"].to_numpy(dtype=float)
+    ema_arr = ema20.iloc[seg.start_idx : seg.end_idx + 1].to_numpy(dtype=float)
+    atr_arr = atr.iloc[seg.start_idx : seg.end_idx + 1].to_numpy(dtype=float)
+    fin_atr = atr_arr[np.isfinite(atr_arr) & (atr_arr > 0.0)]
+    atr_ref = float(np.median(fin_atr)) if len(fin_atr) > 0 else 1e-9
+
+    m = len(sub)
+    found: list[tuple[float, int, int, str]] = []
+    # Find contiguous one-sided EMA20 thrust runs of 7..22 bars with >= 2.4 ATR net advance
+    for direction in ("BULL", "BEAR"):
+        on_side = (closes > ema_arr) if direction == "BULL" else (closes < ema_arr)
+        i = 0
+        while i < m:
+            if not on_side[i]:
+                i += 1
+                continue
+            j = i
+            while j < m and on_side[j]:
+                j += 1
+            run_len = j - i
+            if 7 <= run_len <= min(26, m - 6):
+                net = (closes[j - 1] - lows[i]) if direction == "BULL" else (highs[i] - closes[j - 1])
+                net_atr = net / max(atr_ref, 1e-9)
+                if net_atr >= 2.4:
+                    ovs = [
+                        bar_overlap_ratio(highs[k - 1], lows[k - 1], highs[k], lows[k])
+                        for k in range(i + 1, j)
+                    ]
+                    if ovs and float(np.mean(ovs)) <= 0.58:
+                        found.append((net_atr, seg.start_idx + i, seg.start_idx + j - 1, direction))
+            i = j
+
+    found.sort(key=lambda item: -item[0])
+    out: list[str] = []
+    for _, s_i, e_i, d in found[:2]:
+        out.append(f"{d}_BREAKOUT_LEG@#{s_i}..#{e_i}")
+    return out
+
+
 def segment_market_structure(
     df: pd.DataFrame,
     atr: pd.Series,
@@ -2185,8 +2258,11 @@ def segment_market_structure(
     atr_ref = float(np.median(fin_atr)) if len(fin_atr) > 0 else 1e-9
     highs = df["high"].to_numpy(dtype=float)
     lows = df["low"].to_numpy(dtype=float)
+    opens = df["open"].to_numpy(dtype=float)
+    closes_all = df["close"].to_numpy(dtype=float)
+    ema_all = ema20.to_numpy(dtype=float)
 
-    # 1. Gather real structural turning points: global extrema + major confirmed swings
+    # 1. Gather real structural turning points: global extrema + major sustained open gaps + major confirmed swings
     pivot_candidates: list[tuple[float, int]] = []
     g_lo_idx = int(np.argmin(lows))
     g_hi_idx = int(np.argmax(highs))
@@ -2194,6 +2270,21 @@ def segment_market_structure(
     for g_idx in (g_lo_idx, g_hi_idx):
         if min_seg_len <= g_idx <= n - min_seg_len:
             pivot_candidates.append((total_span_px * 2.0, g_idx))
+
+    # Major sustained traditional open gaps (>= gap_split_min_atr discontinuity, e.g. earnings/macro shock breakout)
+    # A giant unclosed gap creates a hard structural discontinuity: NEVER fit one parallel channel across it.
+    gap_split_map: dict[int, tuple[str, float]] = {}
+    min_gap_tail = 10
+    for g in range(min_seg_len, n - min_gap_tail + 1):
+        prev_atr = atr_arr[g - 1] if (np.isfinite(atr_arr[g - 1]) and atr_arr[g - 1] > 0.0) else atr_ref
+        gap_up = lows[g] - highs[g - 1]
+        gap_dn = lows[g - 1] - highs[g]
+        if gap_up >= thresholds.gap_split_min_atr * prev_atr and float(lows[g:].min()) >= highs[g - 1] and closes_all[-1] >= highs[g - 1] + 0.5 * gap_up:
+            gap_split_map[g] = ("UP", float(gap_up))
+            pivot_candidates.append((max(gap_up * 3.5, total_span_px * 1.6), g))
+        elif gap_dn >= thresholds.gap_split_min_atr * prev_atr and float(highs[g:].max()) <= lows[g - 1] and closes_all[-1] <= lows[g - 1] - 0.5 * gap_dn:
+            gap_split_map[g] = ("DOWN", float(gap_dn))
+            pivot_candidates.append((max(gap_dn * 3.5, total_span_px * 1.6), g))
 
     if swings:
         for k in range(1, len(swings)):
@@ -2217,18 +2308,56 @@ def segment_market_structure(
     pivot_candidates.sort(key=lambda item: (-item[0], item[1]))
     chosen_splits: list[int] = []
     for _, idx in pivot_candidates:
-        if all(abs(idx - ex) >= min_seg_len for ex in chosen_splits):
+        min_gap_dist = min_gap_tail if idx in gap_split_map else min_seg_len
+        if all(abs(idx - ex) >= min_gap_dist for ex in chosen_splits):
             chosen_splits.append(idx)
         if len(chosen_splits) >= 3:
             break
 
     edges = [0] + sorted(chosen_splits) + [n - 1]
+    fit_cache: dict[tuple[int, int], ChannelFit] = {}
+
+    def _fit_window_cached(s_i: int, e_i: int) -> ChannelFit:
+        key = (s_i, e_i)
+        cached = fit_cache.get(key)
+        if cached is not None:
+            return cached
+        sub_df = df.iloc[s_i : e_i + 1]
+        res = fit_channel_window(
+            sub_df,
+            atr.iloc[s_i : e_i + 1],
+            ema20.iloc[s_i : e_i + 1],
+            window_bars=len(sub_df),
+            thresholds=thresholds,
+        )
+        fit_cache[key] = res
+        return res
 
     def _fit_segment(s_i: int, e_i: int) -> MarketSegment:
         sub_df = df.iloc[s_i : e_i + 1]
-        sub_atr = atr.iloc[s_i : e_i + 1]
-        sub_ema = ema20.iloc[s_i : e_i + 1]
-        ch = fit_channel_window(sub_df, sub_atr, sub_ema, window_bars=len(sub_df), thresholds=thresholds)
+        seg_w = len(sub_df)
+
+        # Major sustained gap-breakout launch (10..30 bars post-gap): honest SPIKE / BREAKOUT, never a fake forced channel
+        if s_i in gap_split_map and 10 <= seg_w <= 30 and e_i == n - 1:
+            g_dir, g_sz = gap_split_map[s_i]
+            if g_dir == "UP" and closes_all[e_i] >= highs[s_i - 1] + g_sz and float(np.mean(closes_all[s_i : e_i + 1] > ema_all[s_i : e_i + 1])) >= 0.85:
+                return MarketSegment(
+                    start_idx=s_i,
+                    end_idx=e_i,
+                    cycle="SPIKE_BULL",
+                    local_regime="GAP_BREAKOUT_BULL",
+                    label_zh="跳空强势突破",
+                )
+            if g_dir == "DOWN" and closes_all[e_i] <= lows[s_i - 1] - g_sz and float(np.mean(closes_all[s_i : e_i + 1] < ema_all[s_i : e_i + 1])) >= 0.85:
+                return MarketSegment(
+                    start_idx=s_i,
+                    end_idx=e_i,
+                    cycle="SPIKE_BEAR",
+                    local_regime="GAP_BREAKOUT_BEAR",
+                    label_zh="跳空强势下破",
+                )
+
+        ch = _fit_window_cached(s_i, e_i)
         cyc = ch.classification
         local_reg: str = cyc
         lbl = _SEGMENT_LABEL_ZH.get(cyc, "震荡区间")
@@ -2247,6 +2376,9 @@ def segment_market_structure(
     for k in range(len(edges) - 1):
         s_idx = edges[k]
         e_idx = edges[k + 1]
+        # At a giant gap split `g`, end the left segment at `g - 1` so the gap bar never pollutes pre-gap geometry
+        if e_idx in gap_split_map and e_idx > s_idx + 5:
+            e_idx = e_idx - 1
         if e_idx - s_idx < 5:
             continue
         raw_segs.append(_fit_segment(s_idx, e_idx))
@@ -2255,119 +2387,281 @@ def segment_market_structure(
         return [_fit_segment(0, n - 1)]
 
     def _merge_adjacent(segs: list[MarketSegment]) -> list[MarketSegment]:
+        """Merge adjacent identical segments ONLY if refitting the combined span preserves the same cycle."""
         out: list[MarketSegment] = [segs[0]]
         for seg in segs[1:]:
             prev = out[-1]
+            # Never merge across a major gap discontinuity
+            if seg.start_idx in gap_split_map:
+                out.append(seg)
+                continue
             if seg.cycle == prev.cycle and seg.local_regime == prev.local_regime:
-                out[-1] = MarketSegment(
-                    start_idx=prev.start_idx,
-                    end_idx=seg.end_idx,
-                    cycle=prev.cycle,
-                    local_regime=prev.local_regime,
-                    label_zh=prev.label_zh,
-                )
+                comb = _fit_segment(prev.start_idx, seg.end_idx)
+                if comb.cycle == prev.cycle:
+                    out[-1] = comb
+                else:
+                    out.append(seg)
             else:
                 out.append(seg)
         return out
 
     merged = _merge_adjacent(raw_segs)
 
-    # Generic piecewise TR -> Breakout Channel refinement:
-    # A long directional segment may actually contain an interior compact horizontal Trading Range (>= 22 bars)
-    # that broke out cleanly into a directional channel (>= min_seg_len) without leaving a 3.2-ATR macro swing inside.
+    # Generic piecewise TR -> Breakout Channel & Leading-Shelf refinement:
+    # 1) Extend an existing preceding TRADING_RANGE rightward if the directional segment's leading bars
+    #    are still inside that horizontal box before the real EMA20 breakout launch.
+    # 2) Split an interior compact horizontal TR (>= interior_tr_min_bars) inside a long directional segment.
+    # 3) Trim a leading wrong-EMA-side flat top/base shelf (6..20 bars) off a tight directional breakout leg.
     dir_cycles = ("BROAD_BULL_CHANNEL", "TIGHT_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TIGHT_BEAR_CHANNEL")
-    min_tr_bars = 22
-    closes_all = df["close"].to_numpy(dtype=float)
+    min_tr_bars = max(14, thresholds.interior_tr_min_bars)
     refined: list[MarketSegment] = []
     for seg in merged:
         seg_len = seg.end_idx - seg.start_idx + 1
-        if seg.cycle not in dir_cycles or seg_len < min_tr_bars + min_seg_len:
+        if seg.cycle not in dir_cycles or seg.start_idx in gap_split_map:
             refined.append(seg)
             continue
 
         is_bull_seg = "BULL" in seg.cycle
-        seg_df = df.iloc[seg.start_idx : seg.end_idx + 1]
-        seg_atr = atr.iloc[seg.start_idx : seg.end_idx + 1]
-        seg_ema = ema20.iloc[seg.start_idx : seg.end_idx + 1]
-        full_ch = fit_channel_window(seg_df, seg_atr, seg_ema, window_bars=len(seg_df), thresholds=thresholds)
+        full_ch = _fit_window_cached(seg.start_idx, seg.end_idx)
+        full_trend_ema = full_ch.ema20_side_ratio if is_bull_seg else (1.0 - full_ch.ema20_side_ratio)
 
+        # Pass 2A: Extend existing prior TRADING_RANGE rightward if seg's leading bars are still flat inside that TR
+        extended_prior = False
+        if refined and refined[-1].cycle == "TRADING_RANGE" and seg_len >= min_seg_len + 6:
+            prev_tr = refined[-1]
+            prev_hi = float(highs[prev_tr.start_idx : prev_tr.end_idx + 1].max())
+            prev_lo = float(lows[prev_tr.start_idx : prev_tr.end_idx + 1].min())
+            prev_height = max(prev_hi - prev_lo, atr_ref)
+            best_ext: Optional[tuple[float, int]] = None
+            max_te = min(seg.end_idx - min_seg_len + 1, seg.start_idx + 28)
+            for t_e in range(seg.start_idx + 4, max_te + 1, 2):
+                # Breakout anchor bar must still sit near/inside the prior TR box (don't eat into the breakout leg!)
+                if is_bull_seg and closes_all[t_e] > prev_hi + 0.5 * atr_ref:
+                    continue
+                if (not is_bull_seg) and closes_all[t_e] < prev_lo - 0.5 * atr_ref:
+                    continue
+                ext_hi = float(highs[prev_tr.start_idx : t_e + 1].max())
+                ext_lo = float(lows[prev_tr.start_idx : t_e + 1].min())
+                if (ext_hi - ext_lo) > max(1.25 * prev_height, 3.8 * atr_ref):
+                    continue
+                bo_net = closes_all[seg.end_idx] - closes_all[t_e]
+                if (is_bull_seg and bo_net < 1.8 * atr_ref) or ((not is_bull_seg) and (-bo_net) < 1.8 * atr_ref):
+                    continue
+                # Fast O(1) EMA side pre-filter before calling fit_channel_window
+                bo_c_slice = closes_all[t_e : seg.end_idx + 1]
+                bo_e_slice = ema_all[t_e : seg.end_idx + 1]
+                bo_ema_fast = float(np.mean(bo_c_slice > bo_e_slice)) if is_bull_seg else float(np.mean(bo_c_slice <= bo_e_slice))
+                if bo_ema_fast < max(0.82, full_trend_ema + 0.08):
+                    continue
+
+                bo_ch = _fit_window_cached(t_e, seg.end_idx)
+                if _regime_family(bo_ch.classification) != ("BULL" if is_bull_seg else "BEAR"):
+                    continue
+                bo_drift = abs(bo_ch.normalized_slope) * max(seg.end_idx - t_e, 1)
+                if bo_drift < thresholds.tr_total_drift_atr:
+                    continue
+                bo_trend_ema = bo_ch.ema20_side_ratio if is_bull_seg else (1.0 - bo_ch.ema20_side_ratio)
+                upgraded_tight = ("BROAD" in seg.cycle) and ("TIGHT" in bo_ch.classification or "SPIKE" in bo_ch.classification)
+                width_gain = full_ch.width_in_atr - bo_ch.width_in_atr
+                if not (bo_trend_ema >= 0.82 and bo_trend_ema >= full_trend_ema + 0.08 and (upgraded_tight or width_gain >= 0.35)):
+                    continue
+
+                ext_ch = _fit_window_cached(prev_tr.start_idx, t_e)
+                if ext_ch.classification != "TRADING_RANGE":
+                    continue
+                score = (1.5 if upgraded_tight else 0.0) + (bo_trend_ema * 2.5) + (width_gain * 0.9) - (0.04 * (t_e - seg.start_idx))
+                if best_ext is None or score > best_ext[0]:
+                    best_ext = (score, t_e)
+
+            if best_ext is not None:
+                _, best_te = best_ext
+                refined[-1] = _fit_segment(prev_tr.start_idx, best_te)
+                refined.append(_fit_segment(best_te, seg.end_idx))
+                extended_prior = True
+
+        if extended_prior:
+            continue
+
+        # Pass 2B: Interior compact TR (>= interior_tr_min_bars) -> Breakout Channel split
+        # Fast O(1) pre-filter collects valid t_s candidates BEFORE any expensive Theil-Sen fit_channel_window call.
         best_split: Optional[tuple[float, int, int]] = None
-        # Scan candidate breakout bars t_e (right edge of compact TR) and TR starts t_s
-        for t_e in range(seg.start_idx + min_tr_bars, seg.end_idx - min_seg_len + 2, 2):
-            # O(1) pre-filter: breakout leg must actually advance in segment direction
-            bo_net = closes_all[seg.end_idx] - closes_all[t_e]
-            if (is_bull_seg and bo_net < 1.5 * atr_ref) or ((not is_bull_seg) and (-bo_net) < 1.5 * atr_ref):
-                continue
-
-            bo_df = df.iloc[t_e : seg.end_idx + 1]
-            bo_atr = atr.iloc[t_e : seg.end_idx + 1]
-            bo_ema = ema20.iloc[t_e : seg.end_idx + 1]
-            bo_ch = fit_channel_window(bo_df, bo_atr, bo_ema, window_bars=len(bo_df), thresholds=thresholds)
-            if is_bull_seg:
-                if bo_ch.classification not in ("SPIKE_BULL", "TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL"):
-                    continue
-            else:
-                if bo_ch.classification not in ("SPIKE_BEAR", "TIGHT_BEAR_CHANNEL", "BROAD_BEAR_CHANNEL"):
-                    continue
-            bo_drift = abs(bo_ch.normalized_slope) * max(len(bo_df) - 1, 1)
-            if bo_drift < 2.2:
-                continue
-
-            bo_hi_max = float(highs[t_e : seg.end_idx + 1].max())
-            bo_lo_min = float(lows[t_e : seg.end_idx + 1].min())
+        if seg_len >= min_tr_bars + min_seg_len:
             bo_close_last = float(closes_all[seg.end_idx])
+            for t_e in range(seg.start_idx + min_tr_bars, seg.end_idx - min_seg_len + 2, 2):
+                bo_net = bo_close_last - closes_all[t_e]
+                if (is_bull_seg and bo_net < 1.5 * atr_ref) or ((not is_bull_seg) and (-bo_net) < 1.5 * atr_ref):
+                    continue
 
-            for t_s in range(seg.start_idx, t_e - min_tr_bars + 1, 2):
-                # O(1) NumPy pre-filter before expensive Theil-Sen channel fit
-                tr_hi = float(highs[t_s : t_e + 1].max())
-                tr_lo = float(lows[t_s : t_e + 1].min())
-                tr_height = max(tr_hi - tr_lo, atr_ref)
-                if tr_height > 4.8 * atr_ref:
+                bo_hi_max = float(highs[t_e : seg.end_idx + 1].max())
+                bo_lo_min = float(lows[t_e : seg.end_idx + 1].min())
+                cand_ts: list[int] = []
+                for t_s in range(seg.start_idx, t_e - min_tr_bars + 1, 2):
+                    tr_hi = float(highs[t_s : t_e + 1].max())
+                    tr_lo = float(lows[t_s : t_e + 1].min())
+                    tr_height = max(tr_hi - tr_lo, atr_ref)
+                    if tr_height > thresholds.terminal_tr_max_width_atr * atr_ref:
+                        continue
+                    if abs(closes_all[t_e] - closes_all[t_s]) > 1.6 * atr_ref:
+                        continue
+                    if is_bull_seg:
+                        if bo_close_last <= tr_hi + 0.35 * atr_ref or (bo_hi_max - tr_hi) < 0.75 * tr_height:
+                            continue
+                    else:
+                        if bo_close_last >= tr_lo - 0.35 * atr_ref or (tr_lo - bo_lo_min) < 0.75 * tr_height:
+                            continue
+                    cand_ts.append(t_s)
+
+                if not cand_ts:
                     continue
-                if abs(closes_all[t_e] - closes_all[t_s]) > 1.6 * atr_ref:
-                    continue
+
+                bo_ch = _fit_window_cached(t_e, seg.end_idx)
                 if is_bull_seg:
-                    if bo_close_last <= tr_hi + 0.35 * atr_ref or (bo_hi_max - tr_hi) < 0.75 * tr_height:
+                    if bo_ch.classification not in ("SPIKE_BULL", "TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL"):
                         continue
                 else:
-                    if bo_close_last >= tr_lo - 0.35 * atr_ref or (tr_lo - bo_lo_min) < 0.75 * tr_height:
+                    if bo_ch.classification not in ("SPIKE_BEAR", "TIGHT_BEAR_CHANNEL", "BROAD_BEAR_CHANNEL"):
+                        continue
+                bo_drift = abs(bo_ch.normalized_slope) * max(seg.end_idx - t_e, 1)
+                if bo_drift < thresholds.tr_total_drift_atr:
+                    continue
+
+                for t_s in cand_ts:
+                    tr_ch = _fit_window_cached(t_s, t_e)
+                    if tr_ch.classification != "TRADING_RANGE":
+                        continue
+                    if tr_ch.width_in_atr > thresholds.interior_tr_max_width_atr:
+                        continue
+                    if tr_ch.width_in_atr > 0.85 * max(full_ch.width_in_atr, 1e-9):
+                        continue
+                    tr_drift = abs(tr_ch.normalized_slope) * max(t_e - t_s, 1)
+                    if tr_drift >= thresholds.tr_total_drift_atr:
                         continue
 
-                tr_df = df.iloc[t_s : t_e + 1]
-                tr_atr = atr.iloc[t_s : t_e + 1]
-                tr_ema = ema20.iloc[t_s : t_e + 1]
-                tr_ch = fit_channel_window(tr_df, tr_atr, tr_ema, window_bars=len(tr_df), thresholds=thresholds)
-                if tr_ch.classification != "TRADING_RANGE":
-                    continue
-                if tr_ch.width_in_atr > 3.6:
-                    continue
-                if tr_ch.width_in_atr > 0.85 * max(full_ch.width_in_atr, 1e-9):
-                    continue
-                tr_drift = abs(tr_ch.normalized_slope) * max(len(tr_df) - 1, 1)
-                if tr_drift >= thresholds.tr_total_drift_atr:
-                    continue
-
-                # Score favors longer, flatter, tighter horizontal TR followed by a clean directional breakout
-                tr_len_bars = t_e - t_s + 1
-                width_gain = max(0.0, full_ch.width_in_atr - tr_ch.width_in_atr)
-                flat_bonus = max(0.0, thresholds.tr_total_drift_atr - tr_drift)
-                score = (tr_len_bars * 0.12) + (width_gain * 1.4) + (flat_bonus * 1.1) - (tr_ch.width_in_atr * 0.6)
-                if best_split is None or score > best_split[0]:
-                    best_split = (score, t_s, t_e)
+                    tr_len_bars = t_e - t_s + 1
+                    width_gain = max(0.0, full_ch.width_in_atr - tr_ch.width_in_atr)
+                    flat_bonus = max(0.0, thresholds.tr_total_drift_atr - tr_drift)
+                    score = (tr_len_bars * 0.12) + (width_gain * 1.4) + (flat_bonus * 1.1) - (tr_ch.width_in_atr * 0.6)
+                    if best_split is None or score > best_split[0]:
+                        best_split = (score, t_s, t_e)
 
         if best_split is not None:
             _, best_ts, best_te = best_split
-            # Keep a distinct pre-TR lead-in segment if >= 8 bars; otherwise snap TR start to segment start
             if best_ts - seg.start_idx >= 8:
                 refined.append(_fit_segment(seg.start_idx, best_ts))
                 refined.append(_fit_segment(best_ts, best_te))
             else:
                 refined.append(_fit_segment(seg.start_idx, best_te))
             refined.append(_fit_segment(best_te, seg.end_idx))
-        else:
+            continue
+
+        # Pass 2C: Trim a leading wrong-EMA-side flat top/base distribution shelf (6..20 bars) off a clean directional leg
+        trimmed_shelf = False
+        if seg_len >= 26 and full_trend_ema < 0.85:
+            best_shelf: Optional[tuple[float, int]] = None
+            max_shelf = min(seg.start_idx + 20, seg.end_idx - min_seg_len + 1)
+            for t_e in range(seg.start_idx + 6, max_shelf + 1):
+                lead_closes = closes_all[seg.start_idx : t_e]
+                lead_emas = ema_all[seg.start_idx : t_e]
+                wrong_side = float(np.mean(lead_closes <= lead_emas)) if is_bull_seg else float(np.mean(lead_closes >= lead_emas))
+                if wrong_side < 0.65:
+                    continue
+                if abs(closes_all[t_e - 1] - closes_all[seg.start_idx]) > 1.6 * atr_ref:
+                    continue
+                # Bar t_e must cross to the trend side of EMA20
+                if is_bull_seg and closes_all[t_e] <= ema_all[t_e]:
+                    continue
+                if (not is_bull_seg) and closes_all[t_e] >= ema_all[t_e]:
+                    continue
+                # Fast O(1) EMA dominance pre-filter before fit_channel_window
+                bo_c_slice = closes_all[t_e : seg.end_idx + 1]
+                bo_e_slice = ema_all[t_e : seg.end_idx + 1]
+                bo_ema_fast = float(np.mean(bo_c_slice > bo_e_slice)) if is_bull_seg else float(np.mean(bo_c_slice <= bo_e_slice))
+                if bo_ema_fast < thresholds.leading_shelf_ema_min:
+                    continue
+
+                bo_ch = _fit_window_cached(t_e, seg.end_idx)
+                if _regime_family(bo_ch.classification) != ("BULL" if is_bull_seg else "BEAR"):
+                    continue
+                bo_drift = abs(bo_ch.normalized_slope) * max(seg.end_idx - t_e, 1)
+                if bo_drift < max(thresholds.tr_total_drift_atr, 2.5):
+                    continue
+                bo_trend_ema = bo_ch.ema20_side_ratio if is_bull_seg else (1.0 - bo_ch.ema20_side_ratio)
+                upgraded_tight = ("BROAD" in seg.cycle) and ("TIGHT" in bo_ch.classification or "SPIKE" in bo_ch.classification)
+                width_gain = full_ch.width_in_atr - bo_ch.width_in_atr
+                if bo_trend_ema >= thresholds.leading_shelf_ema_min and (upgraded_tight or width_gain >= 0.35):
+                    # Favor earliest clean breakout bar so we don't trim valid trend bars
+                    score = (2.0 if upgraded_tight else 0.0) + (bo_trend_ema * 2.0) + (width_gain * 0.6) - (0.08 * (t_e - seg.start_idx))
+                    if best_shelf is None or score > best_shelf[0]:
+                        best_shelf = (score, t_e)
+
+            if best_shelf is not None:
+                _, best_te = best_shelf
+                if best_te - seg.start_idx >= 10:
+                    refined.append(_fit_segment(seg.start_idx, best_te))
+                elif refined:
+                    refined[-1] = _fit_segment(refined[-1].start_idx, best_te)
+                else:
+                    refined.append(_fit_segment(seg.start_idx, best_te))
+                refined.append(_fit_segment(best_te, seg.end_idx))
+                trimmed_shelf = True
+
+        if not trimmed_shelf:
             refined.append(seg)
 
     merged = _merge_adjacent(refined)
+
+    # Pass 3: Terminal Trend Channel -> Horizontal TRADING_RANGE transition (Al Brooks Market Cycle: Channel -> TR)
+    term_min_bars = max(12, thresholds.terminal_tr_min_bars)
+    if merged and merged[-1].cycle in dir_cycles and merged[-1].start_idx not in gap_split_map:
+        last_seg = merged[-1]
+        last_len = last_seg.end_idx - last_seg.start_idx + 1
+        if last_len >= term_min_bars + 18:
+            is_bull_last = "BULL" in last_seg.cycle
+            best_term_tr: Optional[tuple[float, int]] = None
+            max_term_drift = min(thresholds.tr_total_drift_atr, thresholds.terminal_tr_max_drift_atr)
+            for t_s in range(last_seg.start_idx + term_min_bars, last_seg.end_idx - term_min_bars + 1, 2):
+                # Quick O(1) flatness & EMA20 straddle pre-filter on suffix [t_s..end]
+                suf_closes = closes_all[t_s : last_seg.end_idx + 1]
+                suf_emas = ema_all[t_s : last_seg.end_idx + 1]
+                suf_ema_r = float(np.mean(suf_closes > suf_emas))
+                if not (0.20 <= suf_ema_r <= 0.80):
+                    continue
+                if abs(suf_closes[-1] - suf_closes[0]) > 2.0 * atr_ref:
+                    continue
+                # Ensure right edge is NOT already breaking out of the terminal TR
+                core_e = max(t_s + 10, last_seg.end_idx - 2)
+                core_hi = float(highs[t_s : core_e + 1].max())
+                core_lo = float(lows[t_s : core_e + 1].min())
+                if suf_closes[-1] > core_hi + 0.35 * atr_ref or suf_closes[-1] < core_lo - 0.35 * atr_ref:
+                    continue
+
+                # Check selective short suffix BEFORE fitting longer prefix
+                suf_ch = _fit_window_cached(t_s, last_seg.end_idx)
+                if suf_ch.classification != "TRADING_RANGE":
+                    continue
+                suf_drift = abs(suf_ch.normalized_slope) * max(last_seg.end_idx - t_s, 1)
+                if suf_drift >= max_term_drift:
+                    continue
+                if suf_ch.upper_touches < 2 or suf_ch.lower_touches < 2 or suf_ch.width_in_atr > thresholds.terminal_tr_max_width_atr:
+                    continue
+
+                pre_ch = _fit_window_cached(last_seg.start_idx, t_s)
+                if _regime_family(pre_ch.classification) != ("BULL" if is_bull_last else "BEAR"):
+                    continue
+                if abs(pre_ch.normalized_slope) * max(t_s - last_seg.start_idx, 1) < thresholds.tr_total_drift_atr:
+                    continue
+
+                tr_len_bars = last_seg.end_idx - t_s + 1
+                score = (tr_len_bars * 0.10) + (max_term_drift - suf_drift) * 1.2 - suf_ch.width_in_atr * 0.25
+                if best_term_tr is None or score > best_term_tr[0]:
+                    best_term_tr = (score, t_s)
+
+            if best_term_tr is not None:
+                _, best_ts = best_term_tr
+                merged = merged[:-1] + [
+                    _fit_segment(last_seg.start_idx, best_ts),
+                    _fit_segment(best_ts, last_seg.end_idx),
+                ]
 
     # Anti-over-segmentation guard: if a global flat horizontal Trading Range was chopped at every swing peak/trough
     # into >= 3 alternating Bull/Bear legs (e.g. sine-like TR oscillation), collapse it back into 1 TRADING_RANGE.
@@ -2386,15 +2680,17 @@ def segment_market_structure(
                 merged = [_fit_segment(0, n - 1)]
 
     if merged[-1].end_idx != n - 1:
-        last = merged[-1]
-        merged[-1] = MarketSegment(
-            start_idx=last.start_idx,
-            end_idx=n - 1,
-            cycle=last.cycle,
-            local_regime=last.local_regime,
-            label_zh=last.label_zh,
-        )
-    return merged[-max_segments:]
+        merged[-1] = _fit_segment(merged[-1].start_idx, n - 1)
+
+    # Annotate nested directional breakout sub-legs inside broader segments (structure-within-structure)
+    final_segs: list[MarketSegment] = []
+    for seg in merged[-max_segments:]:
+        sub_legs = _detect_nested_breakout_sub_legs(df, atr, ema20, seg)
+        if sub_legs:
+            final_segs.append(seg.model_copy(update={"nested_sub_legs": sub_legs}))
+        else:
+            final_segs.append(seg)
+    return final_segs
 
 
 def fit_swing_structural_lines(
@@ -2864,7 +3160,22 @@ def analyze_bpa_structure(
     prior_tr_low: Optional[float] = None
     cycle_uncertain = False
 
-    if segments and (segments[-1].end_idx - segments[-1].start_idx + 1) >= 20:
+    is_gap_bo_seg = bool(
+        segments
+        and segments[-1].local_regime in ("GAP_BREAKOUT_BULL", "GAP_BREAKOUT_BEAR")
+        and (segments[-1].end_idx - segments[-1].start_idx + 1) >= 10
+    )
+    if is_gap_bo_seg:
+        last_seg = segments[-1]
+        seg_len = last_seg.end_idx - last_seg.start_idx + 1
+        ch_seg = fit_channel_window(ltf, atr_ltf, ema_ltf, window_bars=seg_len, thresholds=thresholds)
+        active_ch = ch_seg.model_copy(
+            update={
+                "classification": last_seg.cycle,
+                "cycle_boundary_uncertain": False,
+            }
+        )
+    elif segments and (segments[-1].end_idx - segments[-1].start_idx + 1) >= 20:
         last_seg = segments[-1]
         seg_len = last_seg.end_idx - last_seg.start_idx + 1
         ch_seg = fit_channel_window(ltf, atr_ltf, ema_ltf, window_bars=seg_len, thresholds=thresholds)
@@ -2891,13 +3202,17 @@ def analyze_bpa_structure(
                     prior_tr_low = float(pre_tr_df["low"].min())
         else:
             active_ch = ch_seg
-            # -3 / 0 / +3 start-shift consensus: if boundary shift flips regime, mark cycle_uncertain=True
+            # -3 / 0 / +3 start-shift consensus:
+            # Coarse regime-family flip (BULL vs BEAR vs TR) -> explicit cycle_uncertain=True.
+            # Same-direction Tight-vs-Broad border flip -> keep directional trend with channel_type_uncertain=True (CODE-12-01).
             w_lo = max(14, seg_len - 3)
             w_hi = min(len(ltf), seg_len + 3)
             c_lo = fit_channel_window(ltf, atr_ltf, ema_ltf, window_bars=w_lo, thresholds=thresholds).classification
             c_hi = fit_channel_window(ltf, atr_ltf, ema_ltf, window_bars=w_hi, thresholds=thresholds).classification
-            if len({c_lo, ch_seg.classification, c_hi}) > 1:
+            if len({_regime_family(c_lo), _regime_family(ch_seg.classification), _regime_family(c_hi)}) > 1:
                 cycle_uncertain = True
+            elif len({c_lo, ch_seg.classification, c_hi}) > 1:
+                active_ch = active_ch.model_copy(update={"channel_type_uncertain": True})
     else:
         if ch_short.classification in ("SPIKE_BULL", "SPIKE_BEAR", "TIGHT_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL"):
             active_ch = ch_short
@@ -2987,10 +3302,17 @@ def analyze_bpa_structure(
     candidates: list[CandidatePattern] = []
     bo_candidates, measured_moves = _detect_breakout_candidates(ltf, atr_ltf, range_low, range_high)
     # Prepend Brooks prior-TR Breakout Measured Move (TR height projected from broken TR edge)
+    # Require confirmed close breakout beyond the broken TR edge (not merely proximity below/above edge)
     if prior_tr_high is not None and prior_tr_low is not None and prior_tr_high > prior_tr_low:
         tr_height_bo = prior_tr_high - prior_tr_low
-        if active_ch.classification in ("SPIKE_BULL", "TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL") and (
-            current_price >= prior_tr_high - 0.5 * atr_val
+        post_start = (prior_tr_end_idx + 1) if (prior_tr_end_idx is not None and prior_tr_end_idx + 1 < len(ltf)) else max(0, len(ltf) - 1)
+        post_closes = ltf["close"].iloc[post_start:]
+        has_bull_close_bo = bool(len(post_closes) > 0 and float(post_closes.max()) > prior_tr_high)
+        has_bear_close_bo = bool(len(post_closes) > 0 and float(post_closes.min()) < prior_tr_low)
+        if (
+            active_ch.classification in ("SPIKE_BULL", "TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL")
+            and has_bull_close_bo
+            and current_price >= prior_tr_high - 0.25 * atr_val
         ):
             measured_moves.insert(
                 0,
@@ -2998,11 +3320,13 @@ def analyze_bpa_structure(
                     name="前区间等距目标",
                     direction="BULLISH",
                     price=round(prior_tr_high + tr_height_bo, 4),
-                    basis="PRIOR_TR_BREAKOUT_MM",
+                    basis=MM_BASIS_PRIOR_TR_BREAKOUT,
                 ),
             )
-        elif active_ch.classification in ("SPIKE_BEAR", "TIGHT_BEAR_CHANNEL", "BROAD_BEAR_CHANNEL") and (
-            current_price <= prior_tr_low + 0.5 * atr_val
+        elif (
+            active_ch.classification in ("SPIKE_BEAR", "TIGHT_BEAR_CHANNEL", "BROAD_BEAR_CHANNEL")
+            and has_bear_close_bo
+            and current_price <= prior_tr_low + 0.25 * atr_val
         ):
             measured_moves.insert(
                 0,
@@ -3010,9 +3334,40 @@ def analyze_bpa_structure(
                     name="前区间等距目标",
                     direction="BEARISH",
                     price=round(prior_tr_low - tr_height_bo, 4),
-                    basis="PRIOR_TR_BREAKOUT_MM",
+                    basis=MM_BASIS_PRIOR_TR_BREAKOUT,
                 ),
             )
+    # Prepend Brooks Measuring Gap Measured Move for major sustained gap breakouts (gap midpoint = 50% of move)
+    if is_gap_bo_seg and segments:
+        g_idx = segments[-1].start_idx
+        if 1 <= g_idx < len(ltf):
+            pre_start = max(0, g_idx - 25)
+            if segments[-1].local_regime == "GAP_BREAKOUT_BULL":
+                gap_mid = 0.5 * (float(ltf["high"].iloc[g_idx - 1]) + float(ltf["low"].iloc[g_idx]))
+                pre_base = float(ltf["low"].iloc[pre_start:g_idx].min())
+                if gap_mid > pre_base:
+                    measured_moves.insert(
+                        0,
+                        MeasuredMoveLevel(
+                            name="跳空测量等距目标",
+                            direction="BULLISH",
+                            price=round(gap_mid + (gap_mid - pre_base), 4),
+                            basis=MM_BASIS_GAP_BREAKOUT,
+                        ),
+                    )
+            elif segments[-1].local_regime == "GAP_BREAKOUT_BEAR":
+                gap_mid = 0.5 * (float(ltf["low"].iloc[g_idx - 1]) + float(ltf["high"].iloc[g_idx]))
+                pre_top = float(ltf["high"].iloc[pre_start:g_idx].max())
+                if pre_top > gap_mid:
+                    measured_moves.insert(
+                        0,
+                        MeasuredMoveLevel(
+                            name="跳空测量等距目标",
+                            direction="BEARISH",
+                            price=round(gap_mid - (pre_top - gap_mid), 4),
+                            basis=MM_BASIS_GAP_BREAKOUT,
+                        ),
+                    )
     candidates.extend(bo_candidates)
     if not atr_warmup:
         candidates.extend(
@@ -3142,6 +3497,19 @@ def analyze_bpa_structure(
         opening_bar_idx=opening_bar_idx,
     )
     measured_moves.extend(p1_mms)
+
+    # Normalize ACTIVE vs REACHED status for all measured moves & sort ACTIVE targets strictly ahead of REACHED
+    normalized_mms: list[MeasuredMoveLevel] = []
+    for mm in measured_moves:
+        is_reached = (
+            (mm.direction == "BULLISH" and current_price >= mm.price - 0.15 * atr_val)
+            or (mm.direction == "BEARISH" and current_price <= mm.price + 0.15 * atr_val)
+        )
+        mm_status: Literal["ACTIVE", "REACHED"] = "REACHED" if is_reached else "ACTIVE"
+        normalized_mms.append(mm.model_copy(update={"status": mm_status}))
+    measured_moves = [m for m in normalized_mms if m.status == "ACTIVE"] + [
+        m for m in normalized_mms if m.status == "REACHED"
+    ]
 
     # Assemble standardized active_flags for F04 Router & F05 Validator
     active_flags: list[str] = []

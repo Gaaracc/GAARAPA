@@ -37,6 +37,8 @@ from src.bpa_engine import compute_atr, compute_ema, fit_channel_window
 from src.chart_protocol import VerifiedAnnotation, parse_bar_offset
 from src.objective_facts import ObjectiveFactsBundle, PriceLevelItem, merge_same_price_levels
 from src.schemas import (
+    MM_BASIS_GAP_BREAKOUT,
+    MM_BASIS_PRIOR_TR_BREAKOUT,
     AnchorLine,
     BPAStructureSnapshot,
     HTFAnchors,
@@ -93,6 +95,7 @@ _CYCLE_ZH: dict[str, str] = {
     "BROAD_BULL_CHANNEL": "多头宽通道",
     "BROAD_BEAR_CHANNEL": "空头宽通道",
     "TRADING_RANGE": "震荡区间",
+    "UNCERTAIN": "结构未定",
 }
 
 _HALO = [pe.withStroke(linewidth=2.6, foreground="#FFFFFF")]
@@ -646,6 +649,33 @@ def _draw_segment_channels(
 
     channel_cycles = ("TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BEAR_CHANNEL")
 
+    def _has_genuine_channel_support(sub_df_c: pd.DataFrame, sub_atr_c: pd.Series, ch_c: Any) -> bool:
+        """Never force-draw artificial parallel channel rails across giant gap cliffs or unanchored empty air."""
+        if ch_c.width_in_atr > 6.2:
+            return False
+        if max(ch_c.upper_touches, ch_c.lower_touches) < 2 or (ch_c.upper_touches + ch_c.lower_touches) < 3:
+            return False
+        h_arr = sub_df_c["high"].to_numpy(dtype=float)
+        l_arr = sub_df_c["low"].to_numpy(dtype=float)
+        a_arr = sub_atr_c.to_numpy(dtype=float)
+        fin_a = a_arr[np.isfinite(a_arr) & (a_arr > 0.0)]
+        a_med = float(np.median(fin_a)) if len(fin_a) > 0 else 1e-9
+        if len(h_arr) >= 3:
+            gap_up_max = float(np.max(l_arr[1:] - h_arr[:-1]))
+            gap_dn_max = float(np.max(l_arr[:-1] - h_arr[1:]))
+            if max(gap_up_max, gap_dn_max) >= 2.0 * a_med:
+                return False
+            # Bar-containment guard: >= 65% of bar midpoints must lie inside the fitted channel envelope (±0.35 ATR)
+            mids = 0.5 * (h_arr + l_arr)
+            t_grid = np.linspace(0.0, 1.0, len(h_arr))
+            u_line = ch_c.upper_start + (ch_c.upper_end - ch_c.upper_start) * t_grid
+            l_line = ch_c.lower_start + (ch_c.lower_end - ch_c.lower_start) * t_grid
+            pad = 0.35 * a_med
+            containment = float(np.mean((mids >= l_line - pad) & (mids <= u_line + pad)))
+            if containment < 0.65:
+                return False
+        return True
+
     if snapshot.segments:
         last_i = len(snapshot.segments) - 1
         for seg_i, seg in enumerate(snapshot.segments):
@@ -665,6 +695,8 @@ def _draw_segment_channels(
             if len(sub_df) < 8:
                 continue
             ch_fit = fit_channel_window(sub_df, sub_atr, sub_ema, window_bars=len(sub_df))
+            if not _has_genuine_channel_support(sub_df, sub_atr, ch_fit):
+                continue
             _draw_one_channel(
                 s_clamped,
                 e_clamped,
@@ -679,19 +711,35 @@ def _draw_segment_channels(
                 drew_active = True
     elif (not snapshot.cycle_uncertain) and snapshot.ltf_market_cycle in channel_cycles:
         ch = snapshot.active_channel
-        _draw_one_channel(
-            ch.start_idx,
-            ch.end_idx,
-            ch.upper_start,
-            ch.upper_end,
-            ch.lower_start,
-            ch.lower_end,
-            snapshot.ltf_market_cycle,
-            _cycle_cn(snapshot.ltf_market_cycle),
-        )
-        drew_active = True
+        if ch.width_in_atr <= 6.2 and (max(ch.upper_touches, ch.lower_touches) >= 2 and (ch.upper_touches + ch.lower_touches) >= 3):
+            _draw_one_channel(
+                ch.start_idx,
+                ch.end_idx,
+                ch.upper_start,
+                ch.upper_end,
+                ch.lower_start,
+                ch.lower_end,
+                snapshot.ltf_market_cycle,
+                _cycle_cn(snapshot.ltf_market_cycle),
+            )
+            drew_active = True
 
     return drew_active, extra_ys
+
+
+def _tf_cn_label(timeframe: str) -> str:
+    """Return accurate Chinese timeframe label (never prepend 日线 onto 1H charts)."""
+    tf = (timeframe or "").strip()
+    tf_up = tf.upper()
+    mapping = {
+        "1W": "周线 1W",
+        "1D": "日线 1D",
+        "4H": "4小时 4H",
+        "1H": "1小时 1H",
+        "15M": "15分钟 15m",
+        "5M": "5分钟 5m",
+    }
+    return mapping.get(tf_up, tf)
 
 
 def _plot_macro_panel(
@@ -721,7 +769,7 @@ def _plot_macro_panel(
     last_close = float(htf["close"].iloc[-1])
     last_ema = float(ema[-1])
     _draw_ema_legend(ax, [(f"{snapshot.htf_timeframe} EMA20 {last_ema:.2f}", ema_col, "-")])
-    title_l = f"{snapshot.symbol} · 周线 {snapshot.htf_timeframe}  |  {last_close:.2f}  ·  {_cycle_cn(snapshot.htf_market_cycle)}"
+    title_l = f"{snapshot.symbol} · {_tf_cn_label(snapshot.htf_timeframe)}  |  {last_close:.2f}  ·  {_cycle_cn(snapshot.htf_market_cycle)}"
     _apply_clean_style(ax, title_l, benchmark_note)
 
 
@@ -817,15 +865,17 @@ def _plot_context_panel(
     origin_x_by_kind: dict[str, int] = {}
     style_by_kind: dict[str, tuple[str, str, float, str]] = {
         "1D_GAP_EDGE": (GAP_COLOR, ":", 1.0, "#FFFBEB"),
+        "1D_GAP_EDGE_2": (GAP_COLOR, ":", 0.90, "#FFFBEB"),
         "1D_TR_HIGH": ("#475569", "--", 0.95, "#F8FAFC"),
         "1D_TR_LOW": ("#475569", "--", 0.95, "#F8FAFC"),
         "1D_MAJOR_HL": ("#059669", "-.", 0.95, "#FFFFFF"),
         "1D_MAJOR_LH": ("#DC2626", "-.", 0.95, "#FFFFFF"),
         "1D_MM_TARGET": (MM_COLOR, "--", 0.95, "#F0F9FF"),
+        "1D_MM_TARGET_REACHED": ("#94A3B8", ":", 0.80, "#F8FAFC"),
         "1D_PB_50": ("#7C3AED", ":", 0.95, "#FFFFFF"),
     }
 
-    if snapshot.ltf_market_cycle == "TRADING_RANGE" or (snapshot.cycle_uncertain and snapshot.tr_start_idx is not None):
+    if snapshot.ltf_market_cycle == "TRADING_RANGE" and not snapshot.cycle_uncertain:
         tr_start = _to_local_x(snapshot.tr_start_idx, max(0, n - min(65, n)))
         tr_start = max(0, min(tr_start, max(0, n - 4)))
         tr_h = max(snapshot.range_high - snapshot.range_low, 1e-6)
@@ -912,40 +962,55 @@ def _plot_context_panel(
                 )
             )
 
-    # At most 1 nearest unfilled gap within visible range — strictly projected RIGHTWARD from causal origin bar
+    # Display major TRAD_OPEN_GAP (>= 1.5 ATR) + nearest distinct open gap (at most 2 gaps) projected rightward from origin
     vis_gap_anchors = [
         ga for ga in snapshot.open_gap_anchors
         if y_vis_min - y_pad <= ga.price <= y_vis_max + y_pad
     ]
     if vis_gap_anchors:
+        major_trad_gaps = [
+            ga for ga in vis_gap_anchors
+            if ga.gap_kind == "TRAD_OPEN_GAP" and (ga.edge_high - ga.edge_low) >= 1.5 * atr_ref
+        ]
+        chosen_gaps: list[Any] = []
+        if major_trad_gaps:
+            best_trad = max(major_trad_gaps, key=lambda ga: (ga.edge_high - ga.edge_low, ga.bar_idx))
+            chosen_gaps.append(best_trad)
         nearest_ga = min(vis_gap_anchors, key=lambda ga: abs(ga.price - snapshot.current_price))
-        gx0 = _to_local_x(nearest_ga.bar_idx, int(n * 0.60))
-        if nearest_ga.edge_high > nearest_ga.edge_low:
-            ax.add_patch(
-                mpatches.Rectangle(
-                    (gx0 - 0.3, nearest_ga.edge_low),
-                    (n - 1 - gx0) + 0.95,
-                    max(nearest_ga.edge_high - nearest_ga.edge_low, 1e-6),
-                    facecolor="#F59E0B",
-                    edgecolor="none",
-                    alpha=0.11 if nearest_ga.status == "OPEN" else 0.06,
-                    zorder=1,
+        if not chosen_gaps or abs(nearest_ga.price - chosen_gaps[0].price) >= 1.5 * atr_ref:
+            chosen_gaps.append(nearest_ga)
+
+        for idx_g, ga in enumerate(chosen_gaps[:2]):
+            gx0 = _to_local_x(ga.bar_idx, int(n * 0.60))
+            if ga.edge_high > ga.edge_low:
+                ax.add_patch(
+                    mpatches.Rectangle(
+                        (gx0 - 0.3, ga.edge_low),
+                        (n - 1 - gx0) + 0.95,
+                        max(ga.edge_high - ga.edge_low, 1e-6),
+                        facecolor="#F59E0B",
+                        edgecolor="none",
+                        alpha=0.11 if ga.status == "OPEN" else 0.06,
+                        zorder=1,
+                    )
+                )
+            if ga.gap_kind == "TRAD_OPEN_GAP" and (ga.edge_high - ga.edge_low) >= 1.5 * atr_ref:
+                gap_lbl_prefix = "跳空缺口" if ga.status == "OPEN" else "跳空缺口(测)"
+            elif ga.gap_kind == "BREAKOUT_GAP":
+                gap_lbl_prefix = "突破微缺口" if ga.status == "OPEN" else "突破缺口(测)"
+            else:
+                gap_lbl_prefix = "未补缺口" if ga.status == "OPEN" else "缺口(测)"
+            g_kind = "1D_GAP_EDGE" if idx_g == 0 else "1D_GAP_EDGE_2"
+            level_items.append(
+                PriceLevelItem(
+                    price=ga.price,
+                    label=f"{gap_lbl_prefix} {ga.price:.2f}",
+                    layer="LAYER_1A",
+                    kind=g_kind,
+                    priority=1 if idx_g == 0 else 2,
                 )
             )
-        if nearest_ga.gap_kind == "BREAKOUT_GAP":
-            gap_lbl_prefix = "突破微缺口" if nearest_ga.status == "OPEN" else "突破缺口(测)"
-        else:
-            gap_lbl_prefix = "未补缺口" if nearest_ga.status == "OPEN" else "缺口(测)"
-        level_items.append(
-            PriceLevelItem(
-                price=nearest_ga.price,
-                label=f"{gap_lbl_prefix} {nearest_ga.price:.2f}",
-                layer="LAYER_1A",
-                kind="1D_GAP_EDGE",
-                priority=1,
-            )
-        )
-        origin_x_by_kind["1D_GAP_EDGE"] = gx0
+            origin_x_by_kind[g_kind] = gx0
     else:
         vis_gaps = [g for g in snapshot.open_gap_edges if y_vis_min - y_pad <= g <= y_vis_max + y_pad]
         if vis_gaps:
@@ -961,10 +1026,18 @@ def _plot_context_panel(
             )
             origin_x_by_kind["1D_GAP_EDGE"] = int(n * 0.60)
 
-    # Preserve broken prior TR boundary on SPIKE or Breakout Channel for Breakout Pullback retest visibility
+    # Preserve broken prior TR boundary on SPIKE or Breakout Channel while still relevant (expire once far beyond 2x TR height)
+    eff_c_ctx = snapshot.effective_market_cycle
+    prior_tr_h = (
+        max(snapshot.prior_tr_high - snapshot.prior_tr_low, atr_ref)
+        if (snapshot.prior_tr_high is not None and snapshot.prior_tr_low is not None)
+        else atr_ref
+    )
+    prior_tr_expiry_dist = max(2.2 * prior_tr_h, 6.0 * atr_ref)
     if (
-        snapshot.ltf_market_cycle in ("SPIKE_BULL", "TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL")
+        eff_c_ctx in ("SPIKE_BULL", "TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL")
         and snapshot.prior_tr_high is not None
+        and (snapshot.current_price - snapshot.prior_tr_high) <= prior_tr_expiry_dist
     ):
         if y_vis_min - y_pad <= snapshot.prior_tr_high <= y_vis_max + y_pad:
             level_items.append(
@@ -978,8 +1051,9 @@ def _plot_context_panel(
             )
             origin_x_by_kind["1D_TR_HIGH"] = _to_local_x(snapshot.prior_tr_start_idx, int(n * 0.45))
     elif (
-        snapshot.ltf_market_cycle in ("SPIKE_BEAR", "TIGHT_BEAR_CHANNEL", "BROAD_BEAR_CHANNEL")
+        eff_c_ctx in ("SPIKE_BEAR", "TIGHT_BEAR_CHANNEL", "BROAD_BEAR_CHANNEL")
         and snapshot.prior_tr_low is not None
+        and (snapshot.prior_tr_low - snapshot.current_price) <= prior_tr_expiry_dist
     ):
         if y_vis_min - y_pad <= snapshot.prior_tr_low <= y_vis_max + y_pad:
             level_items.append(
@@ -1017,30 +1091,58 @@ def _plot_context_panel(
         )
         origin_x_by_kind["1D_MAJOR_LH"] = _to_local_x(snapshot.major_lh_bar_idx, int(n * 0.55))
 
-    # At most 1 Measured Move target within visible range (prioritize PRIOR_TR_BREAKOUT_MM causally anchored at breakout)
+    # At most 1 Measured Move target within visible range (prioritize ACTIVE GAP_BREAKOUT_MM > ACTIVE PRIOR_TR_BREAKOUT_MM;
+    # degrade REACHED historical targets to muted gray dotted style with '(已达)' badge)
     vis_mms = [mm for mm in snapshot.measured_moves if y_vis_min - y_pad <= mm.price <= y_vis_max + y_pad]
     if vis_mms:
-        prior_tr_mms = [mm for mm in vis_mms if mm.basis == "PRIOR_TR_BREAKOUT_MM"]
-        if prior_tr_mms:
-            chosen_mm = prior_tr_mms[0]
+        active_vis_mms = [mm for mm in vis_mms if mm.status == "ACTIVE"]
+        gap_bo_active = [mm for mm in active_vis_mms if mm.basis == MM_BASIS_GAP_BREAKOUT]
+        prior_tr_active = [mm for mm in active_vis_mms if mm.basis == MM_BASIS_PRIOR_TR_BREAKOUT]
+        gap_bo_all = [mm for mm in vis_mms if mm.basis == MM_BASIS_GAP_BREAKOUT]
+        prior_tr_all = [mm for mm in vis_mms if mm.basis == MM_BASIS_PRIOR_TR_BREAKOUT]
+
+        if gap_bo_active:
+            chosen_mm = gap_bo_active[0]
+            mm_lbl = f"跳空等距MM {chosen_mm.price:.2f}"
+            mm_prio = 1
+            mm_x0 = _to_local_x(snapshot.segments[-1].start_idx if snapshot.segments else None, int(n * 0.65))
+        elif prior_tr_active:
+            chosen_mm = prior_tr_active[0]
             mm_lbl = f"区间等距MM {chosen_mm.price:.2f}"
             mm_prio = 1
             mm_x0 = _to_local_x(snapshot.prior_tr_end_idx, int(n * 0.60))
-        else:
-            chosen_mm = min(vis_mms, key=lambda m_item: abs(m_item.price - snapshot.current_price))
+        elif active_vis_mms:
+            chosen_mm = min(active_vis_mms, key=lambda m_item: abs(m_item.price - snapshot.current_price))
             mm_lbl = f"等距目标 {chosen_mm.price:.2f}"
             mm_prio = 2
             mm_x0 = int(n * 0.65)
+        elif gap_bo_all:
+            chosen_mm = gap_bo_all[0]
+            mm_lbl = f"跳空等距MM(已达) {chosen_mm.price:.2f}"
+            mm_prio = 2
+            mm_x0 = _to_local_x(snapshot.segments[-1].start_idx if snapshot.segments else None, int(n * 0.65))
+        elif prior_tr_all:
+            chosen_mm = prior_tr_all[0]
+            mm_lbl = f"区间等距MM(已达) {chosen_mm.price:.2f}"
+            mm_prio = 2
+            mm_x0 = _to_local_x(snapshot.prior_tr_end_idx, int(n * 0.60))
+        else:
+            chosen_mm = min(vis_mms, key=lambda m_item: abs(m_item.price - snapshot.current_price))
+            mm_lbl = f"等距目标(已达) {chosen_mm.price:.2f}"
+            mm_prio = 2
+            mm_x0 = int(n * 0.65)
+
+        mm_kind = "1D_MM_TARGET" if chosen_mm.status == "ACTIVE" else "1D_MM_TARGET_REACHED"
         level_items.append(
             PriceLevelItem(
                 price=chosen_mm.price,
                 label=mm_lbl,
                 layer="LAYER_1B",
-                kind="1D_MM_TARGET",
+                kind=mm_kind,
                 priority=mm_prio,
             )
         )
-        origin_x_by_kind["1D_MM_TARGET"] = mm_x0
+        origin_x_by_kind[mm_kind] = mm_x0
 
     # Extra caller-provided levels (e.g., on-demand 50% PB)
     if extra_levels:
@@ -1065,7 +1167,7 @@ def _plot_context_panel(
         atr=atr_ref,
         current_price=snapshot.current_price,
         tol_atr=0.14,
-        max_layer1a=1,
+        max_layer1a=2,
         max_layer1b=3,
     )
 
@@ -1124,7 +1226,11 @@ def _plot_context_panel(
             if (min(s.end_idx, snap_last_idx) - max(s.start_idx, snap_offset) + 1) >= 8
         ]
         if vis_segs:
-            seg_story = " → ".join(s.label_zh for s in vis_segs[-3:])
+            dedup_lbls: list[str] = []
+            for s in vis_segs[-3:]:
+                if not dedup_lbls or dedup_lbls[-1] != s.label_zh:
+                    dedup_lbls.append(s.label_zh)
+            seg_story = " → ".join(dedup_lbls)
         else:
             seg_story = _cycle_cn(snapshot.ltf_market_cycle)
     else:
@@ -1140,7 +1246,7 @@ def _plot_context_panel(
     if snapshot.is_mag_20_gap_bar:
         flags.append("20均线缺口")
     sub_r = " / ".join(flags)
-    title_l = f"{snapshot.symbol} · 日线 {snapshot.ltf_timeframe}  |  {last_close:.2f}  ·  {seg_story}"
+    title_l = f"{snapshot.symbol} · {_tf_cn_label(snapshot.ltf_timeframe)}  |  {last_close:.2f}  ·  {seg_story}"
     _apply_clean_style(ax, title_l, sub_r)
 
 
@@ -1190,7 +1296,7 @@ def _plot_micro_panel(
     last_close = float(sub["close"].iloc[-1])
     last_ema = float(sub_ema[-1])
     _draw_ema_legend(ax, [(f"{snapshot.ltf_timeframe} EMA20 {last_ema:.2f}", ema_col, "-")])
-    title_l = f"{snapshot.symbol} · 日线局部 {snapshot.ltf_timeframe}  |  {last_close:.2f}  ·  近 {m} 根 K 线"
+    title_l = f"{snapshot.symbol} · {_tf_cn_label(snapshot.ltf_timeframe)} 局部  |  {last_close:.2f}  ·  近 {m} 根 K 线"
     _apply_clean_style(ax, title_l, right_note)
 
 

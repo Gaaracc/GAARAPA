@@ -486,6 +486,283 @@ def test_tr_breakout_to_bull_channel_splits_and_computes_prior_tr_mm() -> None:
     assert abs(bo_mms[0].price - expected_mm) <= 1e-2
 
 
+def _make_synthetic_ohlc(opens, highs, lows, closes) -> tuple[pd.DataFrame, pd.DataFrame]:
+    from datetime import datetime, timedelta, timezone
+
+    cur_dt = datetime(2023, 1, 3, 21, 0, tzinfo=timezone.utc)
+    rows = []
+    for o, h, l, c in zip(opens, highs, lows, closes):
+        while cur_dt.weekday() >= 5:
+            cur_dt += timedelta(days=1)
+        rows.append(
+            {
+                "bar_close_utc": cur_dt,
+                "open": float(o),
+                "high": float(h),
+                "low": float(l),
+                "close": float(c),
+                "volume": 100000,
+            }
+        )
+        cur_dt += timedelta(days=1)
+    df_1d = pd.DataFrame(rows)
+    df_1w = df_1d.iloc[::5].reset_index(drop=True)
+    return df_1w, df_1d
+
+
+def test_major_gap_breakout_splits_at_gap_and_emits_gap_mm() -> None:
+    """Major sustained open gap (>= 1.8 ATR) must split cleanly at the gap bar as SPIKE_BULL (not a fake Broad Channel)
+    and emit a Brooks GAP_BREAKOUT_MM target."""
+    import numpy as np
+
+    pre_c = np.linspace(20.0, 30.0, 85) + 0.35 * np.sin(np.arange(85) * 0.6)
+    post_c = np.array([38.2, 38.8, 40.1, 39.2, 39.6, 39.0, 38.7, 38.4, 38.0, 38.5, 39.2, 39.8, 40.9, 42.1, 42.6])
+    closes = np.concatenate([pre_c, post_c])
+    opens = np.concatenate([[19.8], pre_c[:-1], [37.8], post_c[:-1]])
+    highs = np.maximum(opens, closes) + 0.45
+    lows = np.minimum(opens, closes) - 0.45
+    lows[85] = 36.8
+    highs[84] = 30.5
+
+    df_1w, df_1d = _make_synthetic_ohlc(opens, highs, lows, closes)
+    snap = analyze_bpa_structure(df_1w, df_1d, "SYN_GAP", htf_timeframe="1W", ltf_timeframe="1D")
+    assert snap.ltf_market_cycle == "SPIKE_BULL", f"Expected SPIKE_BULL, got {snap.ltf_market_cycle}"
+    assert snap.cycle_uncertain is False
+    assert snap.segments[-1].start_idx == 85
+    assert snap.segments[-1].local_regime == "GAP_BREAKOUT_BULL"
+    gap_mms = [m for m in snap.measured_moves if m.basis == "GAP_BREAKOUT_MM"]
+    assert gap_mms and gap_mms[0].price > 38.0
+
+
+def test_leading_flat_shelf_not_swallowed_into_tight_bear_channel() -> None:
+    """A flat wrong-EMA-side top shelf preceding a sharp one-sided bear selloff must be split off at the breakout bar
+    rather than swallowed and distorting a Tight Bear Channel into a Broad Bear Channel."""
+    import numpy as np
+
+    leg1 = np.linspace(100.0, 130.0, 50) + 0.8 * np.sin(np.arange(50) * 0.5)
+    # Peak right at bar 50, followed by 12 bars flat distribution shelf staying above EMA20
+    shelf = np.array([131.5, 130.8, 130.2, 130.6, 130.1, 130.5, 129.9, 130.3, 129.8, 130.1, 129.6, 129.4])
+    # Sharp tight bear channel with small realistic 1-bar pauses (not a ruler-straight 4-bar spike)
+    leg3 = np.linspace(126.5, 86.0, 34) + 1.0 * np.sin(np.arange(34) * 1.3)
+    leg3[-2] = leg3[-3] + 0.6
+    leg3[-1] = leg3[-3] - 0.5
+    closes = np.concatenate([leg1, shelf, leg3])
+    opens = np.concatenate([[99.5], closes[:-1]])
+    highs = np.maximum(opens, closes) + 0.35
+    lows = np.minimum(opens, closes) - 0.35
+
+    df_1w, df_1d = _make_synthetic_ohlc(opens, highs, lows, closes)
+    snap = analyze_bpa_structure(df_1w, df_1d, "SYN_SHELF", htf_timeframe="1W", ltf_timeframe="1D")
+    assert snap.ltf_market_cycle == "TIGHT_BEAR_CHANNEL"
+    assert snap.cycle_uncertain is False
+    assert snap.segments[-1].start_idx >= 58
+
+
+def test_terminal_trend_channel_to_horizontal_tr_split() -> None:
+    """A long bear trend channel that flattens out across EMA20 into a multi-swing horizontal TR must split
+    into [..., *_BEAR_CHANNEL, TRADING_RANGE]."""
+    import numpy as np
+
+    leg1 = np.linspace(125.0, 150.0, 30)
+    leg2 = np.linspace(149.0, 112.0, 35) + 2.2 * np.sin(np.arange(35) * 0.7)
+    xs3 = np.arange(28, dtype=float)
+    leg3 = 112.0 + 4.5 * np.sin(2.0 * np.pi * xs3 / 9.0)
+    closes = np.concatenate([leg1, leg2, leg3])
+    opens = np.concatenate([[124.5], closes[:-1]])
+    highs = np.maximum(opens, closes) + 1.4
+    lows = np.minimum(opens, closes) - 1.4
+
+    df_1w, df_1d = _make_synthetic_ohlc(opens, highs, lows, closes)
+    snap = analyze_bpa_structure(df_1w, df_1d, "SYN_TERM_TR", htf_timeframe="1W", ltf_timeframe="1D")
+    assert snap.ltf_market_cycle == "TRADING_RANGE", f"Expected TRADING_RANGE, got {snap.ltf_market_cycle} segs={snap.segments}"
+    assert snap.tr_start_idx is not None and snap.tr_start_idx >= 55
+    assert any("BEAR" in s.cycle for s in snap.segments[:-1])
+
+
+def test_tf_cn_label_never_prepends_daily_to_intraday() -> None:
+    """Renderer timeframe title helper must label 1H as '1小时 1H', never '日线 1H'."""
+    from src.chart_renderer import _tf_cn_label
+
+    assert _tf_cn_label("1H") == "1小时 1H"
+    assert _tf_cn_label("1D") == "日线 1D"
+    assert _tf_cn_label("1W") == "周线 1W"
+    assert "日线" not in _tf_cn_label("1H")
+
+
+def test_effective_market_cycle_and_downstream_uncertain_safety() -> None:
+    """When cycle_uncertain=True, downstream scanner/prompt MUST NEVER treat the snapshot as a directional channel."""
+    import numpy as np
+    from src.scanner import _extract_1d_anchors
+    from src.schemas import BenchmarkContext
+
+    closes = np.linspace(100.0, 140.0, 90)
+    opens = np.concatenate([[99.5], closes[:-1]])
+    highs = np.maximum(opens, closes) + 0.5
+    lows = np.minimum(opens, closes) - 0.5
+    df_1w, df_1d = _make_synthetic_ohlc(opens, highs, lows, closes)
+    snap = analyze_bpa_structure(df_1w, df_1d, "SYN_UNC", htf_timeframe="1W", ltf_timeframe="1D")
+    snap_unc = snap.model_copy(update={"cycle_uncertain": True})
+
+    assert snap_unc.effective_market_cycle == "UNCERTAIN"
+    prompt_d = snap_unc.to_compact_prompt_dict()
+    assert prompt_d["ltf_market_cycle"] == "UNCERTAIN"
+    assert prompt_d["channel_summary"]["classification"] == "UNCERTAIN"
+
+    anc = _extract_1d_anchors(
+        symbol="SYN_UNC",
+        df_1d=df_1d,
+        snap_1d=snap_unc,
+        candidate_zone_types=["NEAR_EMA20"],
+        benchmark_ctx=BenchmarkContext(spy_cycle="TRADING_RANGE", qqq_cycle="TRADING_RANGE", vix_level=16.0, market_regime="NEUTRAL"),
+        days_to_earnings=None,
+    )
+    kinds = {a.kind for a in anc.anchor_lines}
+    assert "1D_CHANNEL_UPPER" not in kinds and "1D_CHANNEL_LOWER" not in kinds
+    assert anc.forbidden_directions == []
+
+
+def test_measured_move_active_vs_reached_lifecycle_and_downstream_filtering() -> None:
+    """Reached MMs MUST be tagged REACHED, sorted after ACTIVE, and NEVER leaked to Pass-2 AI or 1H anchor projection."""
+    import numpy as np
+    from src.scanner import _extract_1d_anchors
+    from src.schemas import BenchmarkContext, MeasuredMoveLevel, MM_BASIS_PRIOR_TR_BREAKOUT
+
+    closes = np.linspace(100.0, 140.0, 90)
+    opens = np.concatenate([[99.5], closes[:-1]])
+    highs = np.maximum(opens, closes) + 0.5
+    lows = np.minimum(opens, closes) - 0.5
+    df_1w, df_1d = _make_synthetic_ohlc(opens, highs, lows, closes)
+    snap = analyze_bpa_structure(df_1w, df_1d, "SYN_MM", htf_timeframe="1W", ltf_timeframe="1D")
+
+    mm_reached = MeasuredMoveLevel(
+        name="前区间等距目标", direction="BULLISH", price=130.0, basis=MM_BASIS_PRIOR_TR_BREAKOUT, status="REACHED"
+    )
+    mm_active = MeasuredMoveLevel(
+        name="跳空测量等距目标", direction="BULLISH", price=144.0, basis="GAP_BREAKOUT_MM", status="ACTIVE"
+    )
+    snap_mix = snap.model_copy(update={"measured_moves": [mm_reached, mm_active]})
+    assert [m.price for m in snap_mix.active_measured_moves] == [144.0]
+    prompt_mms = snap_mix.to_compact_prompt_dict()["measured_moves"]
+    assert all(m["status"] == "ACTIVE" for m in prompt_mms)
+    assert all(m["price"] != 130.0 for m in prompt_mms)
+
+    anc = _extract_1d_anchors(
+        symbol="SYN_MM",
+        df_1d=df_1d,
+        snap_1d=snap_mix.model_copy(update={"measured_moves": [mm_reached]}),
+        candidate_zone_types=["NEAR_EMA20"],
+        benchmark_ctx=BenchmarkContext(spy_cycle="TRADING_RANGE", qqq_cycle="TRADING_RANGE", vix_level=16.0, market_regime="NEUTRAL"),
+        days_to_earnings=None,
+    )
+    assert not any(a.kind == "1D_MM_TARGET" for a in anc.anchor_lines)
+
+
+def test_tsla_0382_midrange_hysteresis_decision_regression() -> None:
+    """Decision-level regression for TSLA-like edge case (range_pos ~0.382 after restoring true high extremes):
+    verifies BPA-NEV-003 hysteresis blocks core [0.38, 0.62] and suppresses boundary jitter flips."""
+    from src.schemas import BarFeature
+    from src.validator import is_bpa_nev_003_midrange_blocked
+
+    df_1w, df_1d = _make_synthetic_ohlc(
+        [100.0] * 60, [105.0] * 60, [95.0] * 60, [100.0] * 60
+    )
+    base = analyze_bpa_structure(df_1w, df_1d, "TSLA_REG", htf_timeframe="1W", ltf_timeframe="1D")
+    # Range [300.0, 437.35], span=137.35; 0.382 -> ~352.47, 0.365 -> ~350.13
+    bar_prev_in = BarFeature(
+        bar_idx=58, label="B-1", open=352.0, high=354.0, low=350.0, close=352.5,
+        body_ratio=0.12, close_pos=0.62, rel_size_atr=0.8, overlap_prev=0.6, is_bull=True, is_doji=True,
+    )
+    bar_prev_out = bar_prev_in.model_copy(update={"close": 344.0})  # pos = 0.320 (< 0.35)
+    bar_curr = bar_prev_in.model_copy(update={"bar_idx": 59, "label": "B0", "close": 350.13})
+
+    snap_0382 = base.model_copy(
+        update={
+            "ltf_market_cycle": "TRADING_RANGE",
+            "cycle_uncertain": False,
+            "range_low": 300.0,
+            "range_high": 437.35,
+            "range_position_pct": 0.382,
+            "recent_bars": [bar_prev_out, bar_curr],
+        }
+    )
+    assert is_bpa_nev_003_midrange_blocked(snap_0382) is True
+
+    # Moving slightly out to 0.365 stays blocked when B-1 was inside [0.35, 0.65], preventing 1-bar jitter flip
+    snap_hyst_stay = snap_0382.model_copy(
+        update={"range_position_pct": 0.365, "recent_bars": [bar_prev_in, bar_curr]}
+    )
+    assert is_bpa_nev_003_midrange_blocked(snap_hyst_stay) is True
+
+    # Same 0.365 is cleanly allowed when entering from outside [0.35, 0.65]
+    snap_hyst_free = snap_0382.model_copy(
+        update={"range_position_pct": 0.365, "recent_bars": [bar_prev_out, bar_curr]}
+    )
+    assert is_bpa_nev_003_midrange_blocked(snap_hyst_free) is False
+
+
+def test_alt_legs_start_shift_stability_synthetic() -> None:
+    """Verify TR (4+ alternating legs) vs V-reversal (2 legs) stays stable across ±3 / ±5 start-window shifts."""
+    import numpy as np
+    from src.bpa_engine import compute_atr, compute_ema, fit_channel_window
+
+    # Clear 5-leg Trading Range (60 bars)
+    xs = np.arange(60, dtype=float)
+    closes_tr = 100.0 + 6.0 * np.sin(2.0 * np.pi * xs / 16.0)
+    opens_tr = np.concatenate([[100.0], closes_tr[:-1]])
+    df_tr = pd.DataFrame(
+        {"open": opens_tr, "high": np.maximum(opens_tr, closes_tr) + 1.0, "low": np.minimum(opens_tr, closes_tr) - 1.0, "close": closes_tr, "volume": 1000.0}
+    )
+    atr_tr = compute_atr(df_tr, 20)
+    ema_tr = compute_ema(df_tr["close"], 20)
+    for shift in (-5, -3, 0, 3, 5):
+        cf = fit_channel_window(df_tr, atr_tr, ema_tr, window_bars=48 + shift)
+        assert cf.classification == "TRADING_RANGE", f"TR flipped at shift={shift}: {cf.classification}"
+
+    # Clear 2-leg V-reversal (50 bars: 25 down + 25 up)
+    c_v = np.concatenate([np.linspace(120.0, 95.0, 25), np.linspace(95.5, 120.0, 25)])
+    o_v = np.concatenate([[120.0], c_v[:-1]])
+    df_v = pd.DataFrame(
+        {"open": o_v, "high": np.maximum(o_v, c_v) + 0.6, "low": np.minimum(o_v, c_v) - 0.6, "close": c_v, "volume": 1000.0}
+    )
+    atr_v = compute_atr(df_v, 20)
+    ema_v = compute_ema(df_v["close"], 20)
+    for shift in (-5, -3, 0):
+        cf_v = fit_channel_window(df_v, atr_v, ema_v, window_bars=50 + shift)
+        assert cf_v.classification != "TRADING_RANGE", f"V-reversal falsely became TR at shift={shift}"
+
+
+def test_rolling_segment_boundary_drift_bounded() -> None:
+    """Appending new bars bar-by-bar must not cause wild (>±4 bar) drift of already established segment boundaries."""
+    import numpy as np
+
+    rng = np.random.default_rng(7)
+    leg1 = np.linspace(3850.0, 4120.0, 35) + rng.normal(0, 8.0, 35)
+    xs2 = np.arange(35, dtype=float)
+    leg2 = 4140.0 + 40.0 * np.sin(2.0 * np.pi * xs2 / 9.0) + rng.normal(0, 5.0, 35)
+    leg3 = np.linspace(4215.0, 4560.0, 45) + 14.0 * np.sin(2.0 * np.pi * np.arange(45) / 10.0)
+    closes = np.concatenate([leg1, leg2, leg3])
+    opens = np.concatenate([[3845.0], closes[:-1]])
+    highs = np.maximum(opens, closes) + 12.0
+    lows = np.minimum(opens, closes) - 12.0
+    df_1w, df_1d = _make_synthetic_ohlc(opens, highs, lows, closes)
+
+    prev_bnd: int | None = None
+    jumps = 0
+    steps = 0
+    for end_k in range(len(df_1d) - 9, len(df_1d) + 1):
+        sub_1d = df_1d.iloc[:end_k].reset_index(drop=True)
+        sub_1w = sub_1d.iloc[::5].reset_index(drop=True)
+        snap = analyze_bpa_structure(sub_1w, sub_1d, "SYN_DRIFT", htf_timeframe="1W", ltf_timeframe="1D")
+        cur_bnd = snap.segments[-1].start_idx
+        if prev_bnd is not None:
+            steps += 1
+            if abs(cur_bnd - prev_bnd) > 4:
+                jumps += 1
+        prev_bnd = cur_bnd
+    assert steps >= 8
+    assert jumps / steps <= 0.25, f"Excessive rolling boundary drift: {jumps}/{steps}"
+
+
 
 
 

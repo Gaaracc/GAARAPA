@@ -1,4 +1,4 @@
-# Layer-1 Holdout Set A (20 Out-of-Time Real Charts, 2022-2024) — Frozen Human Blind Labels (WIP: A01-A05 recorded)
+# Layer-1 Holdout Set A (20 Out-of-Time Real Charts, 2022-2024) — Frozen Human Blind Labels (WIP: A01-A10 recorded)
 # ZERO Layer-1 code executed prior to freezing all 20 labels.
 
 samples:
@@ -43,39 +43,44 @@ samples:
     raw_notes: "多头宽通道（1-22开始的）转入tr，关键点近期高点和前低，窄区间禁止开单，必须画出tr，通道"
 
   A06:  # ES=F 1H (2024-10-14 ~ 2024-10-18, close=5907.50)
-    acceptable_cycles: []
-    human_turning_points: []
-    must_appear: []
-    must_not_appear: []
-    raw_notes: ""
+    acceptable_cycles: [TRADING_RANGE, TIGHT_BULL_CHANNEL]
+    human_turning_points: [109, 123]  # #109 prior TR high (~5928), #123 recent tight bull leg start (~5883)
+    key_levels_mentioned: []
+    must_appear: [TR_BOUNDS, MAJOR_SWING_HL_LH]
+    must_not_appear: [TRADE_IN_MIDRANGE]
+    raw_notes: "整体像是一个大的tr（大涨大跌），关键点是前高和前低，区间顶底，必须画出区间，区间内缺口应该都会被回补，可能最近这一段像是一个窄通道，严禁中间做单"
 
   A07:  # ES=F 1H (2024-11-11 ~ 2024-11-15, close=5899.75)
-    acceptable_cycles: []
-    human_turning_points: []
-    must_appear: []
-    must_not_appear: []
-    raw_notes: ""
+    acceptable_cycles: [TIGHT_BEAR_CHANNEL, SPIKE_BEAR]
+    human_turning_points: [108, 132]  # #108 TR->bear breakdown start, #132 final big bear breakout bars
+    key_levels_mentioned: []
+    must_appear: [KEY_LEVEL, OPEN_GAP, MAJOR_SWING_HL_LH]
+    must_not_appear: [UNSUPPORTED_LONG]
+    raw_notes: "从左到右，前面都没啥方向性，空头尝试过向下突破，但马上被拉上来，多头发力也不行，一直在ema20下，后空头发力一直向下突破，最后来了几根大阴线，关键点是前摆动高低点，和突破缺口，必须画出重要keylever和缺口，禁止理由不充分做多"
 
   A08:  # NQ=F 1H (2024-10-25 ~ 2024-10-31, close=20073.75)
-    acceptable_cycles: []
-    human_turning_points: []
-    must_appear: []
-    must_not_appear: []
-    raw_notes: ""
+    acceptable_cycles: [TIGHT_BEAR_CHANNEL, SPIKE_BEAR]
+    human_turning_points: [84, 106]  # #84 TR->tight bull channel, #106 -> tight bear channel breakdown
+    key_levels_mentioned: []
+    must_appear: [CHANNEL, KEY_LEVEL, OPEN_GAP]
+    must_not_appear: [UNSUPPORTED_LONG]
+    raw_notes: "tr变多头窄通道后空头窄通道向下突破，具体和7差不多"
 
   A09:  # NQ=F 1H (2024-11-20 ~ 2024-11-26, close=20985.75)
-    acceptable_cycles: []
-    human_turning_points: []
-    must_appear: []
+    acceptable_cycles: [TRADING_RANGE, BROAD_BULL_CHANNEL]
+    human_turning_points: [93, 108, 118]  # #93 gap up, #108 peak before pullback, #118 test of prior TR key level & rebound
+    key_levels_mentioned: []
+    must_appear: [KEY_LEVEL, MAJOR_SWING_HL_LH]
     must_not_appear: []
-    raw_notes: ""
+    raw_notes: "不断变化的tr，前半可能有上涨宽通道的样子后跳空高开空头测试前区间的keylever后上涨看好关键keylever和摆动高低点"
 
   A10:  # NVDA 1D (2023-01-24 ~ 2023-06-15, close=42.65)
-    acceptable_cycles: []
-    human_turning_points: []
-    must_appear: []
-    must_not_appear: []
-    raw_notes: ""
+    acceptable_cycles: [TIGHT_BULL_CHANNEL, SPIKE_BULL]
+    human_turning_points: [125]  # #125 earnings gap-up breakout (2023-05-25)
+    key_levels_mentioned: []
+    must_appear: [CHANNEL, OPEN_GAP, TR_MEASURED_MOVE]
+    must_not_appear: [UNSUPPORTED_SHORT]
+    raw_notes: "多头窄通道跳空高开后测试跳空的开盘价后继续上涨，关键点是跳空高开点和跳空缺口和前高，必须画通道和缺口和突破颈线的mm，严禁理由不足做空"
 
   A11:  # NVDA 1D (2024-04-30 ~ 2024-09-20, close=116.00)
     acceptable_cycles: []

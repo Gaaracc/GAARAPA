@@ -663,7 +663,7 @@ class TradingBotApplication:
             if snap_1d.always_in in ("ALWAYS_IN_LONG", "ALWAYS_IN_SHORT"):
                 score += 8
 
-            l_cycle = snap_1h.ltf_market_cycle if snap_1h is not None else "TRADING_RANGE"
+            l_cycle = snap_1h.effective_market_cycle if snap_1h is not None else "TRADING_RANGE"
             bar_cnt = snap_1h.latest_bar_count if snap_1h is not None else None
             cands = [p.pattern_type for p in snap_1h.candidate_patterns] if snap_1h is not None else []
             is_bw_1h = bool(snap_1h.is_barbwire) if snap_1h is not None else False
@@ -675,7 +675,7 @@ class TradingBotApplication:
                 score += 10
             if is_bw_1h:
                 score -= 20
-            elif l_cycle == "TRADING_RANGE" and 0.35 <= rpos_1h <= 0.65 and not cands:
+            elif l_cycle in ("TRADING_RANGE", "UNCERTAIN") and 0.35 <= rpos_1h <= 0.65 and not cands:
                 score -= 10
 
             # Directional hint
@@ -705,7 +705,7 @@ class TradingBotApplication:
                     {
                         "symbol": sym,
                         "price": snap_1h.current_price if snap_1h is not None else snap_1d.current_price,
-                        "d_cycle": _cycle_cn(snap_1d.ltf_market_cycle),
+                        "d_cycle": _cycle_cn(snap_1d.effective_market_cycle),
                         "h_cycle": _cycle_cn(l_cycle),
                         "zones_cn": " / ".join(_ZONE_ZH.get(z, z) for z in zones[:2]) or "结构区",
                         "dir_lbl": dir_lbl,
@@ -832,7 +832,7 @@ class TradingBotApplication:
                 if s2.snapshot_1h is not None:
                     header_meta = (
                         f"截至 {last_dt} 收盘 {last_c:.2f} ｜ 日线 {_cycle_cn(s2.snapshot_1h.htf_market_cycle)} "
-                        f"→ 1H {_cycle_cn(s2.snapshot_1h.ltf_market_cycle)} ｜ 日线EMA20 {ema_1d:.2f}"
+                        f"→ 1H {_cycle_cn(s2.snapshot_1h.effective_market_cycle)} ｜ 日线EMA20 {ema_1d:.2f}"
                     )
                     fp = ContextFingerprint(
                         operating_mode="STAGE2_1H_DRILLDOWN",
@@ -1650,7 +1650,7 @@ class TradingBotApplication:
                     ]
                     if snap1d is not None:
                         detail_lines.append(
-                            f"<b>最新收盘</b>：{snap1d.current_price:.2f}（日线：{_cycle_cn(snap1d.ltf_market_cycle)}）"
+                            f"<b>最新收盘</b>：{snap1d.current_price:.2f}（日线：{_cycle_cn(snap1d.effective_market_cycle)}）"
                         )
                         detail_lines.append(
                             f"<b>日线参考</b>：EMA20 {snap1d.ema20_ltf:.2f}"
@@ -1685,7 +1685,7 @@ class TradingBotApplication:
                 ]
                 if snap1d is not None:
                     lines.append(
-                        f"<b>最新收盘</b>：{snap1d.current_price:.2f}（日线：{_cycle_cn(snap1d.ltf_market_cycle)}）"
+                        f"<b>最新收盘</b>：{snap1d.current_price:.2f}（日线：{_cycle_cn(snap1d.effective_market_cycle)}）"
                     )
                 lines.append(f"<b>日线战区</b>：{escape_html(zones_cn)}")
                 lines.append(f"<b>1H 暂缓原因</b>：{escape_html(s2.reason)}")
@@ -1801,7 +1801,7 @@ class TradingBotApplication:
                     await self._enqueue_manual_html_card(
                         html=(
                             f"⚠️ <b>{escape_html(sym)} 多模态看图暂时遇到模型波动</b>\n"
-                            f"最新收盘 {snap_1h.current_price:.2f}（日线 {_cycle_cn(snap_1h.htf_market_cycle)} → 1H {_cycle_cn(snap_1h.ltf_market_cycle)}），请几秒后重试 <code>/analyze {escape_html(sym)}</code>。"
+                            f"最新收盘 {snap_1h.current_price:.2f}（日线 {_cycle_cn(snap_1h.htf_market_cycle)} → 1H {_cycle_cn(snap_1h.effective_market_cycle)}），请几秒后重试 <code>/analyze {escape_html(sym)}</code>。"
                         ),
                         tag=f"paerr:{s2.run_id}",
                         chart_paths=s2.chart_paths,
@@ -1900,7 +1900,7 @@ class TradingBotApplication:
             card_html_lines = [
                 f"📐 <b>{escape_html(sym)} 多周期结构图已就绪（1D → 1H）</b>",
                 "━━━━━━━━━━━━━━━━━━",
-                f"收盘 {snap_1h.current_price:.2f} ｜ 日线 {_cycle_cn(snap_1h.htf_market_cycle)} → 1H {_cycle_cn(snap_1h.ltf_market_cycle)}",
+                f"收盘 {snap_1h.current_price:.2f} ｜ 日线 {_cycle_cn(snap_1h.htf_market_cycle)} → 1H {_cycle_cn(snap_1h.effective_market_cycle)}",
             ]
             if snap1d is not None:
                 card_html_lines.append(
