@@ -304,6 +304,7 @@ class BPAStructureSnapshot(BaseModel):
     prior_tr_high: Optional[float] = None
     prior_tr_low: Optional[float] = None
     prior_tr_start_idx: Optional[int] = None
+    prior_tr_end_idx: Optional[int] = None
     cycle_segment_consistent: bool = True
     cycle_uncertain: bool = False
     atr_warmup: bool = False

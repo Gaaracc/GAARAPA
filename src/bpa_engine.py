@@ -60,8 +60,6 @@ class EngineThresholds:
     tight_ema_touch_max: float = 0.32
     tight_wrong_ema_streak_max: int = 4
     tight_overlap_max: float = 0.62
-    # Single-bar outlier wick clamp: if extreme high/low pokes > 0.35 ATR beyond 2nd extreme, clamp to 2nd extreme
-    tr_wick_outlier_atr: float = 0.35
 
 
 DEFAULT_THRESHOLDS = EngineThresholds()
@@ -330,17 +328,50 @@ def fit_channel_window(
     lower_line = slope * x + lower_intercept
     width_in_atr = float(max(upper_intercept - lower_intercept, 0.0) / atr_ref)
 
-    touch_tol = 0.35 * atr_ref
-    upper_touches = int(np.sum(np.abs(highs - upper_line) <= touch_tol))
-    lower_touches = int(np.sum(np.abs(lows - lower_line) <= touch_tol))
+    def _count_distinct_visits(mask: np.ndarray, min_gap: int = 4, min_away: int = 2) -> int:
+        """Count independent boundary visits separated by a real departure (>= min_away non-touch bars) and >= min_gap bars."""
+        visits = 0
+        last_visit_start = -10_000
+        away_bars = min_away
+        for idx_b, hit in enumerate(mask):
+            if hit:
+                if away_bars >= min_away and (idx_b - last_visit_start) >= min_gap:
+                    visits += 1
+                    last_visit_start = idx_b
+                away_bars = 0
+            else:
+                away_bars += 1
+        return visits
 
-    # Also measure horizontal range boundary touches (for true flat/expanding TR verification)
+    touch_tol = max(0.45 * atr_ref, 0.12 * max(upper_intercept - lower_intercept, 1e-9))
+    upper_touches = _count_distinct_visits(np.abs(highs - upper_line) <= touch_tol, min_gap=4, min_away=2)
+    lower_touches = _count_distinct_visits(np.abs(lows - lower_line) <= touch_tol, min_gap=4, min_away=2)
+
+    # Count alternating outer-25% boundary swings (T -> B -> T -> B):
+    # Al Brooks first principle: a true Trading Range requires >= 3 alternating legs (2 legs T->B->T is a V-reversal, NOT a TR).
+    # Each alternating swing mathematically guarantees >= 2 full round-trip visits without adjacent-bar clustering.
     flat_hi = float(np.percentile(highs, 95))
     flat_lo = float(np.percentile(lows, 5))
     flat_span = max(flat_hi - flat_lo, 1e-9)
-    flat_tol = max(0.55 * atr_ref, 0.08 * flat_span)
-    flat_upper_touches = int(np.sum(highs >= flat_hi - flat_tol))
-    flat_lower_touches = int(np.sum(lows <= flat_lo + flat_tol))
+    alt_top_th = flat_hi - max(0.55 * atr_ref, 0.25 * flat_span)
+    alt_bot_th = flat_lo + max(0.55 * atr_ref, 0.25 * flat_span)
+    alt_state: Optional[str] = None
+    alt_t_visits = 0
+    alt_b_visits = 0
+    for i_b in range(w):
+        in_t = highs[i_b] >= alt_top_th
+        in_b = lows[i_b] <= alt_bot_th
+        if in_t and not in_b:
+            if alt_state != "T":
+                alt_state = "T"
+                alt_t_visits += 1
+        elif in_b and not in_t:
+            if alt_state != "B":
+                alt_state = "B"
+                alt_b_visits += 1
+    alt_legs = max(0, (alt_t_visits + alt_b_visits) - 1)
+    flat_upper_touches = alt_t_visits
+    flat_lower_touches = alt_b_visits
 
     overlaps = [
         bar_overlap_ratio(highs[i - 1], lows[i - 1], highs[i], lows[i])
@@ -380,8 +411,10 @@ def fit_channel_window(
                 cur = 0
         return best
 
-    bull_wrong_streak = _max_true_streak(closes <= ema_arr)
-    bear_wrong_streak = _max_true_streak(closes >= ema_arr)
+    # Skip initial launch bars (first ~5 bars off a major turning point climbing across EMA20)
+    lead_skip = min(5, max(0, w // 6))
+    bull_wrong_streak = _max_true_streak(closes[lead_skip:] <= ema_arr[lead_skip:])
+    bear_wrong_streak = _max_true_streak(closes[lead_skip:] >= ema_arr[lead_skip:])
 
     # Check recent 4-bar breakout spike energy
     recent_k = min(4, w)
@@ -409,18 +442,32 @@ def fit_channel_window(
         and recent_avg_overlap <= 0.42
     )
 
-    # Real Brooks Trading Range evidence: two-sided boundary tests + overlap/chop (rejects sharp V-reversals)
-    has_two_sided_tests = (upper_touches >= 2 and lower_touches >= 2) or (
-        flat_upper_touches >= 2 and flat_lower_touches >= 2
-    )
-    is_flat_drift_tr = (
+    # Real Brooks Trading Range evidence:
+    # Requires >= 3 alternating full-range swings (T->B->T->B, rejecting 2-leg V-reversals!),
+    # OR a compact flat congestion box (width <= 3.8 ATR) with flat drift and high bar overlap.
+    has_two_sided_tests = alt_legs >= 3
+    is_compact_flat_tr = (
         total_drift_atr < thresholds.tr_total_drift_atr
+        and width_in_atr <= 3.8
         and (has_two_sided_tests or avg_overlap >= thresholds.tr_overlap_min)
     )
+    is_two_sided_flat_tr = total_drift_atr < thresholds.tr_total_drift_atr and has_two_sided_tests
     is_two_way_chop_tr = (
         has_two_sided_tests
         and efficiency < thresholds.tr_efficiency_max
         and (pullback_depth >= thresholds.tr_pullback_min or avg_overlap >= thresholds.tr_overlap_min)
+    )
+    is_tr = is_compact_flat_tr or is_two_sided_flat_tr or is_two_way_chop_tr
+
+    # Wide 2-leg V-reversal / inverted-V (1 leg down + 1 leg back up, alt_legs <= 2) with flat net drift:
+    # NOT a Trading Range — honestly flag as directional conflict (cycle_boundary_uncertain=True -> UNCERTAIN).
+    is_v_reversal_conflict = (
+        not is_bull_spike
+        and not is_bear_spike
+        and not is_tr
+        and total_drift_atr < thresholds.tr_total_drift_atr
+        and pullback_depth >= 0.65
+        and alt_legs <= 2
     )
 
     # Classify Al Brooks Market Cycle (strictly monotonic Tight vs Broad + overlap/EMA20-touch discipline)
@@ -429,7 +476,7 @@ def fit_channel_window(
         cycle: MarketCycle = "SPIKE_BULL"
     elif is_bear_spike:
         cycle = "SPIKE_BEAR"
-    elif is_flat_drift_tr or is_two_way_chop_tr:
+    elif is_tr:
         cycle = "TRADING_RANGE"
     elif norm_slope > 0:
         is_tight_bull = (
@@ -478,9 +525,10 @@ def fit_channel_window(
             cycle = "BROAD_BEAR_CHANNEL"
 
     # Fixed absolute threshold-distance uncertainty band (decoupled from tr_efficiency_max perturbation!)
+    # Plus V-reversal two-sided conflict (1-leg crash + 1-leg recovery -> UNCERTAIN instead of fake TR box).
     eff_lo_band = thresholds.tr_efficiency_uncertain_center - thresholds.tr_efficiency_uncertain_halfwidth
     eff_hi_band = thresholds.tr_efficiency_uncertain_center + thresholds.tr_efficiency_uncertain_halfwidth
-    cycle_boundary_uncertain = (
+    cycle_boundary_uncertain = is_v_reversal_conflict or (
         cycle not in ("SPIKE_BULL", "SPIKE_BEAR")
         and has_two_sided_tests
         and (eff_lo_band <= efficiency <= eff_hi_band)
@@ -2148,11 +2196,20 @@ def segment_market_structure(
             pivot_candidates.append((total_span_px * 2.0, g_idx))
 
     if swings:
-        for k in range(1, len(swings) - 1):
-            prev_s, curr_s, next_s = swings[k - 1], swings[k], swings[k + 1]
+        for k in range(1, len(swings)):
+            prev_s, curr_s = swings[k - 1], swings[k]
             if not (min_seg_len <= curr_s.bar_idx <= n - min_seg_len):
                 continue
-            prom = min(abs(curr_s.price - prev_s.price), abs(curr_s.price - next_s.price))
+            if k < len(swings) - 1:
+                next_price = swings[k + 1].price
+            else:
+                # Causal forward excursion after the final confirmed swing up to bar n-1
+                next_price = (
+                    float(highs[curr_s.bar_idx :].max())
+                    if curr_s.kind == "LOW"
+                    else float(lows[curr_s.bar_idx :].min())
+                )
+            prom = min(abs(curr_s.price - prev_s.price), abs(curr_s.price - next_price))
             if prom >= thresholds.pivot_prominence_atr * atr_ref:
                 pivot_candidates.append((prom, curr_s.bar_idx))
 
@@ -2167,15 +2224,10 @@ def segment_market_structure(
 
     edges = [0] + sorted(chosen_splits) + [n - 1]
 
-    raw_segs: list[MarketSegment] = []
-    for k in range(len(edges) - 1):
-        s_idx = edges[k]
-        e_idx = edges[k + 1]
-        if e_idx - s_idx < 5:
-            continue
-        sub_df = df.iloc[s_idx : e_idx + 1]
-        sub_atr = atr.iloc[s_idx : e_idx + 1]
-        sub_ema = ema20.iloc[s_idx : e_idx + 1]
+    def _fit_segment(s_i: int, e_i: int) -> MarketSegment:
+        sub_df = df.iloc[s_i : e_i + 1]
+        sub_atr = atr.iloc[s_i : e_i + 1]
+        sub_ema = ema20.iloc[s_i : e_i + 1]
         ch = fit_channel_window(sub_df, sub_atr, sub_ema, window_bars=len(sub_df), thresholds=thresholds)
         cyc = ch.classification
         local_reg: str = cyc
@@ -2183,42 +2235,155 @@ def segment_market_structure(
         if cyc == "TRADING_RANGE" and _is_expanding_trading_range(sub_df, thresholds=thresholds):
             local_reg = "EXPANDING_TRADING_RANGE"
             lbl = "扩张震荡区间"
-        raw_segs.append(
-            MarketSegment(
-                start_idx=s_idx,
-                end_idx=e_idx,
-                cycle=cyc,
-                local_regime=local_reg,
-                label_zh=lbl,
-            )
+        return MarketSegment(
+            start_idx=s_i,
+            end_idx=e_i,
+            cycle=cyc,
+            local_regime=local_reg,
+            label_zh=lbl,
         )
 
-    if not raw_segs:
-        ch = fit_channel_window(df, atr, ema20, window_bars=n, thresholds=thresholds)
-        return [
-            MarketSegment(
-                start_idx=0,
-                end_idx=n - 1,
-                cycle=ch.classification,
-                local_regime=ch.classification,
-                label_zh=_SEGMENT_LABEL_ZH.get(ch.classification, "震荡区间"),
-            )
-        ]
+    raw_segs: list[MarketSegment] = []
+    for k in range(len(edges) - 1):
+        s_idx = edges[k]
+        e_idx = edges[k + 1]
+        if e_idx - s_idx < 5:
+            continue
+        raw_segs.append(_fit_segment(s_idx, e_idx))
 
-    # Merge adjacent segments sharing the exact same regime
-    merged: list[MarketSegment] = [raw_segs[0]]
-    for seg in raw_segs[1:]:
-        prev = merged[-1]
-        if seg.cycle == prev.cycle and seg.local_regime == prev.local_regime:
-            merged[-1] = MarketSegment(
-                start_idx=prev.start_idx,
-                end_idx=seg.end_idx,
-                cycle=prev.cycle,
-                local_regime=prev.local_regime,
-                label_zh=prev.label_zh,
-            )
+    if not raw_segs:
+        return [_fit_segment(0, n - 1)]
+
+    def _merge_adjacent(segs: list[MarketSegment]) -> list[MarketSegment]:
+        out: list[MarketSegment] = [segs[0]]
+        for seg in segs[1:]:
+            prev = out[-1]
+            if seg.cycle == prev.cycle and seg.local_regime == prev.local_regime:
+                out[-1] = MarketSegment(
+                    start_idx=prev.start_idx,
+                    end_idx=seg.end_idx,
+                    cycle=prev.cycle,
+                    local_regime=prev.local_regime,
+                    label_zh=prev.label_zh,
+                )
+            else:
+                out.append(seg)
+        return out
+
+    merged = _merge_adjacent(raw_segs)
+
+    # Generic piecewise TR -> Breakout Channel refinement:
+    # A long directional segment may actually contain an interior compact horizontal Trading Range (>= 22 bars)
+    # that broke out cleanly into a directional channel (>= min_seg_len) without leaving a 3.2-ATR macro swing inside.
+    dir_cycles = ("BROAD_BULL_CHANNEL", "TIGHT_BULL_CHANNEL", "BROAD_BEAR_CHANNEL", "TIGHT_BEAR_CHANNEL")
+    min_tr_bars = 22
+    closes_all = df["close"].to_numpy(dtype=float)
+    refined: list[MarketSegment] = []
+    for seg in merged:
+        seg_len = seg.end_idx - seg.start_idx + 1
+        if seg.cycle not in dir_cycles or seg_len < min_tr_bars + min_seg_len:
+            refined.append(seg)
+            continue
+
+        is_bull_seg = "BULL" in seg.cycle
+        seg_df = df.iloc[seg.start_idx : seg.end_idx + 1]
+        seg_atr = atr.iloc[seg.start_idx : seg.end_idx + 1]
+        seg_ema = ema20.iloc[seg.start_idx : seg.end_idx + 1]
+        full_ch = fit_channel_window(seg_df, seg_atr, seg_ema, window_bars=len(seg_df), thresholds=thresholds)
+
+        best_split: Optional[tuple[float, int, int]] = None
+        # Scan candidate breakout bars t_e (right edge of compact TR) and TR starts t_s
+        for t_e in range(seg.start_idx + min_tr_bars, seg.end_idx - min_seg_len + 2, 2):
+            # O(1) pre-filter: breakout leg must actually advance in segment direction
+            bo_net = closes_all[seg.end_idx] - closes_all[t_e]
+            if (is_bull_seg and bo_net < 1.5 * atr_ref) or ((not is_bull_seg) and (-bo_net) < 1.5 * atr_ref):
+                continue
+
+            bo_df = df.iloc[t_e : seg.end_idx + 1]
+            bo_atr = atr.iloc[t_e : seg.end_idx + 1]
+            bo_ema = ema20.iloc[t_e : seg.end_idx + 1]
+            bo_ch = fit_channel_window(bo_df, bo_atr, bo_ema, window_bars=len(bo_df), thresholds=thresholds)
+            if is_bull_seg:
+                if bo_ch.classification not in ("SPIKE_BULL", "TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL"):
+                    continue
+            else:
+                if bo_ch.classification not in ("SPIKE_BEAR", "TIGHT_BEAR_CHANNEL", "BROAD_BEAR_CHANNEL"):
+                    continue
+            bo_drift = abs(bo_ch.normalized_slope) * max(len(bo_df) - 1, 1)
+            if bo_drift < 2.2:
+                continue
+
+            bo_hi_max = float(highs[t_e : seg.end_idx + 1].max())
+            bo_lo_min = float(lows[t_e : seg.end_idx + 1].min())
+            bo_close_last = float(closes_all[seg.end_idx])
+
+            for t_s in range(seg.start_idx, t_e - min_tr_bars + 1, 2):
+                # O(1) NumPy pre-filter before expensive Theil-Sen channel fit
+                tr_hi = float(highs[t_s : t_e + 1].max())
+                tr_lo = float(lows[t_s : t_e + 1].min())
+                tr_height = max(tr_hi - tr_lo, atr_ref)
+                if tr_height > 4.8 * atr_ref:
+                    continue
+                if abs(closes_all[t_e] - closes_all[t_s]) > 1.6 * atr_ref:
+                    continue
+                if is_bull_seg:
+                    if bo_close_last <= tr_hi + 0.35 * atr_ref or (bo_hi_max - tr_hi) < 0.75 * tr_height:
+                        continue
+                else:
+                    if bo_close_last >= tr_lo - 0.35 * atr_ref or (tr_lo - bo_lo_min) < 0.75 * tr_height:
+                        continue
+
+                tr_df = df.iloc[t_s : t_e + 1]
+                tr_atr = atr.iloc[t_s : t_e + 1]
+                tr_ema = ema20.iloc[t_s : t_e + 1]
+                tr_ch = fit_channel_window(tr_df, tr_atr, tr_ema, window_bars=len(tr_df), thresholds=thresholds)
+                if tr_ch.classification != "TRADING_RANGE":
+                    continue
+                if tr_ch.width_in_atr > 3.6:
+                    continue
+                if tr_ch.width_in_atr > 0.85 * max(full_ch.width_in_atr, 1e-9):
+                    continue
+                tr_drift = abs(tr_ch.normalized_slope) * max(len(tr_df) - 1, 1)
+                if tr_drift >= thresholds.tr_total_drift_atr:
+                    continue
+
+                # Score favors longer, flatter, tighter horizontal TR followed by a clean directional breakout
+                tr_len_bars = t_e - t_s + 1
+                width_gain = max(0.0, full_ch.width_in_atr - tr_ch.width_in_atr)
+                flat_bonus = max(0.0, thresholds.tr_total_drift_atr - tr_drift)
+                score = (tr_len_bars * 0.12) + (width_gain * 1.4) + (flat_bonus * 1.1) - (tr_ch.width_in_atr * 0.6)
+                if best_split is None or score > best_split[0]:
+                    best_split = (score, t_s, t_e)
+
+        if best_split is not None:
+            _, best_ts, best_te = best_split
+            # Keep a distinct pre-TR lead-in segment if >= 8 bars; otherwise snap TR start to segment start
+            if best_ts - seg.start_idx >= 8:
+                refined.append(_fit_segment(seg.start_idx, best_ts))
+                refined.append(_fit_segment(best_ts, best_te))
+            else:
+                refined.append(_fit_segment(seg.start_idx, best_te))
+            refined.append(_fit_segment(best_te, seg.end_idx))
         else:
-            merged.append(seg)
+            refined.append(seg)
+
+    merged = _merge_adjacent(refined)
+
+    # Anti-over-segmentation guard: if a global flat horizontal Trading Range was chopped at every swing peak/trough
+    # into >= 3 alternating Bull/Bear legs (e.g. sine-like TR oscillation), collapse it back into 1 TRADING_RANGE.
+    if len(merged) >= 3 and all(seg.cycle in dir_cycles for seg in merged):
+        dirs = ["BULL" if "BULL" in seg.cycle else "BEAR" for seg in merged]
+        is_alternating = all(dirs[i] != dirs[i - 1] for i in range(1, len(dirs)))
+        if is_alternating:
+            whole_ch = fit_channel_window(df, atr, ema20, window_bars=n, thresholds=thresholds)
+            whole_drift = abs(whole_ch.normalized_slope) * max(n - 1, 1)
+            if (
+                whole_ch.classification == "TRADING_RANGE"
+                and whole_drift < 1.2
+                and whole_ch.upper_touches >= 2
+                and whole_ch.lower_touches >= 2
+            ):
+                merged = [_fit_segment(0, n - 1)]
 
     if merged[-1].end_idx != n - 1:
         last = merged[-1]
@@ -2692,8 +2857,9 @@ def analyze_bpa_structure(
         thresholds=thresholds,
     )
 
-    # Preserve pre-breakout TR bounds whenever a fresh SPIKE breaks out of a Trading Range
+    # Preserve pre-breakout TR bounds whenever a SPIKE or Breakout Channel breaks out of a prior Trading Range
     prior_tr_start_idx: Optional[int] = None
+    prior_tr_end_idx: Optional[int] = None
     prior_tr_high: Optional[float] = None
     prior_tr_low: Optional[float] = None
     cycle_uncertain = False
@@ -2712,10 +2878,15 @@ def analyze_bpa_structure(
             )
             if tr_seg_ref is not None:
                 # Exclude the final 4 spike breakout bars when computing the pre-breakout TR envelope
-                tr_end_excl = max(tr_seg_ref.start_idx + 5, min(tr_seg_ref.end_idx, len(ltf) - 5))
+                tr_end_excl = (
+                    max(tr_seg_ref.start_idx + 5, min(tr_seg_ref.end_idx, len(ltf) - 5))
+                    if tr_seg_ref is last_seg
+                    else tr_seg_ref.end_idx
+                )
                 if tr_end_excl > tr_seg_ref.start_idx:
                     pre_tr_df = ltf.iloc[tr_seg_ref.start_idx : tr_end_excl + 1]
                     prior_tr_start_idx = tr_seg_ref.start_idx
+                    prior_tr_end_idx = tr_end_excl
                     prior_tr_high = float(pre_tr_df["high"].max())
                     prior_tr_low = float(pre_tr_df["low"].min())
         else:
@@ -2734,6 +2905,29 @@ def analyze_bpa_structure(
             active_ch = ch_long
         else:
             active_ch = ch_short
+
+    # Also preserve prior TR envelope when an active directional channel broke out of segments[-2] == TRADING_RANGE
+    if (
+        prior_tr_high is None
+        and len(segments) >= 2
+        and segments[-2].cycle == "TRADING_RANGE"
+        and active_ch.classification
+        in (
+            "SPIKE_BULL",
+            "SPIKE_BEAR",
+            "TIGHT_BULL_CHANNEL",
+            "BROAD_BULL_CHANNEL",
+            "TIGHT_BEAR_CHANNEL",
+            "BROAD_BEAR_CHANNEL",
+        )
+    ):
+        prev_tr = segments[-2]
+        if prev_tr.end_idx > prev_tr.start_idx:
+            pre_tr_df = ltf.iloc[prev_tr.start_idx : prev_tr.end_idx + 1]
+            prior_tr_start_idx = prev_tr.start_idx
+            prior_tr_end_idx = prev_tr.end_idx
+            prior_tr_high = float(pre_tr_df["high"].max())
+            prior_tr_low = float(pre_tr_df["low"].min())
 
     # Merge threshold-distance boundary uncertainty into explicit cycle_uncertain
     if active_ch.cycle_boundary_uncertain:
@@ -2761,7 +2955,7 @@ def analyze_bpa_structure(
         tr_start_idx = max(0, len(ltf) - min(65, len(ltf)))
 
     # P2 Risk-control guard for BPA-NEV-003 (range_pos):
-    # ONLY adopt tr_start_idx boundary when unified cycle is certain TR AND both sides have >= 2 touches AND >= 15 bars!
+    # ONLY adopt tr_start_idx boundary when unified cycle is certain TR AND both sides have >= 2 distinct visits AND >= 15 bars!
     use_causal_tr_range = (
         not cycle_uncertain
         and active_ch.classification == "TRADING_RANGE"
@@ -2774,22 +2968,9 @@ def analyze_bpa_structure(
         range_slice = ltf.iloc[tr_start_idx:]
     else:
         range_slice = ltf.iloc[-min(80, len(ltf)) :]
-    raw_highs = np.sort(range_slice["high"].to_numpy(dtype=float))
-    raw_lows = np.sort(range_slice["low"].to_numpy(dtype=float))
-    range_high = float(raw_highs[-1])
-    range_low = float(raw_lows[0])
-    # Single-bar outlier wick clamp for confirmed TR boundaries:
-    # if a single bar's extreme wick pokes > tr_wick_outlier_atr * ATR beyond the 2nd extreme,
-    # clamp to the 2nd extreme (note: NOT an independent 2-touch cluster, simply outlier-wick trimming).
-    if use_causal_tr_range and len(raw_highs) >= 2:
-        sl_atr_vals = atr_ltf.iloc[tr_start_idx:].to_numpy(dtype=float) if tr_start_idx is not None else atr_ltf.to_numpy(dtype=float)
-        fin_sl_atr = sl_atr_vals[np.isfinite(sl_atr_vals) & (sl_atr_vals > 0.0)]
-        tr_atr_ref = float(np.median(fin_sl_atr)) if len(fin_sl_atr) > 0 else max(float(atr_ltf.iloc[-1]), 1e-9)
-        wick_tol = thresholds.tr_wick_outlier_atr * tr_atr_ref
-        if (raw_highs[-1] - raw_highs[-2]) > wick_tol and raw_highs[-2] > range_low:
-            range_high = float(raw_highs[-2])
-        if (raw_lows[1] - raw_lows[0]) > wick_tol and raw_lows[1] < range_high:
-            range_low = float(raw_lows[1])
+    # Always preserve true market extremes (never silently clip panic lows or climax highs with magic wick clamps)
+    range_high = float(range_slice["high"].max())
+    range_low = float(range_slice["low"].min())
     current_price = float(ltf["close"].iloc[-1])
     range_pos = float(np.clip((current_price - range_low) / max(range_high - range_low, 1e-9), 0.0, 1.0))
 
@@ -2805,6 +2986,33 @@ def analyze_bpa_structure(
     # Aggregate candidate geometric patterns across all scales (skip ATR-gated swing patterns during atr_warmup)
     candidates: list[CandidatePattern] = []
     bo_candidates, measured_moves = _detect_breakout_candidates(ltf, atr_ltf, range_low, range_high)
+    # Prepend Brooks prior-TR Breakout Measured Move (TR height projected from broken TR edge)
+    if prior_tr_high is not None and prior_tr_low is not None and prior_tr_high > prior_tr_low:
+        tr_height_bo = prior_tr_high - prior_tr_low
+        if active_ch.classification in ("SPIKE_BULL", "TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL") and (
+            current_price >= prior_tr_high - 0.5 * atr_val
+        ):
+            measured_moves.insert(
+                0,
+                MeasuredMoveLevel(
+                    name="前区间等距目标",
+                    direction="BULLISH",
+                    price=round(prior_tr_high + tr_height_bo, 4),
+                    basis="PRIOR_TR_BREAKOUT_MM",
+                ),
+            )
+        elif active_ch.classification in ("SPIKE_BEAR", "TIGHT_BEAR_CHANNEL", "BROAD_BEAR_CHANNEL") and (
+            current_price <= prior_tr_low + 0.5 * atr_val
+        ):
+            measured_moves.insert(
+                0,
+                MeasuredMoveLevel(
+                    name="前区间等距目标",
+                    direction="BEARISH",
+                    price=round(prior_tr_low - tr_height_bo, 4),
+                    basis="PRIOR_TR_BREAKOUT_MM",
+                ),
+            )
     candidates.extend(bo_candidates)
     if not atr_warmup:
         candidates.extend(
@@ -3072,6 +3280,7 @@ def analyze_bpa_structure(
         prior_tr_high=prior_tr_high,
         prior_tr_low=prior_tr_low,
         prior_tr_start_idx=prior_tr_start_idx,
+        prior_tr_end_idx=prior_tr_end_idx,
         cycle_segment_consistent=cycle_segment_consistent,
         cycle_uncertain=cycle_uncertain,
         atr_warmup=atr_warmup,

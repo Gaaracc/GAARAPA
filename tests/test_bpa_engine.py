@@ -414,6 +414,78 @@ def test_cycle_boundary_uncertain_on_synthetic_efficiency_band() -> None:
     assert cf_hi.cycle_boundary_uncertain is True
 
 
+def test_v_reversal_single_bottom_not_tr_becomes_uncertain() -> None:
+    """Al Brooks first principle: a 2-leg V-reversal (1 crash + 1 sharp recovery, single bottom) is NOT a Trading Range
+    and must flag cycle_boundary_uncertain=True (UNCERTAIN) instead of drawing a fake TR box."""
+    import numpy as np
+    from src.bpa_engine import EngineThresholds, compute_atr, compute_ema, fit_channel_window
+
+    # 30 bars: starts at 5700, crashes straight down to 5120 on bar 15, V-recovers straight back to 5660 on bar 29
+    leg_down = np.linspace(5700.0, 5150.0, 16)
+    leg_up = np.linspace(5180.0, 5660.0, 14)
+    closes = np.concatenate([leg_down, leg_up])
+    opens = np.concatenate([[5705.0], closes[:-1]])
+    highs = np.maximum(opens, closes) + 25.0
+    lows = np.minimum(opens, closes) - 25.0
+    lows[15] = 5120.0  # true panic bottom
+    df = pd.DataFrame({"open": opens, "high": highs, "low": lows, "close": closes})
+    atr = compute_atr(df, 20)
+    ema = compute_ema(df["close"], 20)
+
+    ch = fit_channel_window(df, atr, ema, window_bars=len(df), thresholds=EngineThresholds())
+    assert ch.classification != "TRADING_RANGE", f"2-leg V-reversal must not be TRADING_RANGE, got {ch}"
+    assert ch.cycle_boundary_uncertain is True
+
+
+def test_tr_breakout_to_bull_channel_splits_and_computes_prior_tr_mm() -> None:
+    """Generic TR -> Breakout Bull Channel trajectory must split cleanly into [..., TRADING_RANGE, *_BULL_CHANNEL],
+    preserve prior_tr_high/low/start/end, and emit a PRIOR_TR_BREAKOUT_MM target above the broken TR."""
+    import numpy as np
+    from datetime import datetime, timedelta, timezone
+
+    # 35-bar rally into range -> 35-bar compact horizontal TR [4080..4200] -> 35-bar bull breakout channel [4200..4480]
+    rng = np.random.default_rng(19)
+    n1, n2, n3 = 35, 35, 35
+    leg1 = np.linspace(3850.0, 4120.0, n1) + rng.normal(0, 10.0, n1)
+    xs2 = np.arange(n2, dtype=float)
+    leg2 = 4140.0 + 42.0 * np.sin(2.0 * np.pi * xs2 / 9.0) + rng.normal(0, 6.0, n2)
+    leg3 = np.linspace(4215.0, 4490.0, n3) + 18.0 * np.sin(2.0 * np.pi * np.arange(n3) / 10.0)
+    closes = np.concatenate([leg1, leg2, leg3])
+    opens = np.concatenate([[3845.0], closes[:-1]])
+    highs = np.maximum(opens, closes) + 14.0
+    lows = np.minimum(opens, closes) - 14.0
+
+    cur_dt = datetime(2023, 1, 3, 21, 0, tzinfo=timezone.utc)
+    rows = []
+    for i in range(len(closes)):
+        while cur_dt.weekday() >= 5:
+            cur_dt += timedelta(days=1)
+        rows.append(
+            {
+                "bar_close_utc": cur_dt,
+                "open": float(opens[i]),
+                "high": float(highs[i]),
+                "low": float(lows[i]),
+                "close": float(closes[i]),
+                "volume": 100000,
+            }
+        )
+        cur_dt += timedelta(days=1)
+    df_1d = pd.DataFrame(rows)
+    df_1w = df_1d.iloc[::5].reset_index(drop=True)
+
+    snap = analyze_bpa_structure(df_1w, df_1d, "SYN_BO", htf_timeframe="1W", ltf_timeframe="1D")
+    assert len(snap.segments) >= 2
+    assert snap.segments[-2].cycle == "TRADING_RANGE", f"Expected prior TR segment, got {snap.segments}"
+    assert snap.segments[-1].cycle in ("SPIKE_BULL", "TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL")
+    assert snap.prior_tr_high is not None and snap.prior_tr_low is not None
+    assert snap.prior_tr_start_idx is not None and snap.prior_tr_end_idx is not None
+    bo_mms = [m for m in snap.measured_moves if m.basis == "PRIOR_TR_BREAKOUT_MM"]
+    assert bo_mms, f"Expected PRIOR_TR_BREAKOUT_MM in {snap.measured_moves}"
+    expected_mm = snap.prior_tr_high + (snap.prior_tr_high - snap.prior_tr_low)
+    assert abs(bo_mms[0].price - expected_mm) <= 1e-2
+
+
 
 
 

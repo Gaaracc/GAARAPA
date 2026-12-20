@@ -769,6 +769,49 @@ def _plot_context_panel(
     # Draw ALL visible Bull/Bear channel segments (left/mid/right) with distinct Teal/Rose parallel lines + pill labels
     drew_active_ch, ch_extra_ys = _draw_segment_channels(ax, df_snap, snapshot, snap_offset, n)
 
+    # Also draw visible PRIOR Trading Range segment boxes (e.g. TR -> Breakout Channel) strictly over their causal span
+    if snapshot.segments and len(snapshot.segments) >= 2:
+        for prior_seg in snapshot.segments[:-1]:
+            if prior_seg.cycle != "TRADING_RANGE":
+                continue
+            s_cl = max(0, min(prior_seg.start_idx, len(df_snap) - 1))
+            e_cl = max(s_cl, min(prior_seg.end_idx, len(df_snap) - 1))
+            vis_s = max(s_cl, snap_offset)
+            vis_e = min(e_cl, snap_offset + n - 1)
+            if vis_e - vis_s + 1 < 8 or e_cl <= s_cl:
+                continue
+            seg_slice = df_snap.iloc[s_cl : e_cl + 1]
+            seg_hi = float(seg_slice["high"].max())
+            seg_lo = float(seg_slice["low"].min())
+            x0_loc = float(vis_s - snap_offset)
+            x1_loc = float(vis_e - snap_offset)
+            ax.add_patch(
+                mpatches.Rectangle(
+                    (x0_loc - 0.4, seg_lo),
+                    (x1_loc - x0_loc) + 0.8,
+                    max(seg_hi - seg_lo, 1e-6),
+                    facecolor="#F1F5F9",
+                    edgecolor="#64748B",
+                    linestyle="--",
+                    linewidth=0.95,
+                    alpha=0.55,
+                    zorder=1,
+                )
+            )
+            ax.text(
+                0.5 * (x0_loc + x1_loc),
+                seg_hi,
+                f"前震荡区间 {seg_lo:.0f}~{seg_hi:.0f}",
+                fontsize=7.0,
+                fontweight="bold",
+                color="#475569",
+                ha="center",
+                va="bottom",
+                bbox=dict(boxstyle="round,pad=0.18", facecolor="#F8FAFC", edgecolor="#94A3B8", linewidth=0.55, alpha=0.88),
+                zorder=7,
+            )
+            ch_extra_ys.extend([seg_hi, seg_lo])
+
     # Unified level collection with causal origin_x & semantic deduplication via merge_same_price_levels
     level_items: list[PriceLevelItem] = []
     origin_x_by_kind: dict[str, int] = {}
@@ -782,7 +825,7 @@ def _plot_context_panel(
         "1D_PB_50": ("#7C3AED", ":", 0.95, "#FFFFFF"),
     }
 
-    if snapshot.ltf_market_cycle == "TRADING_RANGE" or snapshot.cycle_uncertain:
+    if snapshot.ltf_market_cycle == "TRADING_RANGE" or (snapshot.cycle_uncertain and snapshot.tr_start_idx is not None):
         tr_start = _to_local_x(snapshot.tr_start_idx, max(0, n - min(65, n)))
         tr_start = max(0, min(tr_start, max(0, n - 4)))
         tr_h = max(snapshot.range_high - snapshot.range_low, 1e-6)
@@ -846,7 +889,7 @@ def _plot_context_panel(
         )
         origin_x_by_kind["1D_TR_HIGH"] = tr_start
         origin_x_by_kind["1D_TR_LOW"] = tr_start
-    elif not drew_active_ch:
+    elif (not drew_active_ch) and (not snapshot.cycle_uncertain):
         _draw_structural_lines(ax, snapshot.structural_lines, start_shift=snap_offset, n=n)
 
     # TTR / Barbwire subtle hatched zone (only inside its real causal span)
@@ -918,8 +961,11 @@ def _plot_context_panel(
             )
             origin_x_by_kind["1D_GAP_EDGE"] = int(n * 0.60)
 
-    # Preserve broken prior TR boundary on fresh SPIKE for Breakout Pullback retest visibility
-    if snapshot.ltf_market_cycle == "SPIKE_BULL" and snapshot.prior_tr_high is not None:
+    # Preserve broken prior TR boundary on SPIKE or Breakout Channel for Breakout Pullback retest visibility
+    if (
+        snapshot.ltf_market_cycle in ("SPIKE_BULL", "TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL")
+        and snapshot.prior_tr_high is not None
+    ):
         if y_vis_min - y_pad <= snapshot.prior_tr_high <= y_vis_max + y_pad:
             level_items.append(
                 PriceLevelItem(
@@ -931,7 +977,10 @@ def _plot_context_panel(
                 )
             )
             origin_x_by_kind["1D_TR_HIGH"] = _to_local_x(snapshot.prior_tr_start_idx, int(n * 0.45))
-    elif snapshot.ltf_market_cycle == "SPIKE_BEAR" and snapshot.prior_tr_low is not None:
+    elif (
+        snapshot.ltf_market_cycle in ("SPIKE_BEAR", "TIGHT_BEAR_CHANNEL", "BROAD_BEAR_CHANNEL")
+        and snapshot.prior_tr_low is not None
+    ):
         if y_vis_min - y_pad <= snapshot.prior_tr_low <= y_vis_max + y_pad:
             level_items.append(
                 PriceLevelItem(
@@ -968,20 +1017,30 @@ def _plot_context_panel(
         )
         origin_x_by_kind["1D_MAJOR_LH"] = _to_local_x(snapshot.major_lh_bar_idx, int(n * 0.55))
 
-    # At most 1 nearest Measured Move target within visible range
+    # At most 1 Measured Move target within visible range (prioritize PRIOR_TR_BREAKOUT_MM causally anchored at breakout)
     vis_mms = [mm for mm in snapshot.measured_moves if y_vis_min - y_pad <= mm.price <= y_vis_max + y_pad]
     if vis_mms:
-        nearest_mm = min(vis_mms, key=lambda m_item: abs(m_item.price - snapshot.current_price))
+        prior_tr_mms = [mm for mm in vis_mms if mm.basis == "PRIOR_TR_BREAKOUT_MM"]
+        if prior_tr_mms:
+            chosen_mm = prior_tr_mms[0]
+            mm_lbl = f"区间等距MM {chosen_mm.price:.2f}"
+            mm_prio = 1
+            mm_x0 = _to_local_x(snapshot.prior_tr_end_idx, int(n * 0.60))
+        else:
+            chosen_mm = min(vis_mms, key=lambda m_item: abs(m_item.price - snapshot.current_price))
+            mm_lbl = f"等距目标 {chosen_mm.price:.2f}"
+            mm_prio = 2
+            mm_x0 = int(n * 0.65)
         level_items.append(
             PriceLevelItem(
-                price=nearest_mm.price,
-                label=f"等距目标 {nearest_mm.price:.2f}",
+                price=chosen_mm.price,
+                label=mm_lbl,
                 layer="LAYER_1B",
                 kind="1D_MM_TARGET",
-                priority=2,
+                priority=mm_prio,
             )
         )
-        origin_x_by_kind["1D_MM_TARGET"] = int(n * 0.65)
+        origin_x_by_kind["1D_MM_TARGET"] = mm_x0
 
     # Extra caller-provided levels (e.g., on-demand 50% PB)
     if extra_levels:

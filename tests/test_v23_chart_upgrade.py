@@ -339,11 +339,11 @@ def test_v31_causal_pivot_segments_pattern_lifecycle_and_zero_backfill_anchors(t
     assert s1.cycle == "BROAD_BULL_CHANNEL"
     assert s2.cycle == "TRADING_RANGE"
 
-    # 2. Unified TR base with single-bar outlier wick clamp (clamps isolated wick 437.35 -> 2nd extreme 430.50)
+    # 2. Unified TR base preserving true market extremes (removed fragile single-bar outlier wick clamp so panic lows / climax highs are never chopped)
     assert snap_1d.ltf_market_cycle == "TRADING_RANGE"
     assert snap_1d.tr_start_idx == s2.start_idx
     assert snap_1d.range_low == pytest.approx(float(df_1d.iloc[snap_1d.tr_start_idx :]["low"].min()), abs=1e-4)
-    assert snap_1d.range_high == pytest.approx(430.5, abs=1e-4)
+    assert snap_1d.range_high == pytest.approx(float(df_1d.iloc[snap_1d.tr_start_idx :]["high"].max()), abs=1e-4)
 
     # 3. DOUBLE_BOTTOM at range top is downgraded to NEUTRAL CANDIDATE with blank targets
     db_list = [p for p in snap_1d.candidate_patterns if p.pattern_type == "DOUBLE_BOTTOM"]
