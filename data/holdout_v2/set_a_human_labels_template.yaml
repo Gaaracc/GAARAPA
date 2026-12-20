@@ -1,0 +1,130 @@
+# Layer-1 Holdout Set A (20 Out-of-Time Real Charts, 2022-2024) — Human Blind Labels
+# 填写说明：
+#   acceptable_cycles: 从以下集合中选 1~2 个你认可的右侧当前主周期（允许含 UNCERTAIN）:
+#     [SPIKE_BULL, TIGHT_BULL_CHANNEL, BROAD_BULL_CHANNEL, TRADING_RANGE, BROAD_BEAR_CHANNEL, TIGHT_BEAR_CHANNEL, SPIKE_BEAR, UNCERTAIN]
+#   human_turning_points: 图上清晰可见的主要结构拐点编号（看图顶部的 #40..#139 编号，写 0~2 个整数；无明显分段拐点写 []）
+#   must_appear: 你认为图上必须标出的核心确定性对象（可选标签: TR_BOUNDS, MAJOR_HL, MAJOR_LH, OPEN_GAP）
+#   must_not_appear: 你认为绝对不能出现的误导对象（可选标签: BULLISH_DB_AT_TR_TOP, BEARISH_DT_AT_TR_BOTTOM, BROKEN_MLH_MHL, FALSE_TR_ON_V_REVERSAL, FALSE_TIGHT_CHANNEL）
+#   notes: 一句话备注（可选）
+
+samples:
+  A01:  # ES=F 1D (2022-02-01 ~ 2022-06-24, close=3916.25)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    notes: ""
+  A02:  # ES=F 1D (2023-02-07 ~ 2023-06-30, close=4488.25)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    notes: ""
+  A03:  # ES=F 1D (2024-04-03 ~ 2024-08-23, close=5652.50)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    notes: ""
+  A04:  # NQ=F 1D (2022-06-15 ~ 2022-11-04, close=10890.25)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    notes: ""
+  A05:  # NQ=F 1D (2023-10-31 ~ 2024-03-22, close=18574.75)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    notes: ""
+  A06:  # ES=F 1H (2024-10-14 ~ 2024-10-18, close=5907.50)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    notes: ""
+  A07:  # ES=F 1H (2024-11-11 ~ 2024-11-15, close=5899.75)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    notes: ""
+  A08:  # NQ=F 1H (2024-10-25 ~ 2024-10-31, close=20073.75)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    notes: ""
+  A09:  # NQ=F 1H (2024-11-20 ~ 2024-11-26, close=20985.75)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    notes: ""
+  A10:  # NVDA 1D (2023-01-24 ~ 2023-06-15, close=42.65)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    notes: ""
+  A11:  # NVDA 1D (2024-04-30 ~ 2024-09-20, close=116.00)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    notes: ""
+  A12:  # META 1D (2022-06-30 ~ 2022-11-18, close=112.05)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    notes: ""
+  A13:  # META 1D (2023-12-18 ~ 2024-05-10, close=476.20)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    notes: ""
+  A14:  # AMZN 1D (2022-10-24 ~ 2023-03-17, close=98.95)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    notes: ""
+  A15:  # MSFT 1D (2023-05-31 ~ 2023-10-20, close=326.67)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    notes: ""
+  A16:  # AMD 1D (2023-12-04 ~ 2024-04-26, close=157.40)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    notes: ""
+  A17:  # AAPL 1D (2023-11-27 ~ 2024-04-19, close=165.00)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    notes: ""
+  A18:  # JPM 1D (2022-12-27 ~ 2023-05-19, close=139.18)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    notes: ""
+  A19:  # IWM 1D (2023-05-09 ~ 2023-09-29, close=176.74)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    notes: ""
+  A20:  # AVGO 1D (2024-02-27 ~ 2024-07-19, close=157.35)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    notes: ""

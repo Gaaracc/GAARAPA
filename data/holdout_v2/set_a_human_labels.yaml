@@ -1,0 +1,148 @@
+# Layer-1 Holdout Set A (20 Out-of-Time Real Charts, 2022-2024) — Frozen Human Blind Labels (WIP: A01-A05 recorded)
+# ZERO Layer-1 code executed prior to freezing all 20 labels.
+
+samples:
+  A01:  # ES=F 1D (2022-02-01 ~ 2022-06-24, close=3916.25)
+    acceptable_cycles: [BROAD_BEAR_CHANNEL]
+    human_turning_points: [122]  # ~4100-4200 key rebound zone (2022-05-31..06-08)
+    key_levels_mentioned: [4100.0]
+    must_appear: [OPEN_GAP, MAJOR_SWING_HL_LH, KEY_LEVEL]
+    must_not_appear: [LONG_AT_CHANNEL_TOP, LONG_BELOW_EMA20]
+    raw_notes: "空宽。4100。缺口，前面摆动点的高低点，keylever。通道顶做多，未站上ema20"
+
+  A02:  # ES=F 1D (2023-02-07 ~ 2023-06-30, close=4488.25)
+    acceptable_cycles: [BROAD_BULL_CHANNEL, SPIKE_BULL]
+    human_turning_points: [110, 117]  # ~4200 prior TR breakout (2023-05-18..05-30)
+    key_levels_mentioned: [4200.0]
+    must_appear: [PRIOR_TR_BOUNDS, TR_MEASURED_MOVE, CHANNEL]
+    must_not_appear: [SHORT_AT_CHANNEL_BOTTOM, UNSUPPORTED_SHORT_AT_CHANNEL_TOP]
+    raw_notes: "窄区间被突破，可能转入多头宽通道。4200左右的区间突破。必须画出前区间范围，区间的mm，预测的宽通道。禁止通道低做空，通道顶做空也得有足够理由"
+
+  A03:  # ES=F 1D (2024-04-03 ~ 2024-08-23, close=5652.50)
+    acceptable_cycles: [UNCERTAIN, BROAD_BULL_CHANNEL]
+    human_turning_points: [111, 125]  # #111 (2024-07-16 high=5721.25 ~5750), #125 (2024-08-05 low=5120.00)
+    key_levels_mentioned: [5750.0]
+    must_appear: [KEY_LEVEL]
+    must_not_appear: []
+    raw_notes: "多头窄通道被空头强势回补，可能走了一个ab=cd，但是在一个keylever上/回调了618？买家再次入场重新站上ema20且突破了前一个摆动高点，多空不明。重要点应该是前一段多头的高点5750左右？必须画出keylever"
+
+  A04:  # NQ=F 1D (2022-06-15 ~ 2022-11-04, close=10890.25)
+    acceptable_cycles: [TRADING_RANGE]
+    human_turning_points: [123]  # #123 (2022-10-13 swing low=10484.75) + bear TL break
+    key_levels_mentioned: []
+    must_appear: [CHANNEL, TR_BOUNDS, KEY_LEVEL]
+    must_not_appear: [LONG_BEFORE_BEAR_TLB]
+    raw_notes: "空头宽通道后转入了tr。重要点前一个摆动低点和突破下降趋势线，必须画出通道（趋势线），区间。可能在keylever出现db，禁止理由不足就做多，或者是尽量在突破趋势线前不做多"
+
+  A05:  # NQ=F 1D (2023-10-31 ~ 2024-03-22, close=18574.75)
+    acceptable_cycles: [TRADING_RANGE]
+    human_turning_points: [96]  # #96 (2024-01-22 bull broad channel start) -> transition into recent TR
+    key_levels_mentioned: []
+    must_appear: [TR_BOUNDS, CHANNEL]
+    must_not_appear: [TRADE_IN_TIGHT_TR]
+    raw_notes: "多头宽通道（1-22开始的）转入tr，关键点近期高点和前低，窄区间禁止开单，必须画出tr，通道"
+
+  A06:  # ES=F 1H (2024-10-14 ~ 2024-10-18, close=5907.50)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    raw_notes: ""
+
+  A07:  # ES=F 1H (2024-11-11 ~ 2024-11-15, close=5899.75)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    raw_notes: ""
+
+  A08:  # NQ=F 1H (2024-10-25 ~ 2024-10-31, close=20073.75)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    raw_notes: ""
+
+  A09:  # NQ=F 1H (2024-11-20 ~ 2024-11-26, close=20985.75)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    raw_notes: ""
+
+  A10:  # NVDA 1D (2023-01-24 ~ 2023-06-15, close=42.65)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    raw_notes: ""
+
+  A11:  # NVDA 1D (2024-04-30 ~ 2024-09-20, close=116.00)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    raw_notes: ""
+
+  A12:  # META 1D (2022-06-30 ~ 2022-11-18, close=112.05)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    raw_notes: ""
+
+  A13:  # META 1D (2023-12-18 ~ 2024-05-10, close=476.20)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    raw_notes: ""
+
+  A14:  # AMZN 1D (2022-10-24 ~ 2023-03-17, close=98.95)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    raw_notes: ""
+
+  A15:  # MSFT 1D (2023-05-31 ~ 2023-10-20, close=326.67)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    raw_notes: ""
+
+  A16:  # AMD 1D (2023-12-04 ~ 2024-04-26, close=157.40)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    raw_notes: ""
+
+  A17:  # AAPL 1D (2023-11-27 ~ 2024-04-19, close=165.00)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    raw_notes: ""
+
+  A18:  # JPM 1D (2022-12-27 ~ 2023-05-19, close=139.18)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    raw_notes: ""
+
+  A19:  # IWM 1D (2023-05-09 ~ 2023-09-29, close=176.74)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    raw_notes: ""
+
+  A20:  # AVGO 1D (2024-02-27 ~ 2024-07-19, close=157.35)
+    acceptable_cycles: []
+    human_turning_points: []
+    must_appear: []
+    must_not_appear: []
+    raw_notes: ""

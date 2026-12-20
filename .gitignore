@@ -15,9 +15,13 @@ __pycache__/
 *.session-journal
 
 # Local data, caches, charts, logs & backups (stored on E: drive)
-data/
+data/*
+!data/holdout_v2/
+data/holdout_v2/set_a_eval_charts/
+data/holdout_v2/set_a_pilot_eval_report.json
 outputs/
 *.parquet
+!data/holdout_v2/**/*.parquet
 *.db
 *.db-wal
 *.db-shm

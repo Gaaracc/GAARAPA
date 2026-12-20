@@ -1,0 +1,222 @@
+[
+  {
+    "sample_id": "B01",
+    "batch": "B",
+    "symbol": "ES=F",
+    "timeframe": "1D",
+    "cutoff_date": "2022-10-21",
+    "calendar_note": "Sealed out-of-time sample",
+    "parquet_relpath": "set_b_sealed/B01_ES_F_1D_2022-10-21.parquet",
+    "total_bars_saved": 340,
+    "sealed": true
+  },
+  {
+    "sample_id": "B02",
+    "batch": "B",
+    "symbol": "ES=F",
+    "timeframe": "1D",
+    "cutoff_date": "2023-10-27",
+    "calendar_note": "Sealed out-of-time sample",
+    "parquet_relpath": "set_b_sealed/B02_ES_F_1D_2023-10-27.parquet",
+    "total_bars_saved": 340,
+    "sealed": true
+  },
+  {
+    "sample_id": "B03",
+    "batch": "B",
+    "symbol": "ES=F",
+    "timeframe": "1D",
+    "cutoff_date": "2024-05-31",
+    "calendar_note": "Sealed out-of-time sample",
+    "parquet_relpath": "set_b_sealed/B03_ES_F_1D_2024-05-31.parquet",
+    "total_bars_saved": 340,
+    "sealed": true
+  },
+  {
+    "sample_id": "B04",
+    "batch": "B",
+    "symbol": "ES=F",
+    "timeframe": "1H",
+    "cutoff_date": "2024-12-06",
+    "calendar_note": "Sealed out-of-time sample",
+    "parquet_relpath": "set_b_sealed/B04_ES_F_1H_2024-12-06.parquet",
+    "total_bars_saved": 340,
+    "sealed": true
+  },
+  {
+    "sample_id": "B05",
+    "batch": "B",
+    "symbol": "ES=F",
+    "timeframe": "1H",
+    "cutoff_date": "2024-12-19",
+    "calendar_note": "Sealed out-of-time sample",
+    "parquet_relpath": "set_b_sealed/B05_ES_F_1H_2024-12-19.parquet",
+    "total_bars_saved": 340,
+    "sealed": true
+  },
+  {
+    "sample_id": "B06",
+    "batch": "B",
+    "symbol": "NQ=F",
+    "timeframe": "1D",
+    "cutoff_date": "2023-05-26",
+    "calendar_note": "Sealed out-of-time sample",
+    "parquet_relpath": "set_b_sealed/B06_NQ_F_1D_2023-05-26.parquet",
+    "total_bars_saved": 340,
+    "sealed": true
+  },
+  {
+    "sample_id": "B07",
+    "batch": "B",
+    "symbol": "NQ=F",
+    "timeframe": "1D",
+    "cutoff_date": "2024-08-16",
+    "calendar_note": "Sealed out-of-time sample",
+    "parquet_relpath": "set_b_sealed/B07_NQ_F_1D_2024-08-16.parquet",
+    "total_bars_saved": 340,
+    "sealed": true
+  },
+  {
+    "sample_id": "B08",
+    "batch": "B",
+    "symbol": "NQ=F",
+    "timeframe": "1H",
+    "cutoff_date": "2024-12-12",
+    "calendar_note": "Sealed out-of-time sample",
+    "parquet_relpath": "set_b_sealed/B08_NQ_F_1H_2024-12-12.parquet",
+    "total_bars_saved": 340,
+    "sealed": true
+  },
+  {
+    "sample_id": "B09",
+    "batch": "B",
+    "symbol": "NQ=F",
+    "timeframe": "1H",
+    "cutoff_date": "2024-12-24",
+    "calendar_note": "Sealed out-of-time sample",
+    "parquet_relpath": "set_b_sealed/B09_NQ_F_1H_2024-12-24.parquet",
+    "total_bars_saved": 340,
+    "sealed": true
+  },
+  {
+    "sample_id": "B10",
+    "batch": "B",
+    "symbol": "GOOGL",
+    "timeframe": "1D",
+    "cutoff_date": "2023-08-25",
+    "calendar_note": "Sealed out-of-time sample",
+    "parquet_relpath": "set_b_sealed/B10_GOOGL_1D_2023-08-25.parquet",
+    "total_bars_saved": 340,
+    "sealed": true
+  },
+  {
+    "sample_id": "B11",
+    "batch": "B",
+    "symbol": "NFLX",
+    "timeframe": "1D",
+    "cutoff_date": "2022-07-22",
+    "calendar_note": "Sealed out-of-time sample",
+    "parquet_relpath": "set_b_sealed/B11_NFLX_1D_2022-07-22.parquet",
+    "total_bars_saved": 340,
+    "sealed": true
+  },
+  {
+    "sample_id": "B12",
+    "batch": "B",
+    "symbol": "GS",
+    "timeframe": "1D",
+    "cutoff_date": "2023-11-10",
+    "calendar_note": "Sealed out-of-time sample",
+    "parquet_relpath": "set_b_sealed/B12_GS_1D_2023-11-10.parquet",
+    "total_bars_saved": 340,
+    "sealed": true
+  },
+  {
+    "sample_id": "B13",
+    "batch": "B",
+    "symbol": "CAT",
+    "timeframe": "1D",
+    "cutoff_date": "2024-02-23",
+    "calendar_note": "Sealed out-of-time sample",
+    "parquet_relpath": "set_b_sealed/B13_CAT_1D_2024-02-23.parquet",
+    "total_bars_saved": 340,
+    "sealed": true
+  },
+  {
+    "sample_id": "B14",
+    "batch": "B",
+    "symbol": "XOM",
+    "timeframe": "1D",
+    "cutoff_date": "2023-06-23",
+    "calendar_note": "Sealed out-of-time sample",
+    "parquet_relpath": "set_b_sealed/B14_XOM_1D_2023-06-23.parquet",
+    "total_bars_saved": 340,
+    "sealed": true
+  },
+  {
+    "sample_id": "B15",
+    "batch": "B",
+    "symbol": "LLY",
+    "timeframe": "1D",
+    "cutoff_date": "2024-03-08",
+    "calendar_note": "Sealed out-of-time sample",
+    "parquet_relpath": "set_b_sealed/B15_LLY_1D_2024-03-08.parquet",
+    "total_bars_saved": 340,
+    "sealed": true
+  },
+  {
+    "sample_id": "B16",
+    "batch": "B",
+    "symbol": "SMH",
+    "timeframe": "1D",
+    "cutoff_date": "2024-08-09",
+    "calendar_note": "Sealed out-of-time sample",
+    "parquet_relpath": "set_b_sealed/B16_SMH_1D_2024-08-09.parquet",
+    "total_bars_saved": 340,
+    "sealed": true
+  },
+  {
+    "sample_id": "B17",
+    "batch": "B",
+    "symbol": "UNH",
+    "timeframe": "1D",
+    "cutoff_date": "2023-07-21",
+    "calendar_note": "Sealed out-of-time sample",
+    "parquet_relpath": "set_b_sealed/B17_UNH_1D_2023-07-21.parquet",
+    "total_bars_saved": 340,
+    "sealed": true
+  },
+  {
+    "sample_id": "B18",
+    "batch": "B",
+    "symbol": "COST",
+    "timeframe": "1D",
+    "cutoff_date": "2024-06-14",
+    "calendar_note": "Sealed out-of-time sample",
+    "parquet_relpath": "set_b_sealed/B18_COST_1D_2024-06-14.parquet",
+    "total_bars_saved": 340,
+    "sealed": true
+  },
+  {
+    "sample_id": "B19",
+    "batch": "B",
+    "symbol": "BA",
+    "timeframe": "1D",
+    "cutoff_date": "2024-02-09",
+    "calendar_note": "Sealed out-of-time sample",
+    "parquet_relpath": "set_b_sealed/B19_BA_1D_2024-02-09.parquet",
+    "total_bars_saved": 340,
+    "sealed": true
+  },
+  {
+    "sample_id": "B20",
+    "batch": "B",
+    "symbol": "CRM",
+    "timeframe": "1D",
+    "cutoff_date": "2024-06-21",
+    "calendar_note": "Sealed out-of-time sample",
+    "parquet_relpath": "set_b_sealed/B20_CRM_1D_2024-06-21.parquet",
+    "total_bars_saved": 340,
+    "sealed": true
+  }
+]

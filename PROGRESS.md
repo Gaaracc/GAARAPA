@@ -1,7 +1,13 @@
 # PROGRESS.md — 美股 Al Brooks PA + Telegram 宏观机器人推进记录
 
-## 当前阶段（Phase 4 全通关 + 实盘生产级增强全上线 · `98/98` 单测全绿 · 已进入 Phase 5 24/7 实盘运行观察）
-- **产品定稿（V2.2.1 生产加固版）**：纯美股正股 + 核心 ETF（18 只自选股池含 `SPCX` / `ANT` / `NBIS` / `CRWV` / `PLTR` / `ORCL` + 基准 `SPY / QQQ / ^VIX`）；`1W/1D→1H` 两段式下钻；官方行情主源 `Alpaca SIP`（全市场合并盘口 + `1H` 实时 IEX 桥接）+ `Finnhub/yfinance`（`yfinance` 仅兜底与双源 `>0.3%` 质检）；公开电报免账号 `t.me/s/` 优先；PostgreSQL 16+（E 盘原生）；`TBL-15` 事务发件箱（`P1/P3` 防刷屏，`P2/P4` 超时带 `（重发 #n）` 标记重试）；双轨反推 MFE/MAE；\$0 额外 API 费优先。
+## 当前阶段（PA V3.1 Layer-1 确定性底座硬化 & 独立时间外盲标验收中 · `155 passed` · `6 / 6` 架构不变量 PASS）
+- **仓库与分支**：GitHub 已更名为 **`Gaaracc/GAARAPA`**（`PUBLIC`）；当前活跃开发分支 **`fix/pa-v31-layer1-hardening`**（未推 `main`，`origin/main` 保持在 `d3e689d` 供本机 Windows 自动拉取）。
+- **最新里程碑（2026-12-16 ～ 12-20）**：
+  - [x] **Layer-1 确定性底座全面硬化 + 图表可读性重构（已合入 `main` `d3e689d`）**：下线重绘 `LIVE_*` 摆动点、SMA(20) 因果 Wilder ATR + `atr_warmup < 40`、固定 `±0.07` 解耦效率不确定带、`BPA-NEV-003` 中轴滞回带、仅保留未破位有效 `MHL/MLH`、多周期区分色 EMA20（`1H` 蓝 / `1D` 橙 / `1W` 紫）与多/空通道段实绘。
+  - [x] **构建 2022–2024 独立时间外防污染盲标集**：`Set A`（20 张纯裸 K+EMA20 图 `A01..A20`）与物理封存 `Set B`（20 份原始 Parquet `B01..B20`），落地 `scripts/eval_holdout_set.py`。
+  - [x] **`A01 ~ A05` 首轮试测与两项第一性原理修复（分支 `fix/pa-v31-layer1-hardening` `8f41b5c`）**：修复 `A02`（通用 `TR → 突破通道` 分段 + `PRIOR_TR_BREAKOUT_MM`）与 `A03`（`alt_legs >= 3` 区分真 TR 与 2 腿 V 反 `UNCERTAIN` + 移除脆弱单根影线裁剪），`G5b` 召回 `9/12 → 10/12 (83.3%)`，`G6` 拐点对齐 `1/7 → 3/7 (42.9%)`，`G7` 因果前缀 `5/5 (100%)`。
+  - [ ] **下一步**：继续对未接触的 **`A06 ~ A20`** 完成人工盲标（`A06~A10` 起步）→ 完整 A 批评估 → 封存 `Set B` 一次性终验 → 解锁 V3.0 AI Pass-1 / Pass-2（M4/M5）。
+- **产品定稿（V2.2.1 生产加固版）**：纯美股正股 + 核心指数期货（`ES=F / NQ=F` + 自选美股池 + `^VIX`）；`1W/1D→1H` 两段式下钻；官方行情主源 `Alpaca SIP` + `Finnhub/yfinance`；公开电报免账号 `t.me/s/` 优先；PostgreSQL 16+（E 盘原生）；`TBL-15` 事务发件箱；双轨反推 MFE/MAE；\$0 额外 API 费优先。
 - **诚实理解度评分**：**`100.0%`**（`85%` 全书 26 章无损建卡 + `5%` 18 股真实 `Alpaca SIP` 实盘参数校准 + `10%` 10 题未见过真实美股历史盲测与多模态实图复核通关，详见 [docs/us_equity_calibration_and_blind10_report.md](docs/us_equity_calibration_and_blind10_report.md)）。
 
 ## 已完成里程碑

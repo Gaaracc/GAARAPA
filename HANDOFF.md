@@ -1,6 +1,45 @@
 # HANDOFF.md — 新会话无缝交接记忆包
 
-> 遵循「记忆落盘（Memory on Disk）」原则：在新窗口打开本项目时，Agent 只需阅读本文件与 [PROGRESS.md](PROGRESS.md) 即可 100% 继承先前全部架构决策、实测经验、环境状态、知识库进度与全套设计文档路径，无需重复背景。**全部项目资产、数据库数据与行情缓存均位于 E 盘（`E:\WORK\PriceAction` 与 `E:\PostgreSQL\16`），零外部路径依赖。**
+> 遵循「记忆落盘（Memory on Disk）」原则：在新窗口打开本项目时，Agent 只需阅读本文件与 [PROGRESS.md](PROGRESS.md) 即可 100% 继承先前全部架构决策、实测经验、环境状态、知识库进度与全套设计文档路径，无需重复背景。
+
+---
+
+## 零、当前活跃任务交接（2026-12-20 · PA V3.1 Layer-1 确定性底座硬化 & 独立盲标验收）
+
+### 0.1 仓库与分支状态（新会话第一时间核对）
+- **GitHub 仓库已更名并转公开**：`Gaaracc/GAARAPA`（`PUBLIC`，`https://github.com/Gaaracc/GAARAPA`，原名 `Gaaracc/PriceAction`）。
+- **当前活跃开发分支**：**`fix/pa-v31-layer1-hardening`**（已推送到 `origin/fix/pa-v31-layer1-hardening`）。
+  - 新会话启动后请先执行：`git fetch origin && git checkout fix/pa-v31-layer1-hardening`。
+  - **严禁未经用户明确指令推送或合入 `main`**（用户 Windows 电脑运行 `scripts/auto_run_windows.ps1` 每 60 秒自动拉取 `origin/main`）。
+- **基准行情关注**：`SPY/QQQ` 已按用户要求改为期货 `ES=F / NQ=F`。
+- **暂缓事项（已记下勿主动改）**：Gemini `503` 高负载触发 `ERR-F01-005` 告警降噪问题用户已明确暂缓。
+
+### 0.2 不可违背的科学防污染与工程铁律
+1. **先打通 Layer-1 确定性底座，AI Pass-1 / Pass-2 继续保持冻结**：在 Layer-1 独立盲标验收通过前，不同时调 AI 层。
+2. **严格隔离未盲标样本（零泄漏）**：
+   - `data/holdout_v2/` 下已完整冻结 2022–2024 独立时间外样本：**Set A（20 张裸图 `A01..A20`）** 与 **物理封存 Set B（20 份原始 Parquet `B01..B20`）**。
+   - **绝对禁止**对尚未完成人工盲标的 **`A06 ~ A20`** 或封存 **`Set B`** 运行 `analyze_bpa_structure`、渲染标注图或查看任何代码输出！
+   - `scripts/eval_holdout_set.py` 已内置硬过滤：只加载 `data/holdout_v2/set_a_human_labels.yaml` 中 `acceptable_cycles` 非空的样本。
+3. **诚实统计与单测纪律**：所有翻转率/命中率必须同时报 **分子/分母 + Wilson 95% CI**；修改任何既有单测必须明确区分“业务口径变更”还是“合成样本构造”，禁止为过测而降标准。
+
+### 0.3 已完成进展（`155 passed` + `6 / 6` 架构不变量 PASS）
+- **已合入 `origin/main`（`d3e689d`）**：
+  - V3.1 Layer-1 基础硬化：删除 `LIVE_*` 重绘摆动点、SMA(20) 种子因果 Wilder ATR + `atr_warmup < 40`、固定绝对值 `±0.07` 解耦效率不确定带、`BPA-NEV-003` 中轴禁追滞回带（`[0.38,0.62]/[0.32,0.68]`）、`cycle_uncertain` 全下游审计与 `2.0R` 降级日志、仅输出未破位的有效 `MHL/MLH`。
+  - 图表视觉升级（`src/chart_renderer.py`）：多周期区分色 EMA20（`1H` 宝蓝 `#2563EB`、`1D` 亮橙 `#EA580C` 因果阶梯投影、`1W` 紫色 `#7C3AED`）+ 左上角 TradingView 同色图例 + 多/空通道段平行边与胶囊标签实绘。
+- **已在 `fix/pa-v31-layer1-hardening` 完成并验证**：
+  - `A01 ~ A05`（5 张真实 ES/NQ 1D）已完成人工盲标并冻结写入 `data/holdout_v2/set_a_human_labels.yaml`。
+  - 按用户确认（“就 2、3 你的理解不合理，先修”），完成了两个第一性原理修复（commit `8f41b5c`）：
+    1. **修 `A02`（`TR → 突破通道` 分段 + 区间等距 MM）**：`segment_market_structure` 纳入末段显著摆动点并新增 O(1) 预过滤的通用 `TR → 突破通道` 精炼 + 全局横盘防过切；`analyze_bpa_structure` 推广 `prior_tr_*` 与 `PRIOR_TR_BREAKOUT_MM`；`chart_renderer.py` 绘制 `前震荡区间`、`原区间上沿/下沿`、`区间等距MM`。实测 `A02` 精准切出 `前震荡区间 4062~4206 (#77..#109)`、突破误差 `-1` 根、投射 `区间等距MM 4350.25`。
+    2. **修 `A03`（2 腿 V 反不再误判为 TR 框 + 删除单根离群影线裁剪）**：`fit_channel_window` 采用外侧 25% 交替往返段数 `alt_legs >= 3` 判定真 TR，2 腿 V 反（`T→B→T`）诚实标为 `UNCERTAIN（结构未定）` 且不再画假 TR 框和假中轴禁追带；删除脆弱的 `tr_wick_outlier_atr` 裁剪，保留 `08-05` 恐慌低点 `5120`；跳过底部启动前 ~5 根爬坡 K 线使左段恢复为 `多头窄通道`。
+  - 修复后 `A01 ~ A05` 试测成绩：`G5b` 必需对象召回 **`10 / 12 (83.3%)`**，`G6` 拐点对齐（`±4` 根）**`3 / 7 (42.9%)`**，`G7` 零未来函数前缀一致 **`5 / 5 (100%)`**；开发集 17 图 `±35%` 扫描覆盖率 `14 / 17 (82.4%)`。
+  - **已登记、留待完整 A 批评估后再统一决策的已知盲区**：`A04 / A05` 末端“趋势通道走平转入横向 TR”切分，以及 `A01` Theil-Sen 平行通道上沿偏高问题。
+
+### 0.4 新会话直接接着干的下一步
+1. **继续完成 `Set A` 剩余盲标（`A06 ~ A20`）**：
+   - 将 `data/holdout_v2/set_a_bare_charts/holdout_bare_A06.png` ～ `holdout_bare_A10.png` 复制到新会话 artifact 目录并生成裸图画廊展示给用户，请用户分批盲标（`A06~A10` → `A11~A15` → `A16~A20`）。
+   - 同时确认用户对修复后 `A02` 右段（代码判 `多头窄通道` vs 原盲标“可能转入多头宽通道”）的目测意见，以及是否先将本轮修复推到 `main`。
+2. **20 张全量冻结后跑一次完整 A 批评估**：执行 `uv run python scripts/eval_holdout_set.py --artifact-dir <artifact_dir>`，对照 `docs/specs/LAYER1_ACCEPTANCE_CRITERIA.md`（或现有门禁指标 G1–G8）逐项复盘。
+3. **如需修改代码**：只在开发集与规则第一性原理上修，修完后用物理封存的 **`Set B`（`B01 ~ B20`）** 做一次性无污染终验；全部通过后再解锁 PA V3.0 AI Pass-1 / Pass-2（M4/M5）。
 
 ---
 
