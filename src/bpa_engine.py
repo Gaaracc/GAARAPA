@@ -30,6 +30,7 @@ from src.schemas import (
     MeasuredMoveLevel,
     OpenGapAnchor,
     StructuralLine,
+    StructuralOverlay,
     SwingPoint,
 )
 
@@ -71,6 +72,11 @@ class EngineThresholds:
     terminal_tr_min_bars: int = 16
     terminal_tr_max_drift_atr: float = 1.35
     terminal_tr_max_width_atr: float = 4.8
+    # Core TR density/multi-touch & independent nested overlay thresholds
+    tr_outlier_spike_atr: float = 0.95
+    tr_flat_max_width_atr: float = 4.6
+    tr_flat_max_slope: float = 0.025
+    nested_tr_max_width_atr: float = 5.8
 
 
 DEFAULT_THRESHOLDS = EngineThresholds()
@@ -405,6 +411,23 @@ def fit_channel_window(
         max_pb_c = float(np.max(closes - running_trough_c))
     pullback_depth = float(min(1.0, max_pb_c / close_span))
 
+    # Skip initial launch bars (first ~5 bars off a major turning point climbing across EMA20)
+    lead_skip = min(5, max(0, w // 6))
+    # For directional channels, measure counter-trend pullback strictly AFTER the real launch extreme
+    # inside the initial turning-point zone (so a pre-trend rebound tail never inflates pullback_depth).
+    if slope >= 0 and w > lead_skip + 4:
+        pb_start = int(np.argmin(closes[: lead_skip + 1]))
+        c_dir = closes[pb_start:]
+        dir_span = max(float(c_dir.max() - c_dir.min()), 1e-9)
+        trend_pullback_depth = float(min(1.0, float(np.max(np.maximum.accumulate(c_dir) - c_dir)) / dir_span))
+    elif slope < 0 and w > lead_skip + 4:
+        pb_start = int(np.argmax(closes[: lead_skip + 1]))
+        c_dir = closes[pb_start:]
+        dir_span = max(float(c_dir.max() - c_dir.min()), 1e-9)
+        trend_pullback_depth = float(min(1.0, float(np.max(c_dir - np.minimum.accumulate(c_dir))) / dir_span))
+    else:
+        trend_pullback_depth = pullback_depth
+
     ema_arr = sub_ema.to_numpy(dtype=float)
     ema_side_ratio = float(np.mean(closes > ema_arr))
     bull_ema_touch_ratio = float(np.mean(lows <= ema_arr))
@@ -422,8 +445,6 @@ def fit_channel_window(
                 cur = 0
         return best
 
-    # Skip initial launch bars (first ~5 bars off a major turning point climbing across EMA20)
-    lead_skip = min(5, max(0, w // 6))
     bull_wrong_streak = _max_true_streak(closes[lead_skip:] <= ema_arr[lead_skip:])
     bear_wrong_streak = _max_true_streak(closes[lead_skip:] >= ema_arr[lead_skip:])
 
@@ -454,13 +475,23 @@ def fit_channel_window(
     )
 
     # Real Brooks Trading Range evidence:
-    # Requires >= 3 alternating full-range swings (T->B->T->B, rejecting 2-leg V-reversals!),
-    # OR a compact flat congestion box (width <= 3.8 ATR) with flat drift and high bar overlap.
+    # 1) >= 3 alternating full-range swings (T->B->T->B, rejecting 2-leg V-reversals!), OR
+    # 2) Compact flat congestion box (width <= 3.8 ATR) with flat drift and high bar overlap, OR
+    # 3) Near-zero-slope horizontal high-overlap TR (prevents ±3 edge trims on a flat TR from flipping into fake channels).
     has_two_sided_tests = alt_legs >= 3
     is_compact_flat_tr = (
         total_drift_atr < thresholds.tr_total_drift_atr
         and width_in_atr <= 3.8
         and (has_two_sided_tests or avg_overlap >= thresholds.tr_overlap_min)
+    )
+    is_flat_horizontal_tr = (
+        abs(norm_slope) <= thresholds.tr_flat_max_slope
+        and total_drift_atr < thresholds.tr_total_drift_atr
+        and width_in_atr <= thresholds.tr_flat_max_width_atr
+        and avg_overlap >= min(0.38, thresholds.tr_overlap_min)
+        and max(flat_upper_touches, flat_lower_touches) >= 2
+        and min(flat_upper_touches, flat_lower_touches) >= 1
+        and not (alt_legs <= 2 and pullback_depth >= thresholds.v_reversal_pb_min and avg_overlap < 0.48)
     )
     is_two_sided_flat_tr = total_drift_atr < thresholds.tr_total_drift_atr and has_two_sided_tests
     is_two_way_chop_tr = (
@@ -468,7 +499,7 @@ def fit_channel_window(
         and efficiency < thresholds.tr_efficiency_max
         and (pullback_depth >= thresholds.tr_pullback_min or avg_overlap >= thresholds.tr_overlap_min)
     )
-    is_tr = is_compact_flat_tr or is_two_sided_flat_tr or is_two_way_chop_tr
+    is_tr = is_compact_flat_tr or is_flat_horizontal_tr or is_two_sided_flat_tr or is_two_way_chop_tr
 
     # Wide 2-leg V-reversal / inverted-V (1 leg down + 1 leg back up, alt_legs <= 2) with flat net drift:
     # NOT a Trading Range — honestly flag as directional conflict (cycle_boundary_uncertain=True -> UNCERTAIN).
@@ -492,7 +523,7 @@ def fit_channel_window(
     elif norm_slope > 0:
         is_tight_bull = (
             norm_slope >= 0.07
-            and pullback_depth <= 0.42
+            and trend_pullback_depth <= 0.42
             and ema_side_ratio >= thresholds.tight_ema_side_min
             and bull_ema_touch_ratio <= thresholds.tight_ema_touch_max
             and bull_wrong_streak <= thresholds.tight_wrong_ema_streak_max
@@ -502,7 +533,7 @@ def fit_channel_window(
         if is_tight_bull:
             strict_bull = (
                 norm_slope >= 0.09
-                and pullback_depth <= 0.36
+                and trend_pullback_depth <= 0.36
                 and width_in_atr <= 4.5
                 and bull_ema_touch_ratio <= 0.24
                 and bull_wrong_streak <= 2
@@ -515,7 +546,7 @@ def fit_channel_window(
         bear_ema_side_ratio = 1.0 - ema_side_ratio
         is_tight_bear = (
             norm_slope <= -0.07
-            and pullback_depth <= 0.42
+            and trend_pullback_depth <= 0.42
             and bear_ema_side_ratio >= thresholds.tight_ema_side_min
             and bear_ema_touch_ratio <= thresholds.tight_ema_touch_max
             and bear_wrong_streak <= thresholds.tight_wrong_ema_streak_max
@@ -525,7 +556,7 @@ def fit_channel_window(
         if is_tight_bear:
             strict_bear = (
                 norm_slope <= -0.09
-                and pullback_depth <= 0.36
+                and trend_pullback_depth <= 0.36
                 and width_in_atr <= 4.5
                 and bear_ema_touch_ratio <= 0.24
                 and bear_wrong_streak <= 2
@@ -2095,17 +2126,33 @@ def extract_open_gap_anchors(
         if gap_size < min_size:
             return
 
+        triggered_bar_idx: Optional[int] = None
+        unfilled_px = gap_size
         if bar_i + 1 < n:
             if direction == "UP":
-                min_after = float(np.min(l[bar_i + 1 :]))
+                after_l = l[bar_i + 1 :]
+                min_after = float(np.min(after_l))
                 if min_after <= e_lo:
                     return  # FILLED
-                status: Literal["OPEN", "TOUCHED"] = "TOUCHED" if min_after < e_hi else "OPEN"
+                touch_rel = np.flatnonzero(after_l < e_hi)
+                if len(touch_rel) > 0:
+                    status: Literal["OPEN", "TOUCHED"] = "TOUCHED"
+                    triggered_bar_idx = int(bar_i + 1 + touch_rel[0])
+                    unfilled_px = max(0.0, min_after - e_lo)
+                else:
+                    status = "OPEN"
             else:
-                max_after = float(np.max(h[bar_i + 1 :]))
+                after_h = h[bar_i + 1 :]
+                max_after = float(np.max(after_h))
                 if max_after >= e_hi:
                     return  # FILLED
-                status = "TOUCHED" if max_after > e_lo else "OPEN"
+                touch_rel = np.flatnonzero(after_h > e_lo)
+                if len(touch_rel) > 0:
+                    status = "TOUCHED"
+                    triggered_bar_idx = int(bar_i + 1 + touch_rel[0])
+                    unfilled_px = max(0.0, e_hi - max_after)
+                else:
+                    status = "OPEN"
         else:
             status = "OPEN"
 
@@ -2124,11 +2171,23 @@ def extract_open_gap_anchors(
             direction=direction,
             status=status,
             gap_kind=gap_kind,
+            triggered_bar_idx=triggered_bar_idx,
         )
-        # Importance ranking: OPEN > TOUCHED, larger gap size (in ATR), closer to current price
+        # Importance ranking:
+        # Tier 0: Major unfilled traditional open gaps (>= 1.5 ATR original height & >= 0.35 ATR still unfilled),
+        #         regardless of OPEN vs TOUCHED — never let tiny 0.05 ATR micro gaps crowd out earnings/macro gaps!
+        # Tier 1: Regular OPEN (Fresh) gaps
+        # Tier 2: Regular TOUCHED (Triggered) gaps
         dist_atr = abs(magnet_px - curr_px) / max(atr_med, 1e-9)
         size_atr = gap_size / max(atr_med, 1e-9)
-        score_key = (0 if status == "OPEN" else 1, -round(size_atr, 2), dist_atr)
+        unfilled_atr = unfilled_px / max(atr_med, 1e-9)
+        if gap_kind == "TRAD_OPEN_GAP" and size_atr >= 1.5 and unfilled_atr >= 0.35:
+            tier = 0
+        elif status == "OPEN":
+            tier = 1
+        else:
+            tier = 2
+        score_key = (tier, -round(size_atr, 2), dist_atr)
         raw_candidates.append((score_key, anchor))
 
     for i in range(1, n):
@@ -2150,6 +2209,544 @@ def extract_open_gap_anchors(
     chosen = [item[1] for item in raw_candidates[:max_anchors]]
     chosen.sort(key=lambda a: a.bar_idx)
     return chosen
+
+
+def compute_core_tr_bounds(
+    df: pd.DataFrame,
+    atr: pd.Series,
+    start_idx: int,
+    end_idx: int,
+    thresholds: EngineThresholds = DEFAULT_THRESHOLDS,
+) -> tuple[int, float, float, list[int]]:
+    """Compute Al Brooks Core Trading Range bounds: high-overlap multi-touch core, allowing isolated breakout spikes.
+
+    First principles:
+    1) Trim leading one-sided launch/breakout bars that sit far outside the subsequent horizontal congestion core
+       and are never revisited (e.g., big bull launch bar into a flat pause).
+    2) Determine upper/lower bounds from >= 2 independent tests (separated by >= 3 bars). If a single/double
+       isolated breakout spike pokes > `tr_outlier_spike_atr * ATR` beyond the 2nd independent test and snaps back,
+       anchor the Core TR box on the multi-touch level and record the isolated spike bar(s) as `breakout_bar_indices`.
+    """
+    n = len(df)
+    s0 = max(0, min(start_idx, n - 1))
+    e0 = max(s0, min(end_idx, n - 1))
+    sub = df.iloc[s0 : e0 + 1]
+    m = len(sub)
+    if m == 0:
+        return s0, 0.0, 0.0, []
+
+    highs_all = sub["high"].to_numpy(dtype=float)
+    lows_all = sub["low"].to_numpy(dtype=float)
+    atr_sub = atr.iloc[s0 : e0 + 1].to_numpy(dtype=float)
+    fin_a = atr_sub[np.isfinite(atr_sub) & (atr_sub > 0.0)]
+    atr_med = float(np.median(fin_a)) if len(fin_a) > 0 else max(float(np.median(highs_all - lows_all)), 1e-9)
+
+    if m < 10:
+        return s0, float(np.min(lows_all)), float(np.max(highs_all)), []
+
+    # Step 1: Trim leading one-sided breakout launch bars that never overlap the subsequent TR core
+    anchor_off = max(3, int(m * 0.25))
+    body_lo = float(np.percentile(lows_all[anchor_off:], 15))
+    body_hi = float(np.percentile(highs_all[anchor_off:], 85))
+    max_trim = min(6, max(0, m - 8))
+    trim_k = 0
+    for k in range(max_trim):
+        rem_lo_core = float(np.percentile(lows_all[k + 1 :], 5))
+        rem_hi_core = float(np.percentile(highs_all[k + 1 :], 95))
+        is_low_launch = (
+            lows_all[k] < body_lo - thresholds.tr_outlier_spike_atr * atr_med
+            and rem_lo_core >= lows_all[k] + 0.65 * atr_med
+        )
+        is_high_launch = (
+            highs_all[k] > body_hi + thresholds.tr_outlier_spike_atr * atr_med
+            and rem_hi_core <= highs_all[k] - 0.65 * atr_med
+        )
+        if is_low_launch or is_high_launch:
+            trim_k = k + 1
+        else:
+            break
+
+    core_start = s0 + trim_k
+    highs = highs_all[trim_k:]
+    lows = lows_all[trim_k:]
+    closes = sub["close"].to_numpy(dtype=float)[trim_k:]
+    raw_hi = float(np.max(highs))
+    raw_lo = float(np.min(lows))
+
+    # Step 2: Multi-touch core bounds (>= 2 independent clusters separated by >= 3 bars)
+    def _independent_extremes(vals: np.ndarray, descending: bool, min_sep: int = 3) -> list[tuple[float, int]]:
+        order = np.argsort(-vals if descending else vals)
+        clusters: list[tuple[float, int]] = []
+        for idx_local in order:
+            idx_i = int(idx_local)
+            if all(abs(idx_i - ex_i) >= min_sep for _, ex_i in clusters):
+                clusters.append((float(vals[idx_i]), idx_i))
+                if len(clusters) >= 3:
+                    break
+        return clusters
+
+    hi_clusters = _independent_extremes(highs, descending=True, min_sep=3)
+    lo_clusters = _independent_extremes(lows, descending=False, min_sep=3)
+
+    core_hi = raw_hi
+    core_lo = raw_lo
+    bo_bars: list[int] = []
+
+    if len(hi_clusters) >= 2:
+        h1, _ = hi_clusters[0]
+        h2, _ = hi_clusters[1]
+        if (h1 - h2) > thresholds.tr_outlier_spike_atr * atr_med:
+            out_hi = np.flatnonzero(highs > h2 + 0.35 * atr_med)
+            out_hi_closes = int(np.sum(closes > h2 + 0.35 * atr_med))
+            # Only trim truly isolated 1..2 bar failed breakout spikes (<= 1 close outside), NEVER a multi-bar trend leg!
+            if 1 <= len(out_hi) <= 2 and out_hi_closes <= 1:
+                core_hi = h2
+                bo_bars.extend(int(core_start + i) for i in out_hi)
+
+    if len(lo_clusters) >= 2:
+        l1, _ = lo_clusters[0]
+        l2, _ = lo_clusters[1]
+        if (l2 - l1) > thresholds.tr_outlier_spike_atr * atr_med:
+            out_lo = np.flatnonzero(lows < l2 - 0.35 * atr_med)
+            out_lo_closes = int(np.sum(closes < l2 - 0.35 * atr_med))
+            if 1 <= len(out_lo) <= 2 and out_lo_closes <= 1:
+                core_lo = l2
+                bo_bars.extend(int(core_start + i) for i in out_lo)
+
+    # Safety check: core must retain meaningful height & contain >= 72% of bar midpoints
+    mids = 0.5 * (highs + lows)
+    pad = 0.25 * atr_med
+    core_contain = float(np.mean((mids >= core_lo - pad) & (mids <= core_hi + pad)))
+    if (core_hi - core_lo) < 1.2 * atr_med or core_contain < 0.72:
+        return core_start, raw_lo, raw_hi, []
+
+    return core_start, core_lo, core_hi, sorted(set(bo_bars))
+
+
+def detect_independent_structural_overlays(
+    df: pd.DataFrame,
+    atr: pd.Series,
+    ema20: pd.Series,
+    swings: list[SwingPoint],
+    segments: list[MarketSegment],
+    active_ch: ChannelFit,
+    cycle_uncertain: bool,
+    thresholds: EngineThresholds = DEFAULT_THRESHOLDS,
+) -> list[StructuralOverlay]:
+    """Detect independent, nestable Al Brooks geometric structures (strictly causal).
+
+    Each pattern is evaluated independently and may legitimately nest inside/across channels:
+    1) Contracting Triangle (HL + LH converging trendlines; dashed when awaiting breakout)
+    2) Expanding Triangle (HH + LL diverging trendlines; dashed when unconfirmed)
+    3) Independent Horizontal Core TR (high-overlap + >=2 touches both sides, including nested & pre-gap TRs)
+    4) Candidate Trendlines (dashed rails when active cycle is UNCERTAIN and no triangle/TR covers right edge)
+    """
+    n = len(df)
+    if n < 20:
+        return []
+
+    highs = df["high"].to_numpy(dtype=float)
+    lows = df["low"].to_numpy(dtype=float)
+    closes = df["close"].to_numpy(dtype=float)
+    atr_arr = atr.to_numpy(dtype=float)
+    fin_a = atr_arr[np.isfinite(atr_arr) & (atr_arr > 0.0)]
+    atr_ref = float(fin_a[-1]) if len(fin_a) > 0 else max(float(np.median(highs - lows)), 1e-9)
+    curr_close = float(closes[-1])
+
+    overlays: list[StructuralOverlay] = []
+
+    def _has_interior_giant_gap(s_i: int, e_i: int, mult: float = 2.0) -> bool:
+        if e_i <= s_i + 1:
+            return False
+        for g in range(s_i + 1, e_i + 1):
+            a_g = atr_arr[g - 1] if (np.isfinite(atr_arr[g - 1]) and atr_arr[g - 1] > 0.0) else atr_ref
+            g_up = lows[g] - highs[g - 1]
+            g_dn = lows[g - 1] - highs[g]
+            if max(g_up, g_dn) >= mult * a_g:
+                return True
+        return False
+
+    def _count_visits_1d(mask: np.ndarray, min_gap: int = 4, min_away: int = 2) -> int:
+        visits = 0
+        last_v = -10_000
+        away = min_away
+        for idx_b, hit in enumerate(mask):
+            if hit:
+                if away >= min_away and (idx_b - last_v) >= min_gap:
+                    visits += 1
+                    last_v = idx_b
+                away = 0
+            else:
+                away += 1
+        return visits
+
+    def _eval_triangle(kind: Literal["CONTRACTING_TRIANGLE", "EXPANDING_TRIANGLE"]) -> Optional[StructuralOverlay]:
+        # Prioritize causally confirmed swings in the recent 75 bars (avoid tiny 2-bar micro noise crowding out major pivots)
+        win_start = max(0, n - 75)
+        hi_pts: list[tuple[int, float]] = [
+            (s.bar_idx, s.price) for s in swings if s.kind == "HIGH" and s.bar_idx >= win_start and s.confirm_idx < n
+        ]
+        lo_pts: list[tuple[int, float]] = [
+            (s.bar_idx, s.price) for s in swings if s.kind == "LOW" and s.bar_idx >= win_start and s.confirm_idx < n
+        ]
+        # Supplement with strict 3-bar confirmed local extremes only if spaced >= 7 bars from existing swings
+        for idx in range(max(win_start + 3, 3), n - 3):
+            if highs[idx] >= float(np.max(highs[idx - 3 : idx])) and highs[idx] >= float(np.max(highs[idx + 1 : idx + 4])):
+                if all(abs(idx - ex_i) >= 7 for ex_i, _ in hi_pts):
+                    hi_pts.append((idx, float(highs[idx])))
+            if lows[idx] <= float(np.min(lows[idx - 3 : idx])) and lows[idx] <= float(np.min(lows[idx + 1 : idx + 4])):
+                if all(abs(idx - ex_i) >= 7 for ex_i, _ in lo_pts):
+                    lo_pts.append((idx, float(lows[idx])))
+
+        hi_pts.sort(key=lambda p: p[0])
+        lo_pts.sort(key=lambda p: p[0])
+        if len(hi_pts) < 2 or len(lo_pts) < 2:
+            return None
+
+        recent_hi = hi_pts[-7:]
+        recent_lo = lo_pts[-7:]
+        best_tri: Optional[tuple[float, StructuralOverlay]] = None
+
+        for i1 in range(len(recent_hi)):
+            for i2 in range(i1 + 1, len(recent_hi)):
+                h1_i, h1_p = recent_hi[i1]
+                h2_i, h2_p = recent_hi[i2]
+                if h2_i - h1_i < 10:
+                    continue
+                if kind == "CONTRACTING_TRIANGLE" and h2_p >= h1_p - 0.30 * atr_ref:
+                    continue
+                if kind == "EXPANDING_TRIANGLE" and h2_p <= h1_p + 0.35 * atr_ref:
+                    continue
+                u_slope = (h2_p - h1_p) / float(h2_i - h1_i)
+                if abs(u_slope) > 0.32 * atr_ref:
+                    continue
+                if kind == "CONTRACTING_TRIANGLE" and u_slope > -0.015 * atr_ref:
+                    continue
+                if kind == "EXPANDING_TRIANGLE" and u_slope < 0.015 * atr_ref:
+                    continue
+
+                for j1 in range(len(recent_lo)):
+                    for j2 in range(j1 + 1, len(recent_lo)):
+                        l1_i, l1_p = recent_lo[j1]
+                        l2_i, l2_p = recent_lo[j2]
+                        if l2_i - l1_i < 10:
+                            continue
+                        if kind == "CONTRACTING_TRIANGLE" and l2_p <= l1_p + 0.30 * atr_ref:
+                            continue
+                        if kind == "EXPANDING_TRIANGLE" and l2_p >= l1_p - 0.35 * atr_ref:
+                            continue
+                        l_slope = (l2_p - l1_p) / float(l2_i - l1_i)
+                        if abs(l_slope) > 0.32 * atr_ref:
+                            continue
+                        if kind == "CONTRACTING_TRIANGLE" and l_slope < 0.015 * atr_ref:
+                            continue
+                        if kind == "EXPANDING_TRIANGLE" and l_slope > -0.015 * atr_ref:
+                            continue
+
+                        ov_s = min(h1_i, l1_i)
+                        ov_e = n - 1
+                        span = ov_e - ov_s + 1
+                        if not (20 <= span <= 72):
+                            continue
+                        # Latest anchor must be fresh (within 24 bars of right edge)
+                        if (ov_e - max(h2_i, l2_i)) > 24:
+                            continue
+                        # Verify alternation across the 4 outer anchors (>= 2 allows 5/6-point H1-L1-H2-L2-H3)
+                        pts4 = sorted(
+                            [(h1_i, "H"), (h2_i, "H"), (l1_i, "L"), (l2_i, "L")],
+                            key=lambda p: p[0],
+                        )
+                        alt_cnt = sum(1 for k in range(1, len(pts4)) if pts4[k][1] != pts4[k - 1][1])
+                        if alt_cnt < 2:
+                            continue
+                        # Balanced rail start: prevent pairing a far-left prior-cycle pivot with a tiny recent opposite rail
+                        if abs(h1_i - l1_i) > min(20, int(0.48 * span)):
+                            continue
+                        if _has_interior_giant_gap(ov_s, ov_e, mult=2.0):
+                            continue
+
+                        # Anchor each trendline strictly at its first real pivot (zero backward floor-piercing extrapolation!)
+                        u_start = float(h1_p)
+                        u_end = h1_p + u_slope * float(ov_e - h1_i)
+                        l_start = float(l1_p)
+                        l_end = l1_p + l_slope * float(ov_e - l1_i)
+
+                        common_s = max(h1_i, l1_i)
+                        if (ov_e - common_s) < max(12, int(0.50 * span)):
+                            continue
+                        u_at_common = h1_p + u_slope * float(common_s - h1_i)
+                        l_at_common = l1_p + l_slope * float(common_s - l1_i)
+                        w_start = u_at_common - l_at_common
+                        w_end = u_end - l_end
+                        if w_start <= 0.0 or w_end <= 0.0:
+                            continue
+
+                        if kind == "CONTRACTING_TRIANGLE":
+                            if w_start < 1.8 * atr_ref or w_end < 0.15 * atr_ref or w_end > 0.78 * w_start:
+                                continue
+                        else:
+                            if w_start < 1.0 * atr_ref or w_end < thresholds.expanding_tr_ratio * w_start or w_end > 11.5 * atr_ref:
+                                continue
+
+                        # Bar containment & right-tail rail contact over the shared triangle span
+                        xs = np.arange(common_s, ov_e + 1, dtype=float)
+                        u_grid = h1_p + u_slope * (xs - float(h1_i))
+                        l_grid = l1_p + l_slope * (xs - float(l1_i))
+                        h_sub = highs[common_s : ov_e + 1]
+                        l_sub = lows[common_s : ov_e + 1]
+                        mids = 0.5 * (h_sub + l_sub)
+                        c_sub = closes[common_s : ov_e + 1]
+                        pad = 0.45 * atr_ref
+                        contain = float(np.mean((mids >= l_grid - pad) & (mids <= u_grid + pad)))
+                        if contain < 0.75:
+                            continue
+
+                        # Right-tail contact check: in the most recent 45% of the triangle, price must actively respect
+                        # BOTH upper and lower rails (rejects stale expanding lines shooting off into empty sky!)
+                        tail_off = max(0, int(len(xs) * 0.55))
+                        tail_u_dist = float(np.min(np.abs(h_sub[tail_off:] - u_grid[tail_off:])))
+                        tail_l_dist = float(np.min(np.abs(l_sub[tail_off:] - l_grid[tail_off:])))
+                        if kind == "EXPANDING_TRIANGLE":
+                            if tail_u_dist > 1.25 * atr_ref or tail_l_dist > 1.25 * atr_ref:
+                                continue
+                        else:
+                            if tail_u_dist > 1.35 * atr_ref or tail_l_dist > 1.35 * atr_ref:
+                                continue
+
+                        # Per-rail full-span integrity (excluding last 3 bars): neither rail may slice across prior swings/closes
+                        if ov_e - h1_i > 6:
+                            xs_u = np.arange(h1_i, ov_e - 2, dtype=float)
+                            u_full = h1_p + u_slope * (xs_u - float(h1_i))
+                            if float(np.mean(closes[h1_i : ov_e - 2] > u_full + 0.50 * atr_ref)) > 0.10:
+                                continue
+                            if float(np.max(highs[h1_i : ov_e - 2] - u_full)) > 1.35 * atr_ref:
+                                continue
+                        if ov_e - l1_i > 6:
+                            xs_l = np.arange(l1_i, ov_e - 2, dtype=float)
+                            l_full = l1_p + l_slope * (xs_l - float(l1_i))
+                            if float(np.mean(closes[l1_i : ov_e - 2] < l_full - 0.50 * atr_ref)) > 0.10:
+                                continue
+                            if float(np.min(lows[l1_i : ov_e - 2] - l_full)) < -1.35 * atr_ref:
+                                continue
+
+                        # Reject stale patterns where interior bars (excluding last 3 bars) closed well outside
+                        if len(c_sub) > 6:
+                            c_int = c_sub[:-3]
+                            u_int = u_grid[:-3]
+                            l_int = l_grid[:-3]
+                            out_int = float(np.mean((c_int > u_int + 0.55 * atr_ref) | (c_int < l_int - 0.55 * atr_ref)))
+                            if out_int > 0.12:
+                                continue
+
+                        # Check if price is still inside (developing/unconfirmed -> dashed) or broke out
+                        broke_out = (curr_close > u_end + 0.15 * atr_ref) or (curr_close < l_end - 0.15 * atr_ref)
+                        if kind == "CONTRACTING_TRIANGLE":
+                            confirmed = broke_out
+                            lbl_zh = "收敛三角(突破)" if broke_out else "收敛三角(待突破)"
+                            geom_score = (1.0 - w_end / max(w_start, 1e-9)) * 2.0 + contain * 2.0 + alt_cnt * 0.4
+                        else:
+                            confirmed = broke_out
+                            lbl_zh = "扩张三角(突破)" if broke_out else "扩张三角(未定)"
+                            geom_score = min(1.5, (w_end / max(w_start, 1e-9)) - 1.0) * 1.5 + contain * 2.0 + alt_cnt * 0.4
+
+                        # Slightly prefer recency and cleaner fit
+                        score = geom_score - 0.01 * (ov_e - max(h2_i, l2_i)) + 0.015 * min(span, 50)
+                        cand_ov = StructuralOverlay(
+                            kind=kind,
+                            start_idx=ov_s,
+                            end_idx=ov_e,
+                            upper_start_idx=h1_i,
+                            lower_start_idx=l1_i,
+                            upper_start=round(float(u_start), 4),
+                            upper_end=round(float(u_end), 4),
+                            lower_start=round(float(l_start), 4),
+                            lower_end=round(float(l_end), 4),
+                            confirmed=confirmed,
+                            label_zh=lbl_zh,
+                            upper_touches=2,
+                            lower_touches=2,
+                        )
+                        if best_tri is None or score > best_tri[0]:
+                            best_tri = (score, cand_ov)
+
+        return best_tri[1] if best_tri is not None else None
+
+    # 1) Detect Contracting Triangle & Expanding Triangle independently
+    contracting_ov = _eval_triangle("CONTRACTING_TRIANGLE")
+    if contracting_ov is not None:
+        overlays.append(contracting_ov)
+    else:
+        expanding_ov = _eval_triangle("EXPANDING_TRIANGLE")
+        if expanding_ov is not None:
+            overlays.append(expanding_ov)
+
+    # 2) Detect Independent Nested Active Horizontal Core TR (may overlap trailing part of a preceding channel!)
+    def _eval_horizontal_core_tr(s_min: int, s_max: int, end_i: int, require_near_close: bool) -> Optional[StructuralOverlay]:
+        best_tr: Optional[tuple[float, StructuralOverlay]] = None
+        for s_cand in range(s_min, s_max + 1, 3):
+            if end_i - s_cand + 1 < 18:
+                continue
+            if _has_interior_giant_gap(s_cand, end_i, mult=2.0):
+                continue
+            cs, clo, chi, bo_bars = compute_core_tr_bounds(df, atr, s_cand, end_i, thresholds=thresholds)
+            span = end_i - cs + 1
+            if span < 18 or chi <= clo:
+                continue
+            tr_h = chi - clo
+            if tr_h < 1.4 * atr_ref or tr_h > thresholds.nested_tr_max_width_atr * atr_ref:
+                continue
+            if require_near_close and not (clo - 0.50 * atr_ref <= closes[end_i] <= chi + 0.50 * atr_ref):
+                continue
+
+            sub_h = highs[cs : end_i + 1]
+            sub_l = lows[cs : end_i + 1]
+            sub_c = closes[cs : end_i + 1]
+            mids = 0.5 * (sub_h + sub_l)
+            contain = float(np.mean((mids >= clo - 0.30 * atr_ref) & (mids <= chi + 0.30 * atr_ref)))
+            if contain < 0.78:
+                continue
+
+            ovs = [bar_overlap_ratio(sub_h[k - 1], sub_l[k - 1], sub_h[k], sub_l[k]) for k in range(1, span)]
+            mean_ov = float(np.mean(ovs)) if ovs else 0.0
+            if mean_ov < 0.42:
+                continue
+
+            # Independent top & bottom boundary tests (>= 2 each) + >= 3 alternating swings
+            zone_band = max(0.45 * atr_ref, 0.24 * tr_h)
+            u_vis = _count_visits_1d((sub_h >= chi - zone_band) & (sub_h <= chi + 0.9 * atr_ref), min_gap=4, min_away=2)
+            l_vis = _count_visits_1d((sub_l <= clo + zone_band) & (sub_l >= clo - 0.9 * atr_ref), min_gap=4, min_away=2)
+            if u_vis < 2 or l_vis < 2:
+                continue
+
+            alt_state: Optional[str] = None
+            t_v, b_v = 0, 0
+            for k in range(span):
+                in_t = sub_h[k] >= chi - zone_band
+                in_b = sub_l[k] <= clo + zone_band
+                if in_t and not in_b:
+                    if alt_state != "T":
+                        alt_state = "T"
+                        t_v += 1
+                elif in_b and not in_t:
+                    if alt_state != "B":
+                        alt_state = "B"
+                        b_v += 1
+            if (t_v + b_v - 1) < 3:
+                continue
+
+            # Horizontal flatness via simple OLS slope over closes
+            xs = np.arange(span, dtype=float)
+            xm = float(np.mean(xs))
+            cm = float(np.mean(sub_c))
+            denom = float(np.sum((xs - xm) ** 2))
+            slope_ols = float(np.sum((xs - xm) * (sub_c - cm)) / max(denom, 1e-9))
+            norm_s = abs(slope_ols) / atr_ref
+            drift_atr = norm_s * float(span)
+            max_slope = 0.036 if require_near_close else 0.068
+            if norm_s > max_slope or (require_near_close and drift_atr > thresholds.tr_total_drift_atr * 1.15):
+                continue
+
+            score = (span * 0.06) + ((u_vis + l_vis) * 0.55) + (contain * 2.0) + (mean_ov * 1.2) - (norm_s * 18.0)
+            cand_tr = StructuralOverlay(
+                kind="TRADING_RANGE",
+                start_idx=cs,
+                end_idx=end_i,
+                upper_start=round(float(chi), 4),
+                upper_end=round(float(chi), 4),
+                lower_start=round(float(clo), 4),
+                lower_end=round(float(clo), 4),
+                confirmed=True,
+                label_zh=f"震荡区间 {clo:.0f}~{chi:.0f}" if chi >= 50.0 else f"震荡区间 {clo:.2f}~{chi:.2f}",
+                upper_touches=u_vis,
+                lower_touches=l_vis,
+                breakout_bar_indices=bo_bars,
+            )
+            if best_tr is None or score > best_tr[0]:
+                best_tr = (score, cand_tr)
+        return best_tr[1] if best_tr is not None else None
+
+    # Active trailing nested TR (independent of whether preceding bars belong to a channel)
+    active_tr_ov = _eval_horizontal_core_tr(max(0, n - 82), max(0, n - 18), n - 1, require_near_close=True)
+    if active_tr_ov is not None:
+        # Emit if active cycle is not already an identical non-nested TR box, OR if nested TR spans >= 8 bars earlier
+        is_redundant_main_tr = (
+            (not cycle_uncertain)
+            and active_ch.classification == "TRADING_RANGE"
+            and segments
+            and segments[-1].cycle == "TRADING_RANGE"
+            and abs(active_tr_ov.start_idx - segments[-1].start_idx) < 8
+        )
+        if not is_redundant_main_tr:
+            overlays.append(active_tr_ov)
+
+    # 3) Pre-gap consolidated horizontal TR overlay (e.g., upper multi-segment TR sitting cleanly before a major shock gap)
+    if segments and len(segments) >= 2:
+        last_s = segments[-1].start_idx
+        if 28 <= last_s < n - 4:
+            a_g = atr_arr[last_s - 1] if (np.isfinite(atr_arr[last_s - 1]) and atr_arr[last_s - 1] > 0.0) else atr_ref
+            gap_jump = max(lows[last_s] - highs[last_s - 1], lows[last_s - 1] - highs[last_s])
+            if gap_jump >= thresholds.gap_split_min_atr * a_g:
+                # Find previous major gap discontinuity before last_s to avoid crossing two shock gaps
+                pre_bound = max(0, last_s - 72)
+                for g_back in range(last_s - 2, max(1, pre_bound), -1):
+                    ab = atr_arr[g_back - 1] if (np.isfinite(atr_arr[g_back - 1]) and atr_arr[g_back - 1] > 0.0) else atr_ref
+                    if max(lows[g_back] - highs[g_back - 1], lows[g_back - 1] - highs[g_back]) >= thresholds.gap_split_min_atr * ab:
+                        pre_bound = g_back
+                        break
+                pre_end = last_s - 1
+                if pre_end - pre_bound + 1 >= 24:
+                    pre_gap_tr = _eval_horizontal_core_tr(pre_bound, max(pre_bound, pre_end - 22), pre_end, require_near_close=False)
+                    if pre_gap_tr is not None:
+                        # Avoid duplicating if a single prior TR segment already covers >= 85% of the same span
+                        already_covered = any(
+                            seg.cycle == "TRADING_RANGE"
+                            and abs(seg.start_idx - pre_gap_tr.start_idx) <= 5
+                            and abs(seg.end_idx - pre_gap_tr.end_idx) <= 5
+                            for seg in segments[:-1]
+                        )
+                        if not already_covered:
+                            lbl_pre = (
+                                f"跳空前震荡区间 {pre_gap_tr.lower_start:.0f}~{pre_gap_tr.upper_start:.0f}"
+                                if pre_gap_tr.upper_start >= 50.0
+                                else f"跳空前震荡区间 {pre_gap_tr.lower_start:.2f}~{pre_gap_tr.upper_start:.2f}"
+                            )
+                            overlays.append(pre_gap_tr.model_copy(update={"label_zh": lbl_pre}))
+
+    # 4) Dashed candidate trendlines whenever active regime is UNCERTAIN and right edge has no triangle/active TR overlay
+    has_right_overlay = any(ov.end_idx >= n - 2 for ov in overlays)
+    if cycle_uncertain and not has_right_overlay and segments:
+        last_seg = segments[-1]
+        s_c = max(0, min(last_seg.start_idx, n - 12))
+        e_c = n - 1
+        if (e_c - s_c + 1) >= 12 and not _has_interior_giant_gap(s_c, e_c, mult=2.0):
+            sub_df = df.iloc[s_c : e_c + 1]
+            ch_cand = fit_channel_window(
+                sub_df, atr.iloc[s_c : e_c + 1], ema20.iloc[s_c : e_c + 1], window_bars=len(sub_df), thresholds=thresholds
+            )
+            if ch_cand.width_in_atr <= 6.2:
+                t_grid = np.linspace(0.0, 1.0, len(sub_df))
+                u_l = ch_cand.upper_start + (ch_cand.upper_end - ch_cand.upper_start) * t_grid
+                l_l = ch_cand.lower_start + (ch_cand.lower_end - ch_cand.lower_start) * t_grid
+                mids = 0.5 * (highs[s_c : e_c + 1] + lows[s_c : e_c + 1])
+                contain = float(np.mean((mids >= l_l - 0.40 * atr_ref) & (mids <= u_l + 0.40 * atr_ref)))
+                if contain >= 0.65:
+                    overlays.append(
+                        StructuralOverlay(
+                            kind="CANDIDATE_TRENDLINE",
+                            start_idx=s_c,
+                            end_idx=e_c,
+                            upper_start=round(float(ch_cand.upper_start), 4),
+                            upper_end=round(float(ch_cand.upper_end), 4),
+                            lower_start=round(float(ch_cand.lower_start), 4),
+                            lower_end=round(float(ch_cand.lower_end), 4),
+                            confirmed=False,
+                            label_zh="候选趋势线(未定)",
+                            upper_touches=ch_cand.upper_touches,
+                            lower_touches=ch_cand.lower_touches,
+                        )
+                    )
+
+    return overlays[:3]
 
 
 def _is_expanding_trading_range(
@@ -2279,10 +2876,18 @@ def segment_market_structure(
         prev_atr = atr_arr[g - 1] if (np.isfinite(atr_arr[g - 1]) and atr_arr[g - 1] > 0.0) else atr_ref
         gap_up = lows[g] - highs[g - 1]
         gap_dn = lows[g - 1] - highs[g]
-        if gap_up >= thresholds.gap_split_min_atr * prev_atr and float(lows[g:].min()) >= highs[g - 1] and closes_all[-1] >= highs[g - 1] + 0.5 * gap_up:
+        if (
+            gap_up >= thresholds.gap_split_min_atr * prev_atr
+            and float(lows[g:].min()) >= highs[g - 1]
+            and (closes_all[-1] >= highs[g - 1] + 0.5 * gap_up or gap_up >= 2.2 * prev_atr)
+        ):
             gap_split_map[g] = ("UP", float(gap_up))
             pivot_candidates.append((max(gap_up * 3.5, total_span_px * 1.6), g))
-        elif gap_dn >= thresholds.gap_split_min_atr * prev_atr and float(highs[g:].max()) <= lows[g - 1] and closes_all[-1] <= lows[g - 1] - 0.5 * gap_dn:
+        elif (
+            gap_dn >= thresholds.gap_split_min_atr * prev_atr
+            and float(highs[g:].max()) <= lows[g - 1]
+            and (closes_all[-1] <= lows[g - 1] - 0.5 * gap_dn or gap_dn >= 2.2 * prev_atr)
+        ):
             gap_split_map[g] = ("DOWN", float(gap_dn))
             pivot_candidates.append((max(gap_dn * 3.5, total_span_px * 1.6), g))
 
@@ -2337,7 +2942,7 @@ def segment_market_structure(
         sub_df = df.iloc[s_i : e_i + 1]
         seg_w = len(sub_df)
 
-        # Major sustained gap-breakout launch (10..30 bars post-gap): honest SPIKE / BREAKOUT, never a fake forced channel
+        # Major sustained gap-breakout launch (10..30 bars post-gap): honest SPIKE / GAP_PULLBACK, never a fake reversed channel
         if s_i in gap_split_map and 10 <= seg_w <= 30 and e_i == n - 1:
             g_dir, g_sz = gap_split_map[s_i]
             if g_dir == "UP" and closes_all[e_i] >= highs[s_i - 1] + g_sz and float(np.mean(closes_all[s_i : e_i + 1] > ema_all[s_i : e_i + 1])) >= 0.85:
@@ -2355,6 +2960,24 @@ def segment_market_structure(
                     cycle="SPIKE_BEAR",
                     local_regime="GAP_BREAKOUT_BEAR",
                     label_zh="跳空强势下破",
+                )
+            # Post-shock-gap pullback still on the gap side: NEVER classify as an opposite-direction channel!
+            ch_gap_tail = _fit_window_cached(s_i, e_i)
+            if g_dir == "DOWN" and closes_all[e_i] < lows[s_i - 1] and _regime_family(ch_gap_tail.classification) != "BEAR":
+                return MarketSegment(
+                    start_idx=s_i,
+                    end_idx=e_i,
+                    cycle="BROAD_BEAR_CHANNEL",
+                    local_regime="GAP_PULLBACK_BEAR",
+                    label_zh="跳空下破回抽",
+                )
+            if g_dir == "UP" and closes_all[e_i] > highs[s_i - 1] and _regime_family(ch_gap_tail.classification) != "BULL":
+                return MarketSegment(
+                    start_idx=s_i,
+                    end_idx=e_i,
+                    cycle="BROAD_BULL_CHANNEL",
+                    local_regime="GAP_PULLBACK_BULL",
+                    label_zh="跳空突破回抽",
                 )
 
         ch = _fit_window_cached(s_i, e_i)
@@ -2869,10 +3492,18 @@ def detect_ttr_box_and_mag20_span(
     atr_arr = np.maximum(atr.to_numpy(dtype=float), 1e-9)
 
     ttr_box: Optional[tuple[int, int, float, float]] = None
-    if (is_ttr or is_barbwire) and n >= 8:
-        w = min(14, n)
-        s_idx = n - w
-        ttr_box = (s_idx, n - 1, float(np.min(lows[s_idx:])), float(np.max(highs[s_idx:])))
+    if (is_ttr or is_barbwire) and n >= 6:
+        # Pure Barbwire is detected on the trailing 5 bars; never stretch it across 14 bars or a shock gap cliff.
+        max_w = min(14, n) if is_ttr else min(6, n)
+        s_idx = n - max_w
+        for idx_scan in range(n - 1, s_idx, -1):
+            a_prev = atr_arr[idx_scan - 1]
+            g_jump = max(lows[idx_scan] - highs[idx_scan - 1], lows[idx_scan - 1] - highs[idx_scan])
+            if g_jump >= 1.5 * a_prev:
+                s_idx = idx_scan
+                break
+        if (n - 1 - s_idx) >= 3:
+            ttr_box = (s_idx, n - 1, float(np.min(lows[s_idx:])), float(np.max(highs[s_idx:])))
 
     mag20_span: Optional[tuple[int, int]] = None
     if n >= 21:
@@ -3165,7 +3796,12 @@ def analyze_bpa_structure(
         and segments[-1].local_regime in ("GAP_BREAKOUT_BULL", "GAP_BREAKOUT_BEAR")
         and (segments[-1].end_idx - segments[-1].start_idx + 1) >= 10
     )
-    if is_gap_bo_seg:
+    is_gap_pb_seg = bool(
+        segments
+        and segments[-1].local_regime in ("GAP_PULLBACK_BULL", "GAP_PULLBACK_BEAR")
+        and (segments[-1].end_idx - segments[-1].start_idx + 1) >= 10
+    )
+    if is_gap_bo_seg or is_gap_pb_seg:
         last_seg = segments[-1]
         seg_len = last_seg.end_idx - last_seg.start_idx + 1
         ch_seg = fit_channel_window(ltf, atr_ltf, ema_ltf, window_bars=seg_len, thresholds=thresholds)
@@ -3195,11 +3831,13 @@ def analyze_bpa_structure(
                     else tr_seg_ref.end_idx
                 )
                 if tr_end_excl > tr_seg_ref.start_idx:
-                    pre_tr_df = ltf.iloc[tr_seg_ref.start_idx : tr_end_excl + 1]
-                    prior_tr_start_idx = tr_seg_ref.start_idx
+                    c_s, c_lo, c_hi, _ = compute_core_tr_bounds(
+                        ltf, atr_ltf, tr_seg_ref.start_idx, tr_end_excl, thresholds=thresholds
+                    )
+                    prior_tr_start_idx = c_s
                     prior_tr_end_idx = tr_end_excl
-                    prior_tr_high = float(pre_tr_df["high"].max())
-                    prior_tr_low = float(pre_tr_df["low"].min())
+                    prior_tr_high = c_hi
+                    prior_tr_low = c_lo
         else:
             active_ch = ch_seg
             # -3 / 0 / +3 start-shift consensus:
@@ -3238,11 +3876,13 @@ def analyze_bpa_structure(
     ):
         prev_tr = segments[-2]
         if prev_tr.end_idx > prev_tr.start_idx:
-            pre_tr_df = ltf.iloc[prev_tr.start_idx : prev_tr.end_idx + 1]
-            prior_tr_start_idx = prev_tr.start_idx
+            c_s, c_lo, c_hi, _ = compute_core_tr_bounds(
+                ltf, atr_ltf, prev_tr.start_idx, prev_tr.end_idx, thresholds=thresholds
+            )
+            prior_tr_start_idx = c_s
             prior_tr_end_idx = prev_tr.end_idx
-            prior_tr_high = float(pre_tr_df["high"].max())
-            prior_tr_low = float(pre_tr_df["low"].min())
+            prior_tr_high = c_hi
+            prior_tr_low = c_lo
 
     # Merge threshold-distance boundary uncertainty into explicit cycle_uncertain
     if active_ch.cycle_boundary_uncertain:
@@ -3270,7 +3910,7 @@ def analyze_bpa_structure(
         tr_start_idx = max(0, len(ltf) - min(65, len(ltf)))
 
     # P2 Risk-control guard for BPA-NEV-003 (range_pos):
-    # ONLY adopt tr_start_idx boundary when unified cycle is certain TR AND both sides have >= 2 distinct visits AND >= 15 bars!
+    # ONLY adopt tr_start_idx Core TR bounds when unified cycle is certain TR AND both sides have >= 2 distinct visits AND >= 15 bars!
     use_causal_tr_range = (
         not cycle_uncertain
         and active_ch.classification == "TRADING_RANGE"
@@ -3279,13 +3919,21 @@ def analyze_bpa_structure(
         and tr_start_idx is not None
         and (len(ltf) - tr_start_idx) >= 15
     )
+    core_tr_high: Optional[float] = None
+    core_tr_low: Optional[float] = None
     if use_causal_tr_range and tr_start_idx is not None:
-        range_slice = ltf.iloc[tr_start_idx:]
+        core_s, core_lo, core_hi, _ = compute_core_tr_bounds(
+            ltf, atr_ltf, tr_start_idx, len(ltf) - 1, thresholds=thresholds
+        )
+        tr_start_idx = core_s
+        core_tr_high = core_hi
+        core_tr_low = core_lo
+        range_high = core_hi
+        range_low = core_lo
     else:
         range_slice = ltf.iloc[-min(80, len(ltf)) :]
-    # Always preserve true market extremes (never silently clip panic lows or climax highs with magic wick clamps)
-    range_high = float(range_slice["high"].max())
-    range_low = float(range_slice["low"].min())
+        range_high = float(range_slice["high"].max())
+        range_low = float(range_slice["low"].min())
     current_price = float(ltf["close"].iloc[-1])
     range_pos = float(np.clip((current_price - range_low) / max(range_high - range_low, 1e-9), 0.0, 1.0))
 
@@ -3321,6 +3969,7 @@ def analyze_bpa_structure(
                     direction="BULLISH",
                     price=round(prior_tr_high + tr_height_bo, 4),
                     basis=MM_BASIS_PRIOR_TR_BREAKOUT,
+                    origin_bar_idx=prior_tr_end_idx,
                 ),
             )
         elif (
@@ -3335,6 +3984,7 @@ def analyze_bpa_structure(
                     direction="BEARISH",
                     price=round(prior_tr_low - tr_height_bo, 4),
                     basis=MM_BASIS_PRIOR_TR_BREAKOUT,
+                    origin_bar_idx=prior_tr_end_idx,
                 ),
             )
     # Prepend Brooks Measuring Gap Measured Move for major sustained gap breakouts (gap midpoint = 50% of move)
@@ -3353,6 +4003,7 @@ def analyze_bpa_structure(
                             direction="BULLISH",
                             price=round(gap_mid + (gap_mid - pre_base), 4),
                             basis=MM_BASIS_GAP_BREAKOUT,
+                            origin_bar_idx=g_idx,
                         ),
                     )
             elif segments[-1].local_regime == "GAP_BREAKOUT_BEAR":
@@ -3366,6 +4017,7 @@ def analyze_bpa_structure(
                             direction="BEARISH",
                             price=round(gap_mid - (pre_top - gap_mid), 4),
                             basis=MM_BASIS_GAP_BREAKOUT,
+                            origin_bar_idx=g_idx,
                         ),
                     )
     candidates.extend(bo_candidates)
@@ -3498,18 +4150,46 @@ def analyze_bpa_structure(
     )
     measured_moves.extend(p1_mms)
 
-    # Normalize ACTIVE vs REACHED status for all measured moves & sort ACTIVE targets strictly ahead of REACHED
+    # Normalize ACTIVE (Fresh) vs REACHED (Triggered) status for all measured moves & sort ACTIVE ahead of REACHED.
+    # Absorb Fresh -> Triggered lifecycle: once achieved by any causal bar strictly after origin_bar_idx (age >= 1),
+    # a measured move permanently transitions to REACHED (never resurrects to ACTIVE after a rebound).
+    ltf_highs_arr = ltf["high"].to_numpy(dtype=float)
+    ltf_lows_arr = ltf["low"].to_numpy(dtype=float)
     normalized_mms: list[MeasuredMoveLevel] = []
     for mm in measured_moves:
+        trig_idx: Optional[int] = mm.triggered_bar_idx
         is_reached = (
             (mm.direction == "BULLISH" and current_price >= mm.price - 0.15 * atr_val)
             or (mm.direction == "BEARISH" and current_price <= mm.price + 0.15 * atr_val)
         )
+        if mm.origin_bar_idx is not None and mm.origin_bar_idx + 1 < len(ltf):
+            start_chk = mm.origin_bar_idx + 1
+            if mm.direction == "BULLISH":
+                hits = np.flatnonzero(ltf_highs_arr[start_chk:] >= mm.price - 0.15 * atr_val)
+            else:
+                hits = np.flatnonzero(ltf_lows_arr[start_chk:] <= mm.price + 0.15 * atr_val)
+            if len(hits) > 0:
+                is_reached = True
+                trig_idx = int(start_chk + hits[0])
+        elif is_reached and trig_idx is None:
+            trig_idx = len(ltf) - 1
         mm_status: Literal["ACTIVE", "REACHED"] = "REACHED" if is_reached else "ACTIVE"
-        normalized_mms.append(mm.model_copy(update={"status": mm_status}))
+        normalized_mms.append(mm.model_copy(update={"status": mm_status, "triggered_bar_idx": trig_idx}))
     measured_moves = [m for m in normalized_mms if m.status == "ACTIVE"] + [
         m for m in normalized_mms if m.status == "REACHED"
     ]
+
+    # Independent nestable geometric overlays (Contracting/Expanding Triangles, Nested Core TR, Candidate Trendlines)
+    structural_overlays = detect_independent_structural_overlays(
+        df=ltf,
+        atr=atr_ltf,
+        ema20=ema_ltf,
+        swings=meso_swings if len(meso_swings) >= 3 else macro_swings,
+        segments=segments,
+        active_ch=active_ch,
+        cycle_uncertain=cycle_uncertain,
+        thresholds=thresholds,
+    )
 
     # Assemble standardized active_flags for F04 Router & F05 Validator
     active_flags: list[str] = []
@@ -3645,6 +4325,8 @@ def analyze_bpa_structure(
         open_gap_edges=open_gap_edges,
         open_gap_anchors=open_gap_anchors,
         tr_start_idx=tr_start_idx,
+        core_tr_high=core_tr_high,
+        core_tr_low=core_tr_low,
         prior_tr_high=prior_tr_high,
         prior_tr_low=prior_tr_low,
         prior_tr_start_idx=prior_tr_start_idx,
@@ -3663,6 +4345,7 @@ def analyze_bpa_structure(
         htf_anchors=htf_anchors,
         segments=segments,
         structural_lines=structural_lines,
+        structural_overlays=structural_overlays,
         climax_bars=climax_bars,
         ttr_box=ttr_box,
         mag20_span=mag20_span,

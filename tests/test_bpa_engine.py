@@ -763,6 +763,252 @@ def test_rolling_segment_boundary_drift_bounded() -> None:
     assert jumps / steps <= 0.25, f"Excessive rolling boundary drift: {jumps}/{steps}"
 
 
+def test_core_tr_bounds_trims_leading_launch_bar_and_ignores_isolated_spike() -> None:
+    """Core TR bounds must trim a leading one-sided launch leg and refuse to let an isolated 1-bar spike bloat the box."""
+    import numpy as np
+    from src.bpa_engine import compute_atr, compute_core_tr_bounds
+
+    # 2 leading launch bars rising from 272 -> 295, followed by 30 bars tightly oscillating in [292, 304],
+    # plus 1 isolated downside fakeout spike to 280 at local idx 16 and 1 isolated upside spike to 316 at idx 24.
+    n = 34
+    opens = np.full(n, 298.0, dtype=float)
+    closes = np.full(n, 298.0, dtype=float)
+    highs = np.full(n, 301.0, dtype=float)
+    lows = np.full(n, 295.0, dtype=float)
+
+    # Leading bull launch leg (bars 0..1)
+    opens[0], highs[0], lows[0], closes[0] = 272.0, 286.0, 271.5, 285.0
+    opens[1], highs[1], lows[1], closes[1] = 285.0, 296.0, 284.5, 295.5
+
+    # Horizontal congestion core [292..304] with multiple top/bottom touches
+    xs = np.arange(n - 2, dtype=float)
+    wave = 298.0 + 4.5 * np.sin(2.0 * np.pi * xs / 7.0)
+    closes[2:] = wave
+    opens[2:] = np.concatenate([[296.0], wave[:-1]])
+    highs[2:] = np.maximum(opens[2:], closes[2:]) + 1.5
+    lows[2:] = np.minimum(opens[2:], closes[2:]) - 1.5
+
+    # Isolated 1-bar failed breakout spikes
+    lows[16] = 278.0
+    highs[24] = 318.0
+
+    df = pd.DataFrame({"open": opens, "high": highs, "low": lows, "close": closes, "volume": 1000.0})
+    atr = compute_atr(df, 20)
+    cs, clo, chi, bo_bars = compute_core_tr_bounds(df, atr, 0, n - 1)
+
+    assert cs >= 2, f"Leading launch bars should be trimmed, got core_start={cs}"
+    assert clo >= 288.0, f"Isolated low spike 278 should not bloat core_lo, got {clo}"
+    assert chi <= 308.0, f"Isolated high spike 318 should not bloat core_hi, got {chi}"
+    assert 16 in bo_bars and 24 in bo_bars, f"Isolated spikes must be recorded in bo_bars, got {bo_bars}"
+
+
+def test_major_touched_open_gap_not_crowded_out_by_tiny_micro_gaps() -> None:
+    """A huge partially-retested TRAD_OPEN_GAP (>= 1.5 ATR) must stay Tier-0 even with many tiny OPEN micro gaps."""
+    import numpy as np
+    from src.bpa_engine import compute_atr, extract_open_gap_anchors
+
+    n = 60
+    opens = np.full(n, 150.0, dtype=float)
+    closes = np.full(n, 150.0, dtype=float)
+    highs = np.full(n, 151.5, dtype=float)
+    lows = np.full(n, 148.5, dtype=float)
+
+    # Bar 20: massive 4.5 ATR downward earnings gap (148.5 -> 130.0)
+    for i in range(20, n):
+        opens[i] = 128.0
+        closes[i] = 128.5
+        highs[i] = 130.0
+        lows[i] = 126.5
+
+    # Bar 28: partial retest into the giant gap up to 139.0 (TOUCHED, still 9.5 pts unfilled below 148.5!)
+    highs[28] = 139.0
+    closes[28] = 136.0
+
+    # Bars 40..55: create 8 tiny OPEN upward breakout micro gaps of ~0.25 pts each
+    px = 131.0
+    for i in range(40, n):
+        opens[i] = px
+        closes[i] = px + 0.45
+        highs[i] = px + 0.50
+        lows[i] = px - 0.05
+        px += 0.55
+
+    df = pd.DataFrame({"open": opens, "high": highs, "low": lows, "close": closes, "volume": 1000.0})
+    atr = compute_atr(df, 20)
+    anchors = extract_open_gap_anchors(df, atr=atr, max_anchors=6)
+
+    giant = [g for g in anchors if g.bar_idx == 19 and g.gap_kind == "TRAD_OPEN_GAP" and g.direction == "DOWN"]
+    assert giant, f"Giant 4.5 ATR TOUCHED TRAD_OPEN_GAP was crowded out! anchors={anchors}"
+    assert giant[0].status == "TOUCHED"
+    assert giant[0].triggered_bar_idx == 28
+
+
+def test_post_shock_gap_pullback_never_flips_to_opposite_channel() -> None:
+    """A 15-bar bounce strictly below an unclosed giant downward gap must stay BEAR-aligned with zero mismatch."""
+    import numpy as np
+
+    # 80 bars flat/bearish around 160 -> 132, then giant gap down at bar 85 to 98, dip to 90, bounce to 112 (still << 130)
+    n = 102
+    c1 = np.linspace(162.0, 134.0, 85) + 1.5 * np.sin(np.arange(85) * 0.4)
+    c2 = np.concatenate([np.linspace(98.0, 89.0, 6), np.linspace(91.0, 112.0, 11)])
+    closes = np.concatenate([c1, c2])
+    opens = np.concatenate([[162.5], closes[:-1]])
+    opens[85] = 99.0  # crisp traditional open gap down
+    highs = np.maximum(opens, closes) + 1.6
+    lows = np.minimum(opens, closes) - 1.6
+    highs[85] = 100.5  # strictly below bar 84 low (~131)
+
+    df_1w, df_1d = _make_synthetic_ohlc(opens, highs, lows, closes)
+    snap = analyze_bpa_structure(df_1w, df_1d, "SYN_GAP_PB", htf_timeframe="1W", ltf_timeframe="1D")
+
+    assert snap.cycle_segment_consistent is True
+    assert "BULL" not in snap.ltf_market_cycle
+    assert "BULL" not in snap.segments[-1].cycle
+
+
+def test_contracting_and_expanding_triangle_overlays_with_dashed_unconfirmed() -> None:
+    """Contracting & Expanding Triangles must be detected as independent overlays with confirmed=False while inside."""
+    import numpy as np
+    from src.bpa_engine import compute_atr, compute_ema, detect_causal_swings, detect_independent_structural_overlays, fit_channel_window
+
+    # 1) Contracting Triangle: highs 140 -> 130 -> 122, lows 95 -> 104 -> 111
+    anchors_c = [(0, 118.0), (15, 140.0), (30, 95.0), (45, 130.0), (58, 104.0), (68, 122.0), (74, 114.0)]
+    xs = np.arange(75, dtype=float)
+    closes_c = np.interp(xs, [p[0] for p in anchors_c], [p[1] for p in anchors_c])
+    opens_c = np.concatenate([[118.0], closes_c[:-1]])
+    df_c = pd.DataFrame(
+        {"open": opens_c, "high": np.maximum(opens_c, closes_c) + 1.2, "low": np.minimum(opens_c, closes_c) - 1.2, "close": closes_c, "volume": 1000.0}
+    )
+    atr_c = compute_atr(df_c, 20)
+    ema_c = compute_ema(df_c["close"], 20)
+    sw_c = detect_causal_swings(df_c, atr_c, 1.4, "MESO")
+    ch_c = fit_channel_window(df_c, atr_c, ema_c, window_bars=len(df_c))
+    ovs_c = detect_independent_structural_overlays(df_c, atr_c, ema_c, sw_c, [], ch_c, cycle_uncertain=True)
+    ct = [o for o in ovs_c if o.kind == "CONTRACTING_TRIANGLE"]
+    assert ct, f"Expected CONTRACTING_TRIANGLE overlay, got {ovs_c}"
+    assert ct[0].confirmed is False
+    assert ct[0].upper_end < ct[0].upper_start and ct[0].lower_end > ct[0].lower_start
+
+    # 2) Expanding Triangle: realistic ATR-proportioned HH/LL broadening swings (112->118->123 / 104->99->95 -> inside 108)
+    anchors_e = [(0, 108.0), (12, 112.0), (22, 104.0), (35, 117.0), (48, 99.0), (60, 122.0), (74, 107.0)]
+    closes_e = np.interp(xs, [p[0] for p in anchors_e], [p[1] for p in anchors_e])
+    opens_e = np.concatenate([[108.0], closes_e[:-1]])
+    df_e = pd.DataFrame(
+        {"open": opens_e, "high": np.maximum(opens_e, closes_e) + 1.4, "low": np.minimum(opens_e, closes_e) - 1.4, "close": closes_e, "volume": 1000.0}
+    )
+    atr_e = compute_atr(df_e, 20)
+    ema_e = compute_ema(df_e["close"], 20)
+    sw_e = detect_causal_swings(df_e, atr_e, 1.4, "MESO")
+    ch_e = fit_channel_window(df_e, atr_e, ema_e, window_bars=len(df_e))
+    ovs_e = detect_independent_structural_overlays(df_e, atr_e, ema_e, sw_e, [], ch_e, cycle_uncertain=False)
+    et = [o for o in ovs_e if o.kind == "EXPANDING_TRIANGLE"]
+    assert et, f"Expected EXPANDING_TRIANGLE overlay, got {ovs_e}"
+    assert et[0].confirmed is False
+    assert (et[0].upper_end - et[0].lower_end) > (et[0].upper_start - et[0].lower_start)
+
+
+def test_measured_move_historical_reach_stays_reached_after_rebound() -> None:
+    """Once price hits a PRIOR_TR_BREAKOUT_MM after origin_bar_idx (age >= 1), a later rebound must NOT resurrect it to ACTIVE."""
+    import numpy as np
+    from src.schemas import MM_BASIS_PRIOR_TR_BREAKOUT
+
+    # Prior TR [480..520] for 40 bars -> gap/breakout down below 480 hitting 430 (below MM ~440) -> rebound back to 472
+    xs1 = np.arange(45, dtype=float)
+    c_tr = 500.0 + 18.0 * np.sin(2.0 * np.pi * xs1 / 10.0)
+    c_bo = np.array([476.0, 462.0, 448.0, 434.0, 438.0, 446.0, 454.0, 462.0, 468.0, 473.0, 474.0, 475.0])
+    # Prefix with 30 bars so TR is segments[-2]
+    c_pre = np.linspace(430.0, 495.0, 30)
+    closes = np.concatenate([c_pre, c_tr, c_bo])
+    opens = np.concatenate([[429.0], closes[:-1]])
+    highs = np.maximum(opens, closes) + 3.0
+    lows = np.minimum(opens, closes) - 3.0
+    lows[78] = 428.0  # clearly pierces any bearish MM around 440
+
+    df_1w, df_1d = _make_synthetic_ohlc(opens, highs, lows, closes)
+    snap = analyze_bpa_structure(df_1w, df_1d, "SYN_MM_TRIG", htf_timeframe="1W", ltf_timeframe="1D")
+
+    prior_mms = [m for m in snap.measured_moves if m.basis == MM_BASIS_PRIOR_TR_BREAKOUT and m.direction == "BEARISH"]
+    for m in prior_mms:
+        if m.price >= 432.0:
+            assert m.status == "REACHED", f"Historically achieved MM {m} resurrected to ACTIVE!"
+            assert m.triggered_bar_idx is not None
+
+
+def test_barbwire_box_stays_tight_and_never_crosses_shock_gap() -> None:
+    """Pure Barbwire hatched box must hug the trailing <=6 overlapping bars and stop before a giant shock gap."""
+    import numpy as np
+    from src.bpa_engine import compute_atr, compute_ema, detect_ttr_box_and_mag20_span
+
+    n = 40
+    opens = np.full(n, 500.0, dtype=float)
+    closes = np.full(n, 500.0, dtype=float)
+    highs = np.full(n, 503.0, dtype=float)
+    lows = np.full(n, 497.0, dtype=float)
+    # Giant shock gap down at bar 32 (497 -> 445), then 7 overlapping dojis at 442..446
+    for i in range(32, n):
+        opens[i] = 444.0
+        closes[i] = 444.2 if i % 2 == 0 else 443.8
+        highs[i] = 446.0
+        lows[i] = 442.0
+
+    df = pd.DataFrame({"open": opens, "high": highs, "low": lows, "close": closes, "volume": 1000.0})
+    atr = compute_atr(df, 20)
+    ema = compute_ema(df["close"], 20)
+    ttr_box, _, _ = detect_ttr_box_and_mag20_span(df, atr, ema, is_ttr=False, is_barbwire=True, is_mag=False)
+    assert ttr_box is not None
+    s_i, e_i, lo, hi = ttr_box
+    assert s_i >= 34 and (e_i - s_i) <= 6, f"Barbwire box too wide: {ttr_box}"
+    assert hi < 460.0, f"Barbwire box crossed giant shock gap: {ttr_box}"
+
+
+def test_renderer_handles_overlays_and_rejects_spike_pause_fake_channel(tmp_path) -> None:
+    """Renderer must cleanly render StructuralOverlays (including dashed triangles) and reject SPIKE+Pause fake channels."""
+    import matplotlib.pyplot as plt
+    import numpy as np
+    from src.chart_renderer import _draw_segment_channels, render_three_scale_charts
+    from src.schemas import MarketSegment, StructuralOverlay
+
+    xs = np.arange(110, dtype=float)
+    closes = 100.0 + 5.0 * np.sin(2.0 * np.pi * xs / 18.0)
+    opens = np.concatenate([[100.0], closes[:-1]])
+    df_1w, df_1d = _make_synthetic_ohlc(opens, np.maximum(opens, closes) + 1.0, np.minimum(opens, closes) - 1.0, closes)
+    snap = analyze_bpa_structure(df_1w, df_1d, "SYN_OV_RND", htf_timeframe="1W", ltf_timeframe="1D")
+    ov_tri = StructuralOverlay(
+        kind="CONTRACTING_TRIANGLE",
+        start_idx=65,
+        end_idx=109,
+        upper_start=106.0,
+        upper_end=102.0,
+        lower_start=94.0,
+        lower_end=98.0,
+        confirmed=False,
+        label_zh="收敛三角(待突破)",
+    )
+    snap_ov = snap.model_copy(update={"structural_overlays": [ov_tri]})
+    paths = render_three_scale_charts(df_1w, df_1d, snap_ov, output_dir=tmp_path, case_id="syn_ov_rnd")
+    assert paths["context"].exists() and paths["context"].stat().st_size > 10_000
+
+    # Explicit SPIKE+Pause check: 3 huge bull breakout bars (7350 -> 7780) + 7 flat pause bars (~7760)
+    sp_o = np.array([7350.0, 7490.0, 7630.0, 7770.0, 7755.0, 7768.0, 7750.0, 7772.0, 7760.0, 7765.0])
+    sp_c = np.array([7490.0, 7630.0, 7775.0, 7755.0, 7768.0, 7750.0, 7772.0, 7760.0, 7765.0, 7758.0])
+    # Prepend 30 stable bars so ATR is realistic (~60) and slice [30..39] is visible
+    pre_c = np.full(30, 7350.0, dtype=float)
+    all_o = np.concatenate([pre_c, sp_o])
+    all_c = np.concatenate([pre_c, sp_c])
+    all_h = np.maximum(all_o, all_c) + 25.0
+    all_l = np.minimum(all_o, all_c) - 25.0
+    df_sp = pd.DataFrame({"open": all_o, "high": all_h, "low": all_l, "close": all_c, "volume": 1000.0})
+    fake_seg = MarketSegment(
+        start_idx=30, end_idx=39, cycle="BROAD_BULL_CHANNEL", local_regime="BROAD_BULL_CHANNEL", label_zh="多头宽通道"
+    )
+    snap_sp = snap.model_copy(update={"segments": [fake_seg], "cycle_uncertain": False})
+    fig, ax = plt.subplots()
+    drew, _ = _draw_segment_channels(ax, df_sp, snap_sp, snap_offset=30, n_vis=10)
+    plt.close(fig)
+    assert drew is False, "3-bar breakout SPIKE + 7-bar flat pause must NOT be drawn as a Broad Bull Channel!"
+
+
+
 
 
 

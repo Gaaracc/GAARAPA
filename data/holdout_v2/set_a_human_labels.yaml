@@ -1,5 +1,5 @@
-# Layer-1 Holdout Set A (20 Out-of-Time Real Charts, 2022-2024) — Frozen Human Blind Labels (WIP: A01-A10 recorded)
-# ZERO Layer-1 code executed prior to freezing all 20 labels.
+# Layer-1 Holdout Set A (20 Out-of-Time Real Charts, 2022-2024) — Frozen Human Blind Labels (WIP: A01-A15 recorded)
+# ZERO Layer-1 code executed on A11-A20 or Sealed Set B prior to freezing labels.
 
 samples:
   A01:  # ES=F 1D (2022-02-01 ~ 2022-06-24, close=3916.25)
@@ -83,39 +83,44 @@ samples:
     raw_notes: "多头窄通道跳空高开后测试跳空的开盘价后继续上涨，关键点是跳空高开点和跳空缺口和前高，必须画通道和缺口和突破颈线的mm，严禁理由不足做空"
 
   A11:  # NVDA 1D (2024-04-30 ~ 2024-09-20, close=116.00)
-    acceptable_cycles: []
-    human_turning_points: []
-    must_appear: []
-    must_not_appear: []
-    raw_notes: ""
+    acceptable_cycles: [TRADING_RANGE]
+    human_turning_points: [75, 89, 106, 121]  # #75 tight bull peak, #89 bear broad ch start, #106 gap-fill low, #121 retest peak -> contracting triangle
+    key_levels_mentioned: []
+    must_appear: [MAJOR_SWING_HL_LH, TR_BOUNDS, CHANNEL]
+    must_not_appear: [TRADE_INSIDE_TRIANGLE]
+    raw_notes: "多头窄通道后形成短暂的区间后空头宽通道回补前面的跳空缺口，回补完成后回测空头通道的起点后下跌像是收敛三角，关键位是摆动高低点和收敛三角的趋势线，等待突破收敛三角后顺势入场"
 
   A12:  # META 1D (2022-06-30 ~ 2022-11-18, close=112.05)
-    acceptable_cycles: []
-    human_turning_points: []
-    must_appear: []
-    must_not_appear: []
-    raw_notes: ""
+    acceptable_cycles: [SPIKE_BEAR, TIGHT_BEAR_CHANNEL, BROAD_BEAR_CHANNEL]
+    human_turning_points: [91, 113, 123]  # #91 TR->tight bear ch, #113 brief TR start, #123 major earnings gap down
+    key_levels_mentioned: []
+    must_appear: [OPEN_GAP, KEY_LEVEL, CHANNEL]
+    must_not_appear: [COUNTERTREND_BEFORE_REACTION]
+    raw_notes: "区间变空头窄通道后再次形成短暂区间后跳空低开，关键跳空缺口的回补和斐波那契关键位产生反应后顺势入场"
 
   A13:  # META 1D (2023-12-18 ~ 2024-05-10, close=476.20)
-    acceptable_cycles: []
-    human_turning_points: []
-    must_appear: []
-    must_not_appear: []
-    raw_notes: ""
+    acceptable_cycles: [SPIKE_BEAR, BROAD_BEAR_CHANNEL, TRADING_RANGE]
+    human_turning_points: [71, 128]  # #71 major gap-up into upper TR, #128 major earnings gap down
+    key_levels_mentioned: []
+    must_appear: [OPEN_GAP, KEY_LEVEL, CHANNEL]
+    must_not_appear: [COUNTERTREND_BEFORE_REACTION]
+    raw_notes: "多头窄通道后高开形成区间后跳空低开，关键跳空缺口的回补和斐波那契关键位产生反应后顺势入场"
 
   A14:  # AMZN 1D (2022-10-24 ~ 2023-03-17, close=98.95)
-    acceptable_cycles: []
-    human_turning_points: []
-    must_appear: []
-    must_not_appear: []
-    raw_notes: ""
+    acceptable_cycles: [TIGHT_BEAR_CHANNEL, BROAD_BEAR_CHANNEL, TRADING_RANGE]
+    human_turning_points: [56, 91, 109]  # #56 DT pullback -> bear broad ch, #91 DB rally start, #109 gap-test peak -> tight bear ch
+    key_levels_mentioned: []
+    must_appear: [CHANNEL, MAJOR_SWING_HL_LH, KEY_LEVEL]
+    must_not_appear: [TRADE_IN_MIDRANGE]
+    raw_notes: "大幅向下的突破后回补到关键位后形成双顶后下跌后空头宽通道，底部多次测试keylever突破不了形成双底后上涨测试通道起点，后再次上涨测试跳空缺口，后空头窄通道下行，关键位趋势腿的高低点和多次测试的点位。禁止在识别到的结构中的中间入场"
 
   A15:  # MSFT 1D (2023-05-31 ~ 2023-10-20, close=326.67)
-    acceptable_cycles: []
-    human_turning_points: []
-    must_appear: []
-    must_not_appear: []
-    raw_notes: ""
+    acceptable_cycles: [TRADING_RANGE]
+    human_turning_points: [72, 95]  # #72 failed bull BO -> tight bear ch retest, #95 bear ch low -> horizontal TR
+    key_levels_mentioned: []
+    must_appear: [TR_BOUNDS, MAJOR_SWING_HL_LH, CHANNEL]
+    must_not_appear: [TRADE_IN_MIDRANGE]
+    raw_notes: "多头宽通道向上突破失败后（或者是区间突破失败）回测了以空头窄通道通道起点，后形成tr，关键位摆动高低点和形态的高低点，禁止在识别到的结构中的中间入场"
 
   A16:  # AMD 1D (2023-12-04 ~ 2024-04-26, close=157.40)
     acceptable_cycles: []

@@ -33,7 +33,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from src.bpa_engine import compute_atr, compute_ema, fit_channel_window
+from src.bpa_engine import compute_atr, compute_core_tr_bounds, compute_ema, fit_channel_window
 from src.chart_protocol import VerifiedAnnotation, parse_bar_offset
 from src.objective_facts import ObjectiveFactsBundle, PriceLevelItem, merge_same_price_levels
 from src.schemas import (
@@ -45,6 +45,7 @@ from src.schemas import (
     MarketSegment,
     PurePASetup,
     StructuralLine,
+    StructuralOverlay,
 )
 
 # Cross-platform CJK font fallback so Chinese labels render cleanly on Linux & Windows
@@ -649,8 +650,17 @@ def _draw_segment_channels(
 
     channel_cycles = ("TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL", "TIGHT_BEAR_CHANNEL", "BROAD_BEAR_CHANNEL")
 
-    def _has_genuine_channel_support(sub_df_c: pd.DataFrame, sub_atr_c: pd.Series, ch_c: Any) -> bool:
-        """Never force-draw artificial parallel channel rails across giant gap cliffs or unanchored empty air."""
+    def _has_genuine_channel_support(
+        sub_df_c: pd.DataFrame,
+        sub_atr_c: pd.Series,
+        ch_c: Any,
+        vis_df_c: Optional[pd.DataFrame] = None,
+        vis_u0: Optional[float] = None,
+        vis_u1: Optional[float] = None,
+        vis_l0: Optional[float] = None,
+        vis_l1: Optional[float] = None,
+    ) -> bool:
+        """Never force-draw artificial parallel channel rails across giant gap cliffs, empty air, or SPIKE+Pause bursts."""
         if ch_c.width_in_atr > 6.2:
             return False
         if max(ch_c.upper_touches, ch_c.lower_touches) < 2 or (ch_c.upper_touches + ch_c.lower_touches) < 3:
@@ -674,20 +684,65 @@ def _draw_segment_channels(
             containment = float(np.mean((mids >= l_line - pad) & (mids <= u_line + pad)))
             if containment < 0.65:
                 return False
+
+        # Validate the actually VISIBLE slice (prevents left-truncated stubs, floating rails in empty air,
+        # and 3-bar breakout SPIKE + flat pause from being misdrawn as a Broad Channel)
+        if vis_df_c is not None and len(vis_df_c) >= 6:
+            vh = vis_df_c["high"].to_numpy(dtype=float)
+            vl = vis_df_c["low"].to_numpy(dtype=float)
+            vc = vis_df_c["close"].to_numpy(dtype=float)
+            vo = vis_df_c["open"].to_numpy(dtype=float)
+            vn = len(vh)
+            v_gap = max(float(np.max(vl[1:] - vh[:-1])), float(np.max(vl[:-1] - vh[1:])))
+            if v_gap >= 1.8 * a_med:
+                return False
+            # Reject SPIKE + flat pause masquerading as a short channel (<= 18 visible bars)
+            if vn <= 18:
+                total_net = vc[-1] - vo[0]
+                if abs(total_net) >= 1.2 * a_med:
+                    for k_sp in (3, 4):
+                        if vn - k_sp >= 4:
+                            sp_net = vc[k_sp - 1] - vo[0]
+                            rest_net = vc[-1] - vc[k_sp - 1]
+                            if (
+                                (sp_net * total_net > 0.0)
+                                and (abs(sp_net) >= 0.72 * abs(total_net))
+                                and (abs(rest_net) <= 0.85 * a_med)
+                            ):
+                                return False
+            # Both visible rails must anchor near visible bars (reject floating rail suspended in empty air)
+            if vis_u0 is not None and vis_u1 is not None and vis_l0 is not None and vis_l1 is not None:
+                vt = np.linspace(0.0, 1.0, vn)
+                vu = vis_u0 + (vis_u1 - vis_u0) * vt
+                vl_line = vis_l0 + (vis_l1 - vis_l0) * vt
+                min_u_dist = float(np.min(np.abs(vh - vu)))
+                min_l_dist = float(np.min(np.abs(vl - vl_line)))
+                if min_u_dist > 1.35 * a_med or min_l_dist > 1.35 * a_med:
+                    return False
+                # Both left and right halves of visible slice must anchor near rails (reject floating rail in empty void)
+                half_n = max(3, vn // 2)
+                left_u_dist = float(np.min(np.abs(vh[:half_n] - vu[:half_n])))
+                left_l_dist = float(np.min(np.abs(vl[:half_n] - vl_line[:half_n])))
+                right_u_dist = float(np.min(np.abs(vh[half_n:] - vu[half_n:])))
+                right_l_dist = float(np.min(np.abs(vl[half_n:] - vl_line[half_n:])))
+                if max(left_u_dist, left_l_dist, right_u_dist, right_l_dist) > 2.1 * a_med:
+                    return False
         return True
 
     if snapshot.segments:
         last_i = len(snapshot.segments) - 1
         for seg_i, seg in enumerate(snapshot.segments):
             if seg_i == last_i and snapshot.cycle_uncertain:
-                continue  # Never draw channel lines for an uncertain active regime
+                continue  # Uncertain active regime is rendered with dashed overlay trendlines instead
             if seg.cycle not in channel_cycles:
                 continue
+            if seg.local_regime in ("GAP_PULLBACK_BULL", "GAP_PULLBACK_BEAR"):
+                continue  # Never force parallel channel rails on a short post-shock-gap pullback tail
             s_clamped = max(0, min(seg.start_idx, len(df_snap) - 1))
             e_clamped = max(s_clamped, min(seg.end_idx, len(df_snap) - 1))
             vis_s = max(s_clamped, snap_offset)
             vis_e = min(e_clamped, snap_offset + n_vis - 1)
-            if vis_e - vis_s + 1 < 8:
+            if vis_e - vis_s + 1 < 8 or e_clamped <= s_clamped:
                 continue
             sub_df = df_snap.iloc[s_clamped : e_clamped + 1].reset_index(drop=True)
             sub_atr = atr_full.iloc[s_clamped : e_clamped + 1].reset_index(drop=True)
@@ -695,7 +750,17 @@ def _draw_segment_channels(
             if len(sub_df) < 8:
                 continue
             ch_fit = fit_channel_window(sub_df, sub_atr, sub_ema, window_bars=len(sub_df))
-            if not _has_genuine_channel_support(sub_df, sub_atr, ch_fit):
+            span_f = float(e_clamped - s_clamped)
+            t0_v = (vis_s - s_clamped) / span_f
+            t1_v = (vis_e - s_clamped) / span_f
+            vu0 = ch_fit.upper_start + (ch_fit.upper_end - ch_fit.upper_start) * t0_v
+            vu1 = ch_fit.upper_start + (ch_fit.upper_end - ch_fit.upper_start) * t1_v
+            vl0 = ch_fit.lower_start + (ch_fit.lower_end - ch_fit.lower_start) * t0_v
+            vl1 = ch_fit.lower_start + (ch_fit.lower_end - ch_fit.lower_start) * t1_v
+            vis_df = df_snap.iloc[vis_s : vis_e + 1].reset_index(drop=True)
+            if not _has_genuine_channel_support(
+                sub_df, sub_atr, ch_fit, vis_df_c=vis_df, vis_u0=vu0, vis_u1=vu1, vis_l0=vl0, vis_l1=vl1
+            ):
                 continue
             _draw_one_channel(
                 s_clamped,
@@ -725,6 +790,178 @@ def _draw_segment_channels(
             drew_active = True
 
     return drew_active, extra_ys
+
+
+def _draw_structural_overlays(
+    ax: plt.Axes,
+    overlays: list[StructuralOverlay],
+    snap_offset: int,
+    n_vis: int,
+    *,
+    main_tr_drawn: bool,
+) -> list[float]:
+    """Draw independent, nestable overlays (Contracting/Expanding Triangles, Nested Core TRs, Dashed Tentative Lines).
+
+    Unconfirmed structures (`confirmed=False`) ALWAYS draw with dashed trendlines (`--`) so traders see developing
+    geometry clearly without mistaking it for confirmed breakout/trend structure.
+    """
+    extra_ys: list[float] = []
+    if not overlays or n_vis < 8:
+        return extra_ys
+
+    for ov in overlays:
+        if ov.end_idx <= ov.start_idx:
+            continue
+        vis_s = max(ov.start_idx, snap_offset)
+        vis_e = min(ov.end_idx, snap_offset + n_vis - 1)
+        if vis_e - vis_s + 1 < 8:
+            continue
+
+        span_full = float(ov.end_idx - ov.start_idx)
+        t0 = (vis_s - ov.start_idx) / span_full
+        t1 = (vis_e - ov.start_idx) / span_full
+        yu0 = ov.upper_start + (ov.upper_end - ov.upper_start) * t0
+        yu1 = ov.upper_start + (ov.upper_end - ov.upper_start) * t1
+        yl0 = ov.lower_start + (ov.lower_end - ov.lower_start) * t0
+        yl1 = ov.lower_start + (ov.lower_end - ov.lower_start) * t1
+        x0_loc = float(vis_s - snap_offset)
+        x1_loc = float(vis_e - snap_offset)
+
+        if ov.kind in ("CONTRACTING_TRIANGLE", "EXPANDING_TRIANGLE"):
+            is_contract = ov.kind == "CONTRACTING_TRIANGLE"
+            line_col = "#6366F1" if is_contract else "#D97706"
+            fill_col = "#6366F1" if is_contract else "#F59E0B"
+            pill_bg = "#EEF2FF" if is_contract else "#FFFBEB"
+            ls = "-" if ov.confirmed else "--"
+            lw = 1.40 if ov.confirmed else 1.30
+
+            u_s_idx = ov.upper_start_idx if ov.upper_start_idx is not None else ov.start_idx
+            l_s_idx = ov.lower_start_idx if ov.lower_start_idx is not None else ov.start_idx
+            u_vis_s = max(u_s_idx, snap_offset)
+            l_vis_s = max(l_s_idx, snap_offset)
+            u_span = float(max(ov.end_idx - u_s_idx, 1))
+            l_span = float(max(ov.end_idx - l_s_idx, 1))
+
+            u_y0 = ov.upper_start + (ov.upper_end - ov.upper_start) * ((u_vis_s - u_s_idx) / u_span)
+            u_y1 = ov.upper_start + (ov.upper_end - ov.upper_start) * ((vis_e - u_s_idx) / u_span)
+            l_y0 = ov.lower_start + (ov.lower_end - ov.lower_start) * ((l_vis_s - l_s_idx) / l_span)
+            l_y1 = ov.lower_start + (ov.lower_end - ov.lower_start) * ((vis_e - l_s_idx) / l_span)
+
+            ux0, ux1 = float(u_vis_s - snap_offset), float(vis_e - snap_offset)
+            lx0, lx1 = float(l_vis_s - snap_offset), float(vis_e - snap_offset)
+
+            # Fill strictly over the shared span where both rails coexist
+            sh_s = max(u_vis_s, l_vis_s)
+            if vis_e > sh_s:
+                sh_u0 = ov.upper_start + (ov.upper_end - ov.upper_start) * ((sh_s - u_s_idx) / u_span)
+                sh_l0 = ov.lower_start + (ov.lower_end - ov.lower_start) * ((sh_s - l_s_idx) / l_span)
+                ax.fill_between(
+                    [float(sh_s - snap_offset), float(vis_e - snap_offset)],
+                    [sh_l0, l_y1],
+                    [sh_u0, u_y1],
+                    color=fill_col,
+                    alpha=0.055 if ov.confirmed else 0.04,
+                    zorder=2,
+                )
+
+            ax.plot([ux0, ux1], [u_y0, u_y1], color=line_col, linestyle=ls, linewidth=lw, alpha=0.88, zorder=6)
+            ax.plot([lx0, lx1], [l_y0, l_y1], color=line_col, linestyle=ls, linewidth=lw, alpha=0.88, zorder=6)
+            lbl_t = 0.62 if is_contract else 0.42
+            ax.text(
+                ux0 + (ux1 - ux0) * lbl_t,
+                u_y0 + (u_y1 - u_y0) * lbl_t,
+                ov.label_zh,
+                fontsize=7.1,
+                fontweight="bold",
+                color=line_col,
+                ha="center",
+                va="bottom",
+                bbox=dict(boxstyle="round,pad=0.18", facecolor=pill_bg, edgecolor=line_col, linewidth=0.55, alpha=0.90),
+                zorder=7,
+            )
+            extra_ys.extend([u_y0, u_y1, l_y0, l_y1])
+
+        elif ov.kind == "TRADING_RANGE":
+            tr_lo = min(yl0, yl1)
+            tr_hi = max(yu0, yu1)
+            tr_h = max(tr_hi - tr_lo, 1e-6)
+            tr_w = (x1_loc - x0_loc) + 0.8
+            # Subtle independent nested TR frame (never erases nested/preceding channels!)
+            ax.add_patch(
+                mpatches.Rectangle(
+                    (x0_loc - 0.4, tr_lo),
+                    tr_w,
+                    tr_h,
+                    facecolor="#F8FAFC",
+                    edgecolor="#475569",
+                    linestyle="--",
+                    linewidth=1.05,
+                    alpha=0.42,
+                    zorder=2,
+                )
+            )
+            # If this nested TR reaches the active right edge and main TR didn't draw mid-band, show soft 38%-62% band
+            is_active_right = vis_e >= (snap_offset + n_vis - 2)
+            if is_active_right and not main_tr_drawn:
+                mid_lo = tr_lo + 0.38 * tr_h
+                mid_hi = tr_lo + 0.62 * tr_h
+                ax.add_patch(
+                    mpatches.Rectangle(
+                        (x0_loc - 0.4, mid_lo),
+                        tr_w,
+                        mid_hi - mid_lo,
+                        facecolor="#FDE68A",
+                        edgecolor="none",
+                        alpha=0.18,
+                        zorder=1,
+                    )
+                )
+                ax.text(
+                    x0_loc + 0.8,
+                    mid_lo + 0.02 * tr_h,
+                    "区间中部禁追带 (38%–62%)",
+                    fontsize=6.8,
+                    color="#92400E",
+                    alpha=0.85,
+                    va="bottom",
+                    ha="left",
+                    bbox=dict(boxstyle="round,pad=0.16", facecolor="#FEF3C7", edgecolor="none", alpha=0.70),
+                    zorder=6,
+                )
+            ax.text(
+                0.5 * (x0_loc + x1_loc),
+                tr_hi,
+                ov.label_zh,
+                fontsize=7.0,
+                fontweight="bold",
+                color="#334155",
+                ha="center",
+                va="bottom",
+                bbox=dict(boxstyle="round,pad=0.18", facecolor="#F8FAFC", edgecolor="#64748B", linewidth=0.55, alpha=0.90),
+                zorder=7,
+            )
+            extra_ys.extend([tr_hi, tr_lo])
+
+        elif ov.kind == "CANDIDATE_TRENDLINE":
+            # Dashed tentative trendlines for UNCERTAIN active structure (never solid, never heavy fill)
+            line_col = "#64748B"
+            ax.plot([x0_loc, x1_loc], [yu0, yu1], color=line_col, linestyle="--", linewidth=1.15, alpha=0.78, zorder=5)
+            ax.plot([x0_loc, x1_loc], [yl0, yl1], color=line_col, linestyle="--", linewidth=1.15, alpha=0.78, zorder=5)
+            ax.text(
+                0.5 * (x0_loc + x1_loc),
+                0.5 * (yu0 + yu1),
+                ov.label_zh,
+                fontsize=6.9,
+                fontweight="bold",
+                color="#475569",
+                ha="center",
+                va="bottom",
+                bbox=dict(boxstyle="round,pad=0.18", facecolor="#F8FAFC", edgecolor="#94A3B8", linestyle="--", linewidth=0.55, alpha=0.86),
+                zorder=7,
+            )
+            extra_ys.extend([yu0, yu1, yl0, yl1])
+
+    return extra_ys
 
 
 def _tf_cn_label(timeframe: str) -> str:
@@ -817,20 +1054,25 @@ def _plot_context_panel(
     # Draw ALL visible Bull/Bear channel segments (left/mid/right) with distinct Teal/Rose parallel lines + pill labels
     drew_active_ch, ch_extra_ys = _draw_segment_channels(ax, df_snap, snapshot, snap_offset, n)
 
-    # Also draw visible PRIOR Trading Range segment boxes (e.g. TR -> Breakout Channel) strictly over their causal span
+    # Also draw visible PRIOR Trading Range segment boxes using Core TR bounds (trims launch bars & tolerates isolated spikes)
+    atr_snap_full = compute_atr(df_snap, 20)
+    pre_tr_overlays = [ov for ov in snapshot.structural_overlays if ov.kind == "TRADING_RANGE" and ov.end_idx < snap_last_idx - 2]
     if snapshot.segments and len(snapshot.segments) >= 2:
         for prior_seg in snapshot.segments[:-1]:
             if prior_seg.cycle != "TRADING_RANGE":
                 continue
+            # Skip fragmented sub-TR already enveloped by a consolidated pre-gap TR overlay
+            if any(ov.start_idx <= prior_seg.start_idx and ov.end_idx >= prior_seg.end_idx for ov in pre_tr_overlays):
+                continue
             s_cl = max(0, min(prior_seg.start_idx, len(df_snap) - 1))
             e_cl = max(s_cl, min(prior_seg.end_idx, len(df_snap) - 1))
-            vis_s = max(s_cl, snap_offset)
-            vis_e = min(e_cl, snap_offset + n - 1)
-            if vis_e - vis_s + 1 < 8 or e_cl <= s_cl:
+            if e_cl <= s_cl:
                 continue
-            seg_slice = df_snap.iloc[s_cl : e_cl + 1]
-            seg_hi = float(seg_slice["high"].max())
-            seg_lo = float(seg_slice["low"].min())
+            c_s, seg_lo, seg_hi, _ = compute_core_tr_bounds(df_snap, atr_snap_full, s_cl, e_cl)
+            vis_s = max(c_s, snap_offset)
+            vis_e = min(e_cl, snap_offset + n - 1)
+            if vis_e - vis_s + 1 < 8 or seg_hi <= seg_lo:
+                continue
             x0_loc = float(vis_s - snap_offset)
             x1_loc = float(vis_e - snap_offset)
             ax.add_patch(
@@ -846,10 +1088,11 @@ def _plot_context_panel(
                     zorder=1,
                 )
             )
+            lbl_prior = f"前震荡区间 {seg_lo:.0f}~{seg_hi:.0f}" if seg_hi >= 50.0 else f"前震荡区间 {seg_lo:.2f}~{seg_hi:.2f}"
             ax.text(
                 0.5 * (x0_loc + x1_loc),
                 seg_hi,
-                f"前震荡区间 {seg_lo:.0f}~{seg_hi:.0f}",
+                lbl_prior,
                 fontsize=7.0,
                 fontweight="bold",
                 color="#475569",
@@ -875,8 +1118,18 @@ def _plot_context_panel(
         "1D_PB_50": ("#7C3AED", ":", 0.95, "#FFFFFF"),
     }
 
+    main_tr_drawn = False
+    merged_active_tr_ov: Optional[StructuralOverlay] = None
     if snapshot.ltf_market_cycle == "TRADING_RANGE" and not snapshot.cycle_uncertain:
-        tr_start = _to_local_x(snapshot.tr_start_idx, max(0, n - min(65, n)))
+        main_tr_drawn = True
+        eff_tr_start_idx = snapshot.tr_start_idx
+        for ov in snapshot.structural_overlays:
+            if ov.kind == "TRADING_RANGE" and ov.end_idx >= snap_last_idx - 2:
+                if eff_tr_start_idx is None or ov.start_idx < eff_tr_start_idx:
+                    eff_tr_start_idx = ov.start_idx
+                merged_active_tr_ov = ov
+                break
+        tr_start = _to_local_x(eff_tr_start_idx, max(0, n - min(65, n)))
         tr_start = max(0, min(tr_start, max(0, n - 4)))
         tr_h = max(snapshot.range_high - snapshot.range_low, 1e-6)
         tr_w = (n - 1 - tr_start) + 0.8
@@ -939,7 +1192,19 @@ def _plot_context_panel(
         )
         origin_x_by_kind["1D_TR_HIGH"] = tr_start
         origin_x_by_kind["1D_TR_LOW"] = tr_start
-    elif (not drew_active_ch) and (not snapshot.cycle_uncertain):
+
+    # Independent nestable overlays (Contracting/Expanding Triangles, Nested Core TRs, Dashed Tentative Lines)
+    overlays_to_draw = [ov for ov in snapshot.structural_overlays if ov is not merged_active_tr_ov]
+    ov_extra_ys = _draw_structural_overlays(
+        ax, overlays_to_draw, snap_offset, n, main_tr_drawn=main_tr_drawn
+    )
+    ch_extra_ys.extend(ov_extra_ys)
+
+    has_right_ov = any(ov.end_idx >= snap_last_idx - 2 for ov in snapshot.structural_overlays)
+    is_gap_pb_tail = bool(
+        snapshot.segments and snapshot.segments[-1].local_regime in ("GAP_PULLBACK_BULL", "GAP_PULLBACK_BEAR")
+    )
+    if (not main_tr_drawn) and (not drew_active_ch) and (not snapshot.cycle_uncertain) and (not has_right_ov) and (not is_gap_pb_tail):
         _draw_structural_lines(ax, snapshot.structural_lines, start_shift=snap_offset, n=n)
 
     # TTR / Barbwire subtle hatched zone (only inside its real causal span)
@@ -962,38 +1227,70 @@ def _plot_context_panel(
                 )
             )
 
-    # Display major TRAD_OPEN_GAP (>= 1.5 ATR) + nearest distinct open gap (at most 2 gaps) projected rightward from origin
+    # Display up to 2 major/nearest distinct unfilled gaps (prioritize all major TRAD_OPEN_GAP >= 1.5 ATR first!)
     vis_gap_anchors = [
         ga for ga in snapshot.open_gap_anchors
         if y_vis_min - y_pad <= ga.price <= y_vis_max + y_pad
     ]
     if vis_gap_anchors:
-        major_trad_gaps = [
-            ga for ga in vis_gap_anchors
-            if ga.gap_kind == "TRAD_OPEN_GAP" and (ga.edge_high - ga.edge_low) >= 1.5 * atr_ref
-        ]
+        major_trad_gaps = sorted(
+            [
+                ga for ga in vis_gap_anchors
+                if ga.gap_kind == "TRAD_OPEN_GAP" and (ga.edge_high - ga.edge_low) >= 1.5 * atr_ref
+            ],
+            key=lambda ga: (-(ga.edge_high - ga.edge_low), -ga.bar_idx),
+        )
         chosen_gaps: list[Any] = []
-        if major_trad_gaps:
-            best_trad = max(major_trad_gaps, key=lambda ga: (ga.edge_high - ga.edge_low, ga.bar_idx))
-            chosen_gaps.append(best_trad)
-        nearest_ga = min(vis_gap_anchors, key=lambda ga: abs(ga.price - snapshot.current_price))
-        if not chosen_gaps or abs(nearest_ga.price - chosen_gaps[0].price) >= 1.5 * atr_ref:
-            chosen_gaps.append(nearest_ga)
+        for mg in major_trad_gaps:
+            if all(abs(mg.price - ex.price) >= 1.2 * atr_ref for ex in chosen_gaps):
+                chosen_gaps.append(mg)
+            if len(chosen_gaps) >= 2:
+                break
+        if len(chosen_gaps) < 2:
+            nearest_ga = min(vis_gap_anchors, key=lambda ga: abs(ga.price - snapshot.current_price))
+            if all(abs(nearest_ga.price - ex.price) >= 1.2 * atr_ref for ex in chosen_gaps):
+                chosen_gaps.append(nearest_ga)
 
         for idx_g, ga in enumerate(chosen_gaps[:2]):
             gx0 = _to_local_x(ga.bar_idx, int(n * 0.60))
             if ga.edge_high > ga.edge_low:
-                ax.add_patch(
-                    mpatches.Rectangle(
-                        (gx0 - 0.3, ga.edge_low),
-                        (n - 1 - gx0) + 0.95,
-                        max(ga.edge_high - ga.edge_low, 1e-6),
-                        facecolor="#F59E0B",
-                        edgecolor="none",
-                        alpha=0.11 if ga.status == "OPEN" else 0.06,
-                        zorder=1,
+                # Fresh vs Triggered dual-stage shading (brighter before first touch, softer after touch)
+                trig_x = _to_local_x(ga.triggered_bar_idx, n - 1) if ga.triggered_bar_idx is not None else None
+                if ga.status == "TOUCHED" and trig_x is not None and trig_x > gx0:
+                    ax.add_patch(
+                        mpatches.Rectangle(
+                            (gx0 - 0.3, ga.edge_low),
+                            (trig_x - gx0) + 0.3,
+                            max(ga.edge_high - ga.edge_low, 1e-6),
+                            facecolor="#F59E0B",
+                            edgecolor="none",
+                            alpha=0.11,
+                            zorder=1,
+                        )
                     )
-                )
+                    ax.add_patch(
+                        mpatches.Rectangle(
+                            (trig_x, ga.edge_low),
+                            (n - 1 - trig_x) + 0.95,
+                            max(ga.edge_high - ga.edge_low, 1e-6),
+                            facecolor="#F59E0B",
+                            edgecolor="none",
+                            alpha=0.055,
+                            zorder=1,
+                        )
+                    )
+                else:
+                    ax.add_patch(
+                        mpatches.Rectangle(
+                            (gx0 - 0.3, ga.edge_low),
+                            (n - 1 - gx0) + 0.95,
+                            max(ga.edge_high - ga.edge_low, 1e-6),
+                            facecolor="#F59E0B",
+                            edgecolor="none",
+                            alpha=0.11 if ga.status == "OPEN" else 0.06,
+                            zorder=1,
+                        )
+                    )
             if ga.gap_kind == "TRAD_OPEN_GAP" and (ga.edge_high - ga.edge_low) >= 1.5 * atr_ref:
                 gap_lbl_prefix = "跳空缺口" if ga.status == "OPEN" else "跳空缺口(测)"
             elif ga.gap_kind == "BREAKOUT_GAP":

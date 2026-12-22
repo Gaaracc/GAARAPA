@@ -151,6 +151,10 @@ class OpenGapAnchor(BaseModel):
     direction: Literal["UP", "DOWN"]
     status: Literal["OPEN", "TOUCHED"] = "OPEN"
     gap_kind: Literal["TRAD_OPEN_GAP", "BREAKOUT_GAP", "WICK_GAP"] = "TRAD_OPEN_GAP"
+    triggered_bar_idx: Optional[int] = Field(
+        default=None,
+        description="First causal bar (age >= 1) that touched/tested this Fresh gap zone",
+    )
 
 
 class StructuralLine(BaseModel):
@@ -169,6 +173,47 @@ class StructuralLine(BaseModel):
     end_idx: int = Field(ge=0)
     end_price: float
     label: str = Field(default="", max_length=32)
+
+
+OverlayKind = Literal[
+    "TRADING_RANGE",
+    "CONTRACTING_TRIANGLE",
+    "EXPANDING_TRIANGLE",
+    "CANDIDATE_TRENDLINE",
+]
+
+
+class StructuralOverlay(BaseModel):
+    """An independent, nestable Al Brooks geometric structure (TR, Triangle, or Tentative Trendlines).
+
+    Unlike 1-D exclusive `segments`, overlays can legitimately overlap/nest with channels or each other.
+    Unconfirmed overlays (`confirmed=False`) render with dashed trendlines so traders see developing geometry
+    without mistaking it for confirmed trend structure.
+    """
+
+    kind: OverlayKind
+    start_idx: int = Field(ge=0)
+    end_idx: int = Field(ge=0)
+    upper_start_idx: Optional[int] = Field(
+        default=None,
+        description="Exact causal start bar of the upper trendline (prevents backward extrapolation past first high pivot)",
+    )
+    lower_start_idx: Optional[int] = Field(
+        default=None,
+        description="Exact causal start bar of the lower trendline (prevents backward extrapolation past first low pivot)",
+    )
+    upper_start: float
+    upper_end: float
+    lower_start: float
+    lower_end: float
+    confirmed: bool = True
+    label_zh: str = Field(max_length=32)
+    upper_touches: int = 0
+    lower_touches: int = 0
+    breakout_bar_indices: list[int] = Field(
+        default_factory=list,
+        description="Isolated breakout / failed-breakout bars piercing outside core TR bounds",
+    )
 
 
 class CandidatePattern(BaseModel):
@@ -259,7 +304,15 @@ class MeasuredMoveLevel(BaseModel):
     basis: MeasuredMoveBasis
     status: Literal["ACTIVE", "REACHED"] = Field(
         default="ACTIVE",
-        description="ACTIVE=still ahead of current price; REACHED=already achieved/surpassed by price",
+        description="ACTIVE=still ahead of current price and unreached since origin; REACHED=already achieved/surpassed",
+    )
+    origin_bar_idx: Optional[int] = Field(
+        default=None,
+        description="Causal breakout/origin bar index used for historical reach detection (age >= 1)",
+    )
+    triggered_bar_idx: Optional[int] = Field(
+        default=None,
+        description="First causal bar (after origin) that achieved/touched this measured move target",
     )
 
 
@@ -324,6 +377,8 @@ class BPAStructureSnapshot(BaseModel):
     major_lh_bar_idx: Optional[int] = None
     open_gap_anchors: list[OpenGapAnchor] = Field(default_factory=list)
     tr_start_idx: Optional[int] = None
+    core_tr_high: Optional[float] = None
+    core_tr_low: Optional[float] = None
     prior_tr_high: Optional[float] = None
     prior_tr_low: Optional[float] = None
     prior_tr_start_idx: Optional[int] = None
@@ -333,6 +388,10 @@ class BPAStructureSnapshot(BaseModel):
     atr_warmup: bool = False
     segments: list[MarketSegment] = Field(default_factory=list)
     structural_lines: list[StructuralLine] = Field(default_factory=list)
+    structural_overlays: list[StructuralOverlay] = Field(
+        default_factory=list,
+        description="Independent nestable overlays (Core TR, Contracting/Expanding Triangles, Candidate Trendlines)",
+    )
     climax_bars: list[int] = Field(default_factory=list)
     ttr_box: Optional[tuple[int, int, float, float]] = None
     mag20_span: Optional[tuple[int, int]] = None
@@ -456,6 +515,19 @@ class BPAStructureSnapshot(BaseModel):
                     "label_zh": s.label_zh,
                 }
                 for s in self.segments
+            ]
+        if self.structural_overlays:
+            payload["structural_overlays"] = [
+                {
+                    "kind": ov.kind,
+                    "start_idx": ov.start_idx,
+                    "end_idx": ov.end_idx,
+                    "confirmed": ov.confirmed,
+                    "upper_end": round(ov.upper_end, 4),
+                    "lower_end": round(ov.lower_end, 4),
+                    "label_zh": ov.label_zh,
+                }
+                for ov in self.structural_overlays[:4]
             ]
         if self.open_gap_edges:
             payload["open_gap_edges"] = [round(g, 4) for g in self.open_gap_edges[-4:]]

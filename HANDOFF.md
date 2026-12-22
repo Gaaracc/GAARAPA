@@ -4,13 +4,13 @@
 
 ---
 
-## 零、当前活跃任务交接（2026-12-20 · PA V3.1 Layer-1 确定性底座硬化 & 独立盲标验收）
+## 零、当前活跃任务交接（2026-12-22 · PA V3.1 Layer-1 确定性底座硬化 & 独立盲标验收 `15/20`）
 
 ### 0.1 仓库与分支状态（新会话第一时间核对）
 - **GitHub 仓库已更名并转公开**：`Gaaracc/GAARAPA`（`PUBLIC`，`https://github.com/Gaaracc/GAARAPA`，原名 `Gaaracc/PriceAction`）。
 - **当前分支与上线状态**：
-  - 按用户明确指令（“先让我在电报上用到最新的版本”），本轮 V3.1 Layer-1 第一性原理修复与下游安全加固已从 `fix/pa-v31-layer1-hardening` 合入并推送至 **`origin/main`**（本机 Windows `scripts/auto_run_windows.ps1` 将在 60 秒内自动拉取并重启 Telegram Bot）。
-  - 后续继续在 **`fix/pa-v31-layer1-hardening`** 推进 `A11 ~ A20` 盲标与评估；**严禁未经用户明确指令推送或合入 `main`**。
+  - `origin/main` 停在上一轮已上线的 `61fd29d`（`A01 ~ A10` 版本）。
+  - 本轮 `A11 ~ A15` 冻结盲标 + 6 大第一性原理几何升级与 `wrun-ts` 三态生命周期吸收已提交在 **`fix/pa-v31-layer1-hardening`**，等待用户审图确认；**严禁未经用户明确指令推送或合入 `main`**（本机 Windows `scripts/auto_run_windows.ps1` 每 60 秒自动拉取 `origin/main` 并重启 Telegram Bot）。
 - **基准行情关注**：`SPY/QQQ` 已按用户要求改为期货 `ES=F / NQ=F`。
 - **暂缓事项（已记下勿主动改）**：Gemini `503` 高负载触发 `ERR-F01-005` 告警降噪问题用户已明确暂缓。
 
@@ -18,36 +18,32 @@
 1. **先打通 Layer-1 确定性底座，AI Pass-1 / Pass-2 继续保持冻结**：在 Layer-1 独立盲标验收通过前，不同时调 AI 层。
 2. **严格隔离未盲标样本（零泄漏）**：
    - `data/holdout_v2/` 下已完整冻结 2022–2024 独立时间外样本：**Set A（20 张裸图 `A01..A20`）** 与 **物理封存 Set B（20 份原始 Parquet `B01..B20`）**。
-   - **绝对禁止**对尚未完成人工盲标的 **`A11 ~ A20`** 或封存 **`Set B`** 运行 `analyze_bpa_structure`、渲染标注图或查看任何代码输出！
+   - **绝对禁止**对尚未完成人工盲标的 **`A16 ~ A20`** 或封存 **`Set B`** 运行 `analyze_bpa_structure`、渲染标注图或查看任何代码输出！
    - `scripts/eval_holdout_set.py` 已内置硬过滤：只加载 `data/holdout_v2/set_a_human_labels.yaml` 中 `acceptable_cycles` 非空的样本。
-3. **诚实统计与单测纪律**：所有翻转率/命中率必须同时报 **分子/分母 + Wilson 95% CI**；修改任何既有单测必须明确区分“业务口径变更”还是“合成样本构造”，禁止为过测而降标准。
+3. **诚实统计与单测纪律**：所有翻转率/命中率必须同时报 **分子/分母 + Wilson 95% CI**，严格区分改码前纯 OOS 成绩与改码后复测成绩；禁止针对个例写特判代码。
 
-### 0.3 已完成进展（`164 passed` + `A01 ~ A10` 冻结验证 + 已上线 `origin/main`）
-- **已完成人工盲标并冻结**：`A01 ~ A10`（10 张：`ES/NQ 1D` ×5、`ES/NQ 1H` ×4、`NVDA 1D` ×1）已写入 `data/holdout_v2/set_a_human_labels.yaml`。
-- **本轮第一性原理改造与架构加固（已合入 `origin/main`）**：
-  1. **分段与跳空突破第一性原理升级（`src/bpa_engine.py`, `src/schemas.py`）**：
-     - 持续未补巨幅跳空（`>= gap_split_min_atr`）作为结构断点，左段止于缺口前一根，右段 `10–30` 根诚实定性为 `SPIKE_BULL/BEAR`（`跳空强势突破`）并生成 `GAP_BREAKOUT_MM`；
-     - 新增前导横盘防吞并（前 TR 右延 Pass 2A + 前导 EMA20 错侧平台剥离 Pass 2C）与末端 `Trend Channel -> Horizontal TRADING_RANGE` 转折切分（Pass 3）；
-     - `_merge_adjacent` 合并重拟合一致性校验（彻底清零 `Cycle/segment mismatch` 告警）；`-3/0/+3` 按粗周期家族（`BULL/BEAR/TR`）判定 `cycle_uncertain`，同向窄/宽边界按 `CODE-12-01` 标 `channel_type_uncertain=True`；新增 `MarketSegment.nested_sub_legs` 支持结构中套结构；
-     - 新增调用内 `fit_cache` 与 Pass 2B/3 前置 `O(1)` 预筛（单图均值耗时由 `105.7 ms` 降至 **`70.7 ms`**），并将 8 项结构精炼阈值全部收口进 `EngineThresholds`（`bo_drift` 联动 `tr_total_drift_atr`）。
-  2. **下游 `cycle_uncertain` 与 `MeasuredMoveLevel` 生命周期全收口（`schemas.py`, `validator.py`, `scanner.py`, `pa_assistant.py`, `main.py`, `chart_renderer.py`）**：
-     - `BPAStructureSnapshot` 新增 `effective_market_cycle` 与 `active_measured_moves` 单一真相属性，`validator.py` / `scanner.py` / `pa_assistant.py` / `main.py` 全面收口，防止 `UNCERTAIN` 被下游当通道处理或向 `1H` 投影假通道；
-     - `MeasuredMoveLevel.basis` 强类型化为 `Literal`，新增 `status: ACTIVE | REACHED` 与 `PRIOR_TR_BREAKOUT_MM` 收盘突破确认，下游 AI/`1H` 锚点仅传 `ACTIVE` 目标。
-  3. **图表可读性加固（`src/chart_renderer.py`）**：
-     - 通道渲染增加真实摆动触碰 + 跨缺口阻断 + K 线中点包含率（`>= 65%`）门禁，绝不强画悬浮假通道；
-     - 修复 `1H` 图标题错印 `日线 1H` → `1小时 1H`，折叠连续重复阶段标题，`结构未定` 不再矛盾画 TR 框，优先展示显著 `TRAD_OPEN_GAP` 与 `ACTIVE` MM（已达成 MM 降级灰虚线 `(已达)`，前区间边缘增加过期退出条件）。
-- **`A01 ~ A10`（调优内）核验基线**：
-  - `G4 覆盖率` `8/10 (80.0%, [49.0%, 94.3%])`，`G4 覆盖内命中` `6/8 (75.0%, [40.9%, 92.9%])`，`G4 全样本命中` `7/10 (70.0%, [39.7%, 89.2%])`；
-  - `G5b 必需对象召回` `24/25 (96.0%)`，`G6 拐点 ±4` `7/17 (41.2%)`，`G7 因果前缀` `10/10 (100.0%)`；
-  - `G3 ±35%` 确定态 `NEV-003` 翻转 **`0/8 (0.0%)`**（覆盖全 27 个阈值）；逐根滚动边界漂移（`>±4` 根）**`2/50 (4.0%)`**；`alt_legs >= 3` `±5` 翻转率 `1/10`（非跳空图 `0/9`）。
+### 0.3 已完成进展（`171 passed` + `A01 ~ A15` 冻结验证 + 6 大通用升级在 `fix/pa-v31-layer1-hardening`）
+- **已完成人工盲标并冻结**：**`A01 ~ A15`（`15 / 20`）** 已写入 `data/holdout_v2/set_a_human_labels.yaml`；`A16 ~ A20` 保持空表零接触。
+- **`A11 ~ A15` 改码前零改码纯 OOS 成绩（基于 `61fd29d`）**：
+  - `G4 Coverage 3/5 (60.0%)`、`G4 In-Coverage Hit 3/3 (100.0%)`、`G4 Overall Hit 3/5 (60.0%)`、`G5b Recall 14/15 (93.3%)`、`G6 ±4 9/14 (64.3%)`、`G7 Causal 5/5 (100.0%)`。
+- **本轮基于 OOS `A11 ~ A15` + 3 张实盘图（`NQ/AMZN/ES`）+ `wrun-ts` 状态机思路的 6 大第一性原理升级（仅在 `fix/pa-v31-layer1-hardening`）**：
+  1. **Core TR 双步抗污染定界（`compute_core_tr_bounds`）**：剥离左端单边启动突破柱 + 基于多触点核心锚定并仅容忍 `<=2` 根孤立失败突破刺头（绝不裁掉多根趋势腿），新增 `tr_outlier_spike_atr=0.95`。
+  2. **独立可嵌套几何叠加层（`StructuralOverlay` + `detect_independent_structural_overlays`）**：独立检测收敛三角、扩张三角（按各自首拐点起笔 + 平衡起笔与防穿刺门禁；未确认画**虚线**、突破转实线）、独立嵌套水平 TR（与通道共存互不覆盖，含跳空前 TR）及未定态虚线候选轨道（`CANDIDATE_TRENDLINE`）。
+  3. **缺口 Tier-0 保送 + 吸收 `wrun-ts` 三态生命周期（`Fresh -> Triggered -> Frozen`）**：`OpenGapAnchor` / `MeasuredMoveLevel` 新增 `origin_bar_idx` 与因果 `triggered_bar_idx`（`age >= 1`）；巨幅未补 `TRAD_OPEN_GAP`（`size_atr >= 1.5` & `unfilled_atr >= 0.35`）无论 `OPEN/TOUCHED` 均享 Tier-0 优先，渲染层按首次回测点分段双层着色；MM 一旦历史触及即永久锁定 `REACHED` 不因反弹复活。
+  4. **跳空后回抽段上下文统一（`GAP_PULLBACK_BEAR/BULL`）**：`>= 2.2 ATR` 巨幅未补跳空纳入结构切分，跳空同侧短回抽不再画反向假通道，全量 `15/15` 达成 `cycle_segment_consistent=True`。
+  5. **纯水平零斜率 TR 稳定性 + 伪短宽通道拦截**：`fit_channel_window` 新增水平 TR 路径（`tr_flat_max_width_atr=4.6`, `tr_flat_max_slope=0.025`）并按真实启动极值后算 `trend_pullback_depth`；`_draw_segment_channels` 剔除可见区「3~4 根突破脉冲 + 窄停顿」伪通道与跨大缺口悬浮通道。
+  6. **Barbwire 铁丝网紧框**：`detect_ttr_box_and_mag20_span` 收紧至尾部 `<= 6` 根且向左遇 `>= 1.5 ATR` 大跳空即截断。
+- **`A01 ~ A15`（调优内复测）全量核验**：
+  - `G4 Coverage 12/15 (80.0%)`（`A11~A15: 4/5`）、`G4 In-Coverage Hit 10/12 (83.3%)`（`A11~A15: 4/4`）、`G4 Overall Hit 11/15 (73.3%)`、`G5b Recall 39/40 (97.5%)`（`A11~A15: 15/15`）、`G6 ±4 16/31 (51.6%)`、`G7 Causal 15/15 (100.0%)`、`Cycle/Segment 15/15 (100.0%)`；
+  - 最右活跃边界滚动漂移（`>±4` bars）`3/75 (4.0%)`（`A12` 由 `2/5` 降至 `0/5`），单图均值耗时 `100.4 ms`；`G3 ±35%` 确定态 `NEV-003` 翻转 `0/12`（30/31 阈值，仅 `tr_flat_max_width_atr` 缩至 `-35%` 时 `A15` `1/12`）；
+  - 全套自动化验收：`uv run pytest -q` **`171 passed`**（新增 7 条纯合成单测）· POC-1 离线基准 **`GO (PASSED)`** · 知识库 **`FULL_BOOK_AUDIT_PASSED`**。
 
 ### 0.4 新会话直接接着干的下一步
-1. **继续完成 `Set A` 剩余 10 张独立盲标（`A11 ~ A20`，当前完全零接触）**：
-   - 将 `A11 ~ A15` 与 `A16 ~ A20` 纯裸图分两批展示给用户盲标，冻结写入 `data/holdout_v2/set_a_human_labels.yaml`。
-2. **20 张全量冻结后跑一次完整 A 批评估（重点单列 `A11 ~ A20` 独立泛化成绩）**：
-   - 执行 `uv run python scripts/eval_holdout_set.py --artifact-dir <artifact_dir>`，不改代码直接检验本轮第一性原理改造在未见过的 `A11 ~ A20` 上是否真正泛化。
-3. **如需微调后再封冻进 `Set B` 一次性终验**：
-   - 全部通过后再解锁 PA V3.0 AI Pass-1 / Pass-2（M4/M5）。
+1. **等待用户审阅 `A11 ~ A15` 升级后效果**：按用户指令决定是否将 `fix/pa-v31-layer1-hardening` 同步至 `main`（实盘生效）。
+2. **完成 `Set A` 最后 5 张纯样本外盲标（`A16 ~ A20`，当前完全零接触）**：
+   - 将用户盲标冻结写入 `data/holdout_v2/set_a_human_labels.yaml` 后，**不改代码**直接运行 `scripts/eval_holdout_set.py` 检验本轮 6 大升级在未见过的 `A16 ~ A20` 上的真实泛化成绩。
+3. **封冻进物理封存 `Set B` (`B01 ~ B20`) 一次性终验**：
+   - 全部达标后再解锁 PA V3.0 AI Pass-1 / Pass-2（M4/M5）。
 
 ---
 
