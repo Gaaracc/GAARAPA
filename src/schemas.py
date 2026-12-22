@@ -516,19 +516,8 @@ class BPAStructureSnapshot(BaseModel):
                 }
                 for s in self.segments
             ]
-        if self.structural_overlays:
-            payload["structural_overlays"] = [
-                {
-                    "kind": ov.kind,
-                    "start_idx": ov.start_idx,
-                    "end_idx": ov.end_idx,
-                    "confirmed": ov.confirmed,
-                    "upper_end": round(ov.upper_end, 4),
-                    "lower_end": round(ov.lower_end, 4),
-                    "label_zh": ov.label_zh,
-                }
-                for ov in self.structural_overlays[:4]
-            ]
+        # NOTE: `structural_overlays` (unconfirmed triangles / candidate trendlines / nested TRs) are strictly
+        # render & audit layers and MUST NOT enter `to_compact_prompt_dict()` (prevents unverified patterns leaking to AI).
         if self.open_gap_edges:
             payload["open_gap_edges"] = [round(g, 4) for g in self.open_gap_edges[-4:]]
         if self.climax_bars:

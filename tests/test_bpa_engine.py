@@ -1058,3 +1058,31 @@ def test_expanding_triangle_rejects_4point_tight_bull_channel_plus_v_crash() -> 
     ovs = detect_independent_structural_overlays(df, atr, ema, sw, [], ch, cycle_uncertain=True)
     et = [o for o in ovs if o.kind == "EXPANDING_TRIANGLE"]
     assert not et, f"4-point Bull Channel + V-Crash must NEVER be classified as EXPANDING_TRIANGLE, got {et}"
+
+
+def test_structural_overlays_excluded_from_compact_prompt_dict() -> None:
+    """Unverified StructuralOverlays (triangles / candidate trendlines) MUST NEVER leak into AI prompt JSON."""
+    import numpy as np
+    from src.schemas import StructuralOverlay
+
+    xs = np.arange(80, dtype=float)
+    closes = 100.0 + 4.0 * np.sin(2.0 * np.pi * xs / 16.0)
+    opens = np.concatenate([[100.0], closes[:-1]])
+    df_1w, df_1d = _make_synthetic_ohlc(opens, np.maximum(opens, closes) + 1.0, np.minimum(opens, closes) - 1.0, closes)
+    snap = analyze_bpa_structure(df_1w, df_1d, "SYN_OV_ISOLATION", htf_timeframe="1W", ltf_timeframe="1D")
+    ov = StructuralOverlay(
+        kind="CONTRACTING_TRIANGLE",
+        start_idx=40,
+        end_idx=79,
+        upper_start=106.0,
+        upper_end=102.0,
+        lower_start=94.0,
+        lower_end=98.0,
+        confirmed=False,
+        label_zh="收敛三角(待突破)",
+    )
+    snap_with_ov = snap.model_copy(update={"structural_overlays": [ov]})
+    compact = snap_with_ov.to_compact_prompt_dict()
+    assert "structural_overlays" not in compact
+    assert "收敛三角" not in str(compact)
+
