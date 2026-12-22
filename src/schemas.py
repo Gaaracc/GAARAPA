@@ -336,7 +336,9 @@ class BPAStructureSnapshot(BaseModel):
     has_trendline_break: bool
     range_high: float
     range_low: float
-    range_position_pct: float = Field(description="0.0=range low, 1.0=range high")
+    range_position_pct: float = Field(
+        description="0.0=frozen range low, 1.0=frozen range high; unclipped (>1.0 or <0.0) during active TR breakout"
+    )
     active_channel: ChannelFit
     macro_swings: list[SwingPoint] = Field(default_factory=list)
     meso_swings: list[SwingPoint] = Field(default_factory=list)
@@ -379,6 +381,8 @@ class BPAStructureSnapshot(BaseModel):
     tr_start_idx: Optional[int] = None
     core_tr_high: Optional[float] = None
     core_tr_low: Optional[float] = None
+    tr_breakout_state: Literal["INSIDE", "TEST", "BO_ATTEMPT", "BREAKOUT_CONFIRMED"] = "INSIDE"
+    tr_breakout_direction: Literal["NONE", "UP", "DOWN"] = "NONE"
     prior_tr_high: Optional[float] = None
     prior_tr_low: Optional[float] = None
     prior_tr_start_idx: Optional[int] = None
@@ -417,6 +421,9 @@ class BPAStructureSnapshot(BaseModel):
             "range_high": round(self.range_high, 6),
             "range_position_pct": round(self.range_position_pct, 3),
         }
+        if self.tr_breakout_state != "INSIDE":
+            range_ctx["tr_breakout_state"] = self.tr_breakout_state
+            range_ctx["tr_breakout_direction"] = self.tr_breakout_direction
         if self.prior_tr_high is not None and self.prior_tr_low is not None:
             range_ctx["prior_tr_high"] = round(self.prior_tr_high, 6)
             range_ctx["prior_tr_low"] = round(self.prior_tr_low, 6)

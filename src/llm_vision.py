@@ -361,10 +361,20 @@ class OfflineHeuristicAnalyst(VisionPAAnalyst):
                     if anchor_pos > 0.50:
                         continue
                 elif cand_dir == "LONG":
-                    if anchor_pos > 0.35 or snapshot.range_position_pct > 0.65:
+                    is_tr_bo_up = (
+                        "BREAKOUT" in ptype
+                        and snapshot.tr_breakout_state in ("BO_ATTEMPT", "BREAKOUT_CONFIRMED")
+                        and snapshot.tr_breakout_direction == "UP"
+                    )
+                    if (not is_tr_bo_up) and (anchor_pos > 0.35 or snapshot.range_position_pct > 0.65):
                         continue
                 elif cand_dir == "SHORT":
-                    if anchor_pos < 0.65 or snapshot.range_position_pct < 0.35:
+                    is_tr_bo_dn = (
+                        "BREAKOUT" in ptype
+                        and snapshot.tr_breakout_state in ("BO_ATTEMPT", "BREAKOUT_CONFIRMED")
+                        and snapshot.tr_breakout_direction == "DOWN"
+                    )
+                    if (not is_tr_bo_dn) and (anchor_pos < 0.65 or snapshot.range_position_pct < 0.35):
                         continue
 
             chosen_dir = cand_dir

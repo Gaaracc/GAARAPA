@@ -1086,3 +1086,166 @@ def test_structural_overlays_excluded_from_compact_prompt_dict() -> None:
     assert "structural_overlays" not in compact
     assert "收敛三角" not in str(compact)
 
+
+def test_causal_frozen_tr_bounds_day1_day2_day3_breakout_and_failed_bo_snapback() -> None:
+    """Day-1/2/3 breakout bars MUST NOT inflate the frozen TR edge; range_pos stays unclipped (>1.0);
+    Day-4 failed breakout snap-back wick MUST NOT pollute the frozen TR edge either."""
+    import numpy as np
+
+    # Build 60-bar clean horizontal TR strictly inside [248.0, 264.8]
+    xs = np.arange(60, dtype=float)
+    c_tr = 256.4 + 6.8 * np.sin(2.0 * np.pi * xs / 12.0)
+    o_tr = np.concatenate([[256.4], c_tr[:-1]])
+    h_tr = np.minimum(264.8, np.maximum(o_tr, c_tr) + 1.5)
+    l_tr = np.maximum(248.0, np.minimum(o_tr, c_tr) - 1.5)
+
+    def _run_with_tail(tail: list[tuple[float, float, float, float]]):
+        o = np.concatenate([o_tr, [b[0] for b in tail]])
+        h = np.concatenate([h_tr, [b[1] for b in tail]])
+        l = np.concatenate([l_tr, [b[2] for b in tail]])
+        c = np.concatenate([c_tr, [b[3] for b in tail]])
+        df_1w, df_1d = _make_synthetic_ohlc(o, h, l, c)
+        return analyze_bpa_structure(df_1w, df_1d, "SYN_FROZEN_BO", htf_timeframe="1W", ltf_timeframe="1D")
+
+    # Day 1: single strong breakout bar closing at 275.0 (high 275.5)
+    s_d1 = _run_with_tail([(263.5, 275.5, 263.0, 275.0)])
+    assert s_d1.range_high <= 265.2, f"Day-1 breakout inflated range_high={s_d1.range_high}"
+    assert s_d1.range_position_pct > 1.4, f"Expected unclipped range_pos > 1.4, got {s_d1.range_position_pct}"
+    assert s_d1.tr_breakout_state == "BO_ATTEMPT"
+    assert s_d1.tr_breakout_direction == "UP"
+
+    # Day 2: 2 consecutive breakout closes (270.0, 275.0) -> BREAKOUT_CONFIRMED (BO + FT)
+    s_d2 = _run_with_tail([(263.5, 270.6, 263.0, 270.0), (270.0, 275.5, 269.5, 275.0)])
+    assert s_d2.range_high <= 265.2, f"Day-2 breakout inflated range_high={s_d2.range_high}"
+    assert s_d2.range_position_pct > 1.4
+    assert s_d2.tr_breakout_state == "BREAKOUT_CONFIRMED"
+    assert s_d2.tr_breakout_direction == "UP"
+
+    # Day 3: 3 consecutive breakout closes (270.0, 273.0, 276.0) -> even if SPIKE_BULL, range_high stays frozen!
+    s_d3 = _run_with_tail(
+        [(263.5, 270.6, 263.0, 270.0), (270.0, 273.8, 269.4, 273.0), (273.0, 276.5, 272.5, 276.0)]
+    )
+    assert s_d3.range_high <= 265.2, f"Day-3 SPIKE breakout inflated range_high={s_d3.range_high}"
+    assert s_d3.range_position_pct > 1.5
+    assert s_d3.tr_breakout_state == "BREAKOUT_CONFIRMED"
+    assert s_d3.tr_breakout_direction == "UP"
+
+    # Day 4: Failed breakout snap-back (long upper wick to 272, closes back inside at 260) -> edge still 264.8!
+    s_d4 = _run_with_tail(
+        [(263.5, 270.6, 263.0, 270.0), (270.0, 272.0, 259.5, 260.0)]
+    )
+    assert s_d4.range_high <= 265.2, f"Snap-back wick inflated range_high={s_d4.range_high}"
+    assert s_d4.tr_breakout_state == "TEST"
+    assert 0.55 <= s_d4.range_position_pct <= 0.85
+
+    # Day 5: Quiet bar fully inside [256, 261] -> INSIDE, edge still 264.8!
+    s_d5 = _run_with_tail(
+        [(263.5, 270.6, 263.0, 270.0), (270.0, 272.0, 259.5, 260.0), (260.0, 261.2, 256.5, 258.5)]
+    )
+    assert s_d5.range_high <= 265.2
+    assert s_d5.tr_breakout_state == "INSIDE"
+
+
+def test_causal_frozen_tr_expands_on_second_independent_visit_without_locking_early() -> None:
+    """After an early narrow 12-bar start [92..99], 2 independent visits to ~103.5 separated by a pullback MUST
+    expand the TR upper edge to ~103.5 (avoiding permanent narrow-box lockup), while still excluding a 1-time 114 spike."""
+    import numpy as np
+    from src.bpa_engine import compute_atr, compute_causal_frozen_tr_bounds
+
+    # Bars 0..11: narrow 92..99; Bars 12..17: 1st push to 103.5 with 1-bar 114 spike at bar 15;
+    # Bars 18..24: pullback to 94..98; Bars 25..31: 2nd visit to 103.5; Bars 32..39: inside 93..99.
+    anchors = [
+        (0, 95.0), (4, 98.5), (8, 92.5), (11, 98.5),
+        (14, 103.2), (16, 102.8), (20, 94.0), (24, 97.0),
+        (28, 103.3), (32, 95.0), (36, 98.0), (39, 96.0),
+    ]
+    xs = np.arange(40, dtype=float)
+    closes = np.interp(xs, [a[0] for a in anchors], [a[1] for a in anchors])
+    opens = np.concatenate([[95.0], closes[:-1]])
+    highs = np.maximum(opens, closes) + 0.8
+    lows = np.minimum(opens, closes) - 0.8
+    # Inject 1-time climax spike at bar 15 (never revisited)
+    opens[15], highs[15], lows[15], closes[15] = 109.0, 114.0, 108.0, 112.5
+    df = pd.DataFrame({"open": opens, "high": highs, "low": lows, "close": closes, "volume": 1000.0})
+    atr = compute_atr(df, 20)
+    _, lo, hi, _, st, _ = compute_causal_frozen_tr_bounds(df, atr, 0, len(df) - 1)
+    assert 102.0 <= hi <= 105.5, f"Expected 2nd-visit expansion to ~103.5 (not early-locked 99 or 114 spike), got hi={hi}"
+    assert lo <= 93.0
+    assert st == "INSIDE"
+
+
+def test_validator_exempts_confirmed_tr_breakout_while_blocking_test_and_inside() -> None:
+    """Validator must allow LONG breakout (BPA-ENT-002) when tr_breakout_state==BREAKOUT_CONFIRMED (pos>1.0),
+    but MUST still block LONG at TR top under TEST or INSIDE states; scanner 1D lock must also align."""
+    from pathlib import Path
+
+    from src.market_data import generate_poc1_golden_cases
+    from src.scanner import _extract_1d_anchors
+    from src.schemas import BenchmarkContext, PurePASetup
+    from src.validator import AlBrooksHardValidator, load_valid_rule_ids
+
+    validator = AlBrooksHardValidator(valid_rule_ids=load_valid_rule_ids(Path("rules/al_brooks_core.md")))
+    bench = BenchmarkContext(spy_cycle="TRADING_RANGE", qqq_cycle="TRADING_RANGE", vix_close=16.0, vix_20d_pct=40.0)
+    cases = {m.case_id: (m, htf, ltf) for m, htf, ltf in generate_poc1_golden_cases()}
+    _, htf, ltf = cases["case_06_tr_failed_breakdown_blshs"]
+    base_snap = analyze_bpa_structure(htf, ltf, "SYN_VAL_BO")
+
+    snap_bo = base_snap.model_copy(
+        update={
+            "ltf_market_cycle": "TRADING_RANGE",
+            "cycle_uncertain": False,
+            "is_barbwire": False,
+            "is_ttr_low_space": False,
+            "range_low": 248.0,
+            "range_high": 265.0,
+            "current_price": 275.0,
+            "range_position_pct": 1.588,
+            "tr_breakout_state": "BREAKOUT_CONFIRMED",
+            "tr_breakout_direction": "UP",
+            "active_flags": ["TR_2ND_LEG_TRAP"],
+        }
+    )
+    setup_long = PurePASetup(
+        has_valid_setup=True,
+        direction="LONG",
+        setup_name="TR Bull Breakout Follow-Through",
+        market_cycle_assessment="TRADING_RANGE",
+        always_in_assessment="ALWAYS_IN_LONG",
+        entry_type="STOP",
+        entry_price=275.2,
+        stop_loss=268.0,
+        take_profit_1=292.0,
+        matched_rule_ids=["BPA-MC-001", "BPA-ENT-002", "BPA-EXT-001", "BPA-EXT-002"],
+        invalidation_condition="Close back below frozen TR upper boundary 265.0",
+        rationale_zh="确认两连阳突破冻结区间上沿",
+        confidence=0.72,
+    )
+    res_bo = validator.validate(setup_long, snap_bo)
+    bo_rules = {iss.rule_id for iss in res_bo.issues}
+    assert "BPA-NEV-003" not in bo_rules, f"Confirmed UP breakout should not trigger BPA-NEV-003: {res_bo.issues}"
+    assert "BPA-NEV-007" not in bo_rules, f"Confirmed UP breakout with BPA-ENT-002 should not trigger TR_2ND_LEG_TRAP: {res_bo.issues}"
+
+    # Scanner 1D anchor directional lock must NOT forbid LONG on a confirmed UP TR breakout!
+    anc_bo = _extract_1d_anchors("SYN_VAL_BO", ltf, snap_bo, ["TR_BREAKOUT"], bench, None)
+    assert "LONG" in anc_bo.allowed_directions
+    assert "LONG" not in anc_bo.forbidden_directions
+
+    # Under TEST state at TR top (pos=0.95), BOTH BPA-NEV-003 and TR_2ND_LEG_TRAP must still intercept!
+    snap_test = snap_bo.model_copy(
+        update={
+            "current_price": 264.15,
+            "range_position_pct": 0.95,
+            "tr_breakout_state": "TEST",
+            "tr_breakout_direction": "UP",
+        }
+    )
+    setup_test = setup_long.model_copy(update={"entry_price": 264.5, "stop_loss": 259.0, "take_profit_1": 278.0})
+    res_test = validator.validate(setup_test, snap_test)
+    test_rules = {iss.rule_id for iss in res_test.issues}
+    assert "BPA-NEV-003" in test_rules
+    assert "BPA-NEV-007" in test_rules
+    anc_test = _extract_1d_anchors("SYN_VAL_BO", ltf, snap_test, ["TR_EDGE"], bench, None)
+    assert "LONG" in anc_test.forbidden_directions
+
+
+

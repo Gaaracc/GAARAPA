@@ -72,8 +72,9 @@ class EngineThresholds:
     terminal_tr_min_bars: int = 16
     terminal_tr_max_drift_atr: float = 1.35
     terminal_tr_max_width_atr: float = 4.8
-    # Core TR density/multi-touch & independent nested overlay thresholds
+    # Core TR density/multi-touch, causal frozen breakout buffer & independent nested overlay thresholds
     tr_outlier_spike_atr: float = 0.95
+    tr_breakout_buffer_atr: float = 0.15
     tr_flat_max_width_atr: float = 4.6
     tr_flat_max_slope: float = 0.025
     nested_tr_max_width_atr: float = 5.8
@@ -2211,6 +2212,93 @@ def extract_open_gap_anchors(
     return chosen
 
 
+def _core_bounds_from_arrays(
+    highs: np.ndarray,
+    lows: np.ndarray,
+    closes: np.ndarray,
+    atr_med: float,
+    thresholds: EngineThresholds = DEFAULT_THRESHOLDS,
+) -> tuple[float, float, list[int]]:
+    """Fast pure-NumPy multi-touch Core TR bounds on an included bar subset (returns lo, hi, local_outlier_indices)."""
+    m = len(highs)
+    if m == 0:
+        return 0.0, 0.0, []
+    raw_hi = float(np.max(highs))
+    raw_lo = float(np.min(lows))
+    if m < 8:
+        return raw_lo, raw_hi, []
+
+    def _independent_extremes(vals: np.ndarray, descending: bool, min_sep: int = 3) -> list[tuple[float, int]]:
+        order = np.argsort(-vals if descending else vals)
+        clusters: list[tuple[float, int]] = []
+        for idx_local in order:
+            idx_i = int(idx_local)
+            if all(abs(idx_i - ex_i) >= min_sep for _, ex_i in clusters):
+                clusters.append((float(vals[idx_i]), idx_i))
+                if len(clusters) >= 3:
+                    break
+        return clusters
+
+    hi_clusters = _independent_extremes(highs, descending=True, min_sep=3)
+    lo_clusters = _independent_extremes(lows, descending=False, min_sep=3)
+
+    core_hi = raw_hi
+    core_lo = raw_lo
+    bo_local: list[int] = []
+
+    if len(hi_clusters) >= 2:
+        h1, _ = hi_clusters[0]
+        h2, _ = hi_clusters[1]
+        if (h1 - h2) > thresholds.tr_outlier_spike_atr * atr_med:
+            out_hi = np.flatnonzero(highs > h2 + 0.35 * atr_med)
+            out_hi_closes = int(np.sum(closes > h2 + 0.35 * atr_med))
+            is_tiny_wick_poke = 1 <= len(out_hi) <= 2 and out_hi_closes <= 1
+            has_h2_multi_touch = len(hi_clusters) >= 3 and (h2 - hi_clusters[2][0]) <= 0.85 * atr_med
+            is_single_failed_bo = (
+                len(out_hi) >= 1
+                and int(out_hi[-1] - out_hi[0]) + 1 <= 4
+                and len(out_hi) <= 4
+                and out_hi_closes <= 3
+                and int(out_hi[-1]) < m - 2
+                and has_h2_multi_touch
+            )
+            if is_tiny_wick_poke or is_single_failed_bo:
+                in_core_mask = np.ones(m, dtype=bool)
+                in_core_mask[out_hi] = False
+                core_hi = float(np.max(highs[in_core_mask])) if np.any(in_core_mask) else h2
+                bo_local.extend(int(i) for i in out_hi)
+
+    if len(lo_clusters) >= 2:
+        l1, _ = lo_clusters[0]
+        l2, _ = lo_clusters[1]
+        if (l2 - l1) > thresholds.tr_outlier_spike_atr * atr_med:
+            out_lo = np.flatnonzero(lows < l2 - 0.35 * atr_med)
+            out_lo_closes = int(np.sum(closes < l2 - 0.35 * atr_med))
+            is_tiny_wick_poke = 1 <= len(out_lo) <= 2 and out_lo_closes <= 1
+            has_l2_multi_touch = len(lo_clusters) >= 3 and (lo_clusters[2][0] - l2) <= 0.85 * atr_med
+            is_single_failed_bo = (
+                len(out_lo) >= 1
+                and int(out_lo[-1] - out_lo[0]) + 1 <= 4
+                and len(out_lo) <= 4
+                and out_lo_closes <= 3
+                and int(out_lo[-1]) < m - 2
+                and has_l2_multi_touch
+            )
+            if is_tiny_wick_poke or is_single_failed_bo:
+                in_core_mask = np.ones(m, dtype=bool)
+                in_core_mask[out_lo] = False
+                core_lo = float(np.min(lows[in_core_mask])) if np.any(in_core_mask) else l2
+                bo_local.extend(int(i) for i in out_lo)
+
+    mids = 0.5 * (highs + lows)
+    pad = 0.25 * atr_med
+    core_contain = float(np.mean((mids >= core_lo - pad) & (mids <= core_hi + pad)))
+    if (core_hi - core_lo) < 1.2 * atr_med or core_contain < 0.72:
+        return raw_lo, raw_hi, []
+
+    return core_lo, core_hi, sorted(set(bo_local))
+
+
 def compute_core_tr_bounds(
     df: pd.DataFrame,
     atr: pd.Series,
@@ -2223,9 +2311,9 @@ def compute_core_tr_bounds(
     First principles:
     1) Trim leading one-sided launch/breakout bars that sit far outside the subsequent horizontal congestion core
        and are never revisited (e.g., big bull launch bar into a flat pause).
-    2) Determine upper/lower bounds from >= 2 independent tests (separated by >= 3 bars). If a single/double
-       isolated breakout spike pokes > `tr_outlier_spike_atr * ATR` beyond the 2nd independent test and snaps back,
-       anchor the Core TR box on the multi-touch level and record the isolated spike bar(s) as `breakout_bar_indices`.
+    2) Determine upper/lower bounds from >= 2 independent tests (separated by >= 3 bars). If a single isolated
+       failed breakout excursion pokes > `tr_outlier_spike_atr * ATR` beyond a proven multi-touch edge and snaps back,
+       anchor the Core TR box on the multi-touch level and record the spike bar(s) as `breakout_bar_indices`.
     """
     n = len(df)
     s0 = max(0, min(start_idx, n - 1))
@@ -2270,82 +2358,229 @@ def compute_core_tr_bounds(
     highs = highs_all[trim_k:]
     lows = lows_all[trim_k:]
     closes = sub["close"].to_numpy(dtype=float)[trim_k:]
-    raw_hi = float(np.max(highs))
-    raw_lo = float(np.min(lows))
+    core_lo, core_hi, bo_local = _core_bounds_from_arrays(highs, lows, closes, atr_med, thresholds=thresholds)
+    return core_start, core_lo, core_hi, [int(core_start + i) for i in bo_local]
 
-    # Step 2: Multi-touch core bounds (>= 2 independent clusters separated by >= 3 bars)
-    def _independent_extremes(vals: np.ndarray, descending: bool, min_sep: int = 3) -> list[tuple[float, int]]:
-        order = np.argsort(-vals if descending else vals)
-        clusters: list[tuple[float, int]] = []
-        for idx_local in order:
-            idx_i = int(idx_local)
-            if all(abs(idx_i - ex_i) >= min_sep for _, ex_i in clusters):
-                clusters.append((float(vals[idx_i]), idx_i))
-                if len(clusters) >= 3:
-                    break
-        return clusters
 
-    hi_clusters = _independent_extremes(highs, descending=True, min_sep=3)
-    lo_clusters = _independent_extremes(lows, descending=False, min_sep=3)
+def compute_causal_frozen_tr_bounds(
+    df: pd.DataFrame,
+    atr: pd.Series,
+    start_idx: int,
+    end_idx: int,
+    thresholds: EngineThresholds = DEFAULT_THRESHOLDS,
+) -> tuple[
+    int,
+    float,
+    float,
+    list[int],
+    Literal["INSIDE", "TEST", "BO_ATTEMPT", "BREAKOUT_CONFIRMED"],
+    Literal["NONE", "UP", "DOWN"],
+]:
+    """Strictly causal TR boundary tracker: freeze bounds BEFORE evaluating each bar t, never let an active breakout
+    bar expand its own TR edge, and only expand the TR boundary after >= 2 independent visits separated by a pullback.
 
-    core_hi = raw_hi
-    core_lo = raw_lo
-    bo_bars: list[int] = []
+    State semantics on final bar B0:
+    - INSIDE: inside frozen [lo, hi]
+    - TEST: wick pokes beyond edge OR close exceeds edge by <= `tr_breakout_buffer_atr * ATR` (still TR rules!)
+    - BO_ATTEMPT: 1st close beyond `edge ± tr_breakout_buffer_atr * ATR` (frozen edge intact; range_pos unclipped)
+    - BREAKOUT_CONFIRMED: >= 2 consecutive closes beyond `edge ± tr_breakout_buffer_atr * ATR` (BO + FT)
+    """
+    n = len(df)
+    s0 = max(0, min(start_idx, n - 1))
+    e0 = max(s0, min(end_idx, n - 1))
+    sub = df.iloc[s0 : e0 + 1]
+    m_all = len(sub)
+    if m_all == 0:
+        return s0, 0.0, 0.0, [], "INSIDE", "NONE"
 
-    if len(hi_clusters) >= 2:
-        h1, _ = hi_clusters[0]
-        h2, _ = hi_clusters[1]
-        if (h1 - h2) > thresholds.tr_outlier_spike_atr * atr_med:
-            out_hi = np.flatnonzero(highs > h2 + 0.35 * atr_med)
-            out_hi_closes = int(np.sum(closes > h2 + 0.35 * atr_med))
-            is_tiny_wick_poke = 1 <= len(out_hi) <= 2 and out_hi_closes <= 1
-            # Single contiguous failed-breakout excursion (e.g., 1..4 bar earnings/climax pop that snapped right back inside
-            # and was NEVER revisited) above a proven multi-touch horizontal ceiling (h2 backed by >= 1 other touch h3)
-            has_h2_multi_touch = len(hi_clusters) >= 3 and (h2 - hi_clusters[2][0]) <= 0.85 * atr_med
-            is_single_failed_bo = (
-                len(out_hi) >= 1
-                and int(out_hi[-1] - out_hi[0]) + 1 <= 4
-                and len(out_hi) <= 4
-                and out_hi_closes <= 3
-                and int(out_hi[-1]) < len(highs) - 2
-                and has_h2_multi_touch
-            )
-            if is_tiny_wick_poke or is_single_failed_bo:
-                in_core_mask = np.ones(len(highs), dtype=bool)
-                in_core_mask[out_hi] = False
-                core_hi = float(np.max(highs[in_core_mask])) if np.any(in_core_mask) else h2
-                bo_bars.extend(int(core_start + i) for i in out_hi)
+    highs_all = sub["high"].to_numpy(dtype=float)
+    lows_all = sub["low"].to_numpy(dtype=float)
+    closes_all = sub["close"].to_numpy(dtype=float)
+    atrs_all = atr.iloc[s0 : e0 + 1].to_numpy(dtype=float)
+    fin_a = atrs_all[np.isfinite(atrs_all) & (atrs_all > 0.0)]
+    atr_med = float(np.median(fin_a)) if len(fin_a) > 0 else max(float(np.median(highs_all - lows_all)), 1e-9)
 
-    if len(lo_clusters) >= 2:
-        l1, _ = lo_clusters[0]
-        l2, _ = lo_clusters[1]
-        if (l2 - l1) > thresholds.tr_outlier_spike_atr * atr_med:
-            out_lo = np.flatnonzero(lows < l2 - 0.35 * atr_med)
-            out_lo_closes = int(np.sum(closes < l2 - 0.35 * atr_med))
-            is_tiny_wick_poke = 1 <= len(out_lo) <= 2 and out_lo_closes <= 1
-            has_l2_multi_touch = len(lo_clusters) >= 3 and (lo_clusters[2][0] - l2) <= 0.85 * atr_med
-            is_single_failed_bo = (
-                len(out_lo) >= 1
-                and int(out_lo[-1] - out_lo[0]) + 1 <= 4
-                and len(out_lo) <= 4
-                and out_lo_closes <= 3
-                and int(out_lo[-1]) < len(lows) - 2
-                and has_l2_multi_touch
-            )
-            if is_tiny_wick_poke or is_single_failed_bo:
-                in_core_mask = np.ones(len(lows), dtype=bool)
-                in_core_mask[out_lo] = False
-                core_lo = float(np.min(lows[in_core_mask])) if np.any(in_core_mask) else l2
-                bo_bars.extend(int(core_start + i) for i in out_lo)
+    if m_all < 14:
+        cs, clo, chi, bo_b = compute_core_tr_bounds(df, atr, s0, e0, thresholds=thresholds)
+        return cs, clo, chi, bo_b, "INSIDE", "NONE"
 
-    # Safety check: core must retain meaningful height & contain >= 72% of bar midpoints
-    mids = 0.5 * (highs + lows)
-    pad = 0.25 * atr_med
-    core_contain = float(np.mean((mids >= core_lo - pad) & (mids <= core_hi + pad)))
-    if (core_hi - core_lo) < 1.2 * atr_med or core_contain < 0.72:
-        return core_start, raw_lo, raw_hi, []
+    # Step 1: Trim leading one-sided launch bars (causal over the early window)
+    anchor_off = max(3, int(m_all * 0.25))
+    body_lo = float(np.percentile(lows_all[anchor_off:], 15))
+    body_hi = float(np.percentile(highs_all[anchor_off:], 85))
+    max_trim = min(6, max(0, m_all - 13))
+    trim_k = 0
+    for k in range(max_trim):
+        rem_lo_core = float(np.percentile(lows_all[k + 1 :], 5))
+        rem_hi_core = float(np.percentile(highs_all[k + 1 :], 95))
+        is_low_launch = (
+            lows_all[k] < body_lo - thresholds.tr_outlier_spike_atr * atr_med
+            and rem_lo_core >= lows_all[k] + 0.65 * atr_med
+        )
+        is_high_launch = (
+            highs_all[k] > body_hi + thresholds.tr_outlier_spike_atr * atr_med
+            and rem_hi_core <= highs_all[k] - 0.65 * atr_med
+        )
+        if is_low_launch or is_high_launch:
+            trim_k = k + 1
+        else:
+            break
 
-    return core_start, core_lo, core_hi, sorted(set(bo_bars))
+    core_start = s0 + trim_k
+    highs = highs_all[trim_k:]
+    lows = lows_all[trim_k:]
+    closes = closes_all[trim_k:]
+    atrs = atrs_all[trim_k:]
+    m = len(highs)
+    init_len = min(12, m - 1)
+    # Never freeze the initial TR box mid-swing on a monotonic first leg: extend until both the initial high
+    # and initial low have stopped making new extremes for >= 2 bars (capped at min(20, m - 3)).
+    while init_len < min(20, m - 3):
+        hi_idx = int(np.argmax(highs[:init_len]))
+        lo_idx = int(np.argmin(lows[:init_len]))
+        if hi_idx >= init_len - 2 or lo_idx >= init_len - 2:
+            init_len += 1
+        else:
+            break
+
+    excluded = np.zeros(m, dtype=bool)
+    lo, hi, init_bo = _core_bounds_from_arrays(
+        highs[:init_len], lows[:init_len], closes[:init_len], atr_med, thresholds=thresholds
+    )
+    for b_i in init_bo:
+        excluded[b_i] = True
+
+    frozen_bounds: Optional[tuple[float, float]] = None
+    frozen_dir: Literal["NONE", "UP", "DOWN"] = "NONE"
+    consec_out = 0
+    dirty = False
+
+    # Completed historical excursion clusters: list of (start_local, end_local, bar_indices)
+    up_clusters: list[tuple[int, int, list[int]]] = []
+    dn_clusters: list[tuple[int, int, list[int]]] = []
+    active_cluster: list[int] = []
+
+    def _recompute_bounds(up_to: int) -> tuple[float, float]:
+        keep_mask = ~excluded[:up_to]
+        if int(np.sum(keep_mask)) < 6:
+            return lo, hi
+        n_lo, n_hi, _ = _core_bounds_from_arrays(
+            highs[:up_to][keep_mask],
+            lows[:up_to][keep_mask],
+            closes[:up_to][keep_mask],
+            atr_med,
+            thresholds=thresholds,
+        )
+        return n_lo, n_hi
+
+    for t in range(init_len, m):
+        atr_prev = float(atrs[t - 1]) if (np.isfinite(atrs[t - 1]) and atrs[t - 1] > 0.0) else atr_med
+        buf = thresholds.tr_breakout_buffer_atr * atr_prev
+
+        if frozen_bounds is None:
+            if dirty:
+                lo, hi = _recompute_bounds(t)
+                dirty = False
+        else:
+            lo, hi = frozen_bounds
+
+        c_t = float(closes[t])
+        h_t = float(highs[t])
+        l_t = float(lows[t])
+        out_up = c_t > hi + buf
+        out_dn = c_t < lo - buf
+
+        # Boundary acceptance rule: if a 2nd independent visit breaks out on the same side after >= 3 bars
+        # back inside, un-exclude prior accepted cluster(s) and recompute Core TR bounds BEFORE testing bar t.
+        # (Prevents early 12-bar narrow boxes from locking forever, while _core_bounds_from_arrays still strips
+        # any single un-retested extreme spike like an earnings climax!)
+        if out_up and frozen_dir != "UP" and up_clusters and (t - up_clusters[-1][1]) >= 3:
+            for _, _, c_bars in up_clusters:
+                for bi in c_bars:
+                    excluded[bi] = False
+            up_clusters.clear()
+            lo, hi = _recompute_bounds(t)
+            out_up = c_t > hi + buf
+            out_dn = c_t < lo - buf
+        elif out_dn and frozen_dir != "DOWN" and dn_clusters and (t - dn_clusters[-1][1]) >= 3:
+            for _, _, c_bars in dn_clusters:
+                for bi in c_bars:
+                    excluded[bi] = False
+            dn_clusters.clear()
+            lo, hi = _recompute_bounds(t)
+            out_up = c_t > hi + buf
+            out_dn = c_t < lo - buf
+
+        wick_up = h_t > hi + buf
+        wick_dn = l_t < lo - buf
+
+        if out_up:
+            excluded[t] = True
+            if frozen_dir == "UP":
+                consec_out += 1
+                active_cluster.append(t)
+            else:
+                if frozen_dir == "DOWN" and active_cluster:
+                    dn_clusters.append((active_cluster[0], active_cluster[-1], list(active_cluster)))
+                frozen_dir = "UP"
+                frozen_bounds = (lo, hi)
+                consec_out = 1
+                active_cluster = [t]
+        elif out_dn:
+            excluded[t] = True
+            if frozen_dir == "DOWN":
+                consec_out += 1
+                active_cluster.append(t)
+            else:
+                if frozen_dir == "UP" and active_cluster:
+                    up_clusters.append((active_cluster[0], active_cluster[-1], list(active_cluster)))
+                frozen_dir = "DOWN"
+                frozen_bounds = (lo, hi)
+                consec_out = 1
+                active_cluster = [t]
+        else:
+            # Close returned inside [lo - buf, hi + buf]
+            if frozen_bounds is not None:
+                # Snap-back bar's upper/lower overshoot wick MUST NOT pollute the frozen boundary
+                if (frozen_dir == "UP" and wick_up) or (frozen_dir == "DOWN" and wick_dn):
+                    excluded[t] = True
+                else:
+                    dirty = True
+                if frozen_dir == "UP" and active_cluster:
+                    up_clusters.append((active_cluster[0], active_cluster[-1], list(active_cluster)))
+                elif frozen_dir == "DOWN" and active_cluster:
+                    dn_clusters.append((active_cluster[0], active_cluster[-1], list(active_cluster)))
+                active_cluster = []
+                frozen_bounds = None
+                frozen_dir = "NONE"
+                consec_out = 0
+            else:
+                dirty = True
+
+    # Classify final bar B0 against the causally frozen (lo, hi)
+    atr_b0 = float(atrs[-2]) if (m >= 2 and np.isfinite(atrs[-2]) and atrs[-2] > 0.0) else atr_med
+    buf_b0 = thresholds.tr_breakout_buffer_atr * atr_b0
+    c_last = float(closes[-1])
+    h_last = float(highs[-1])
+    l_last = float(lows[-1])
+
+    bo_state: Literal["INSIDE", "TEST", "BO_ATTEMPT", "BREAKOUT_CONFIRMED"] = "INSIDE"
+    bo_dir: Literal["NONE", "UP", "DOWN"] = "NONE"
+    if frozen_bounds is not None and frozen_dir == "UP" and c_last > hi + buf_b0:
+        bo_dir = "UP"
+        bo_state = "BREAKOUT_CONFIRMED" if consec_out >= 2 else "BO_ATTEMPT"
+    elif frozen_bounds is not None and frozen_dir == "DOWN" and c_last < lo - buf_b0:
+        bo_dir = "DOWN"
+        bo_state = "BREAKOUT_CONFIRMED" if consec_out >= 2 else "BO_ATTEMPT"
+    elif h_last > hi:
+        bo_dir = "UP"
+        bo_state = "TEST"
+    elif l_last < lo:
+        bo_dir = "DOWN"
+        bo_state = "TEST"
+
+    bo_bars = [int(core_start + i) for i in np.flatnonzero(excluded)]
+    return core_start, float(lo), float(hi), bo_bars, bo_state, bo_dir
 
 
 def detect_independent_structural_overlays(
@@ -3907,27 +4142,24 @@ def analyze_bpa_structure(
         ch_seg = fit_channel_window(ltf, atr_ltf, ema_ltf, window_bars=seg_len, thresholds=thresholds)
         if ch_short.classification in ("SPIKE_BULL", "SPIKE_BEAR"):
             active_ch = ch_short
-            # Keep pre-breakout TR range if latest or preceding segment was a TR
+            # Keep pre-breakout frozen TR range if latest or preceding segment was a TR
             tr_seg_ref = (
                 last_seg
                 if last_seg.cycle == "TRADING_RANGE"
                 else (segments[-2] if len(segments) >= 2 and segments[-2].cycle == "TRADING_RANGE" else None)
             )
             if tr_seg_ref is not None:
-                # Exclude the final 4 spike breakout bars when computing the pre-breakout TR envelope
-                tr_end_excl = (
-                    max(tr_seg_ref.start_idx + 5, min(tr_seg_ref.end_idx, len(ltf) - 5))
-                    if tr_seg_ref is last_seg
-                    else tr_seg_ref.end_idx
+                c_s, c_lo, c_hi, bo_bars_sp, _, _ = compute_causal_frozen_tr_bounds(
+                    ltf, atr_ltf, tr_seg_ref.start_idx, len(ltf) - 1, thresholds=thresholds
                 )
-                if tr_end_excl > tr_seg_ref.start_idx:
-                    c_s, c_lo, c_hi, _ = compute_core_tr_bounds(
-                        ltf, atr_ltf, tr_seg_ref.start_idx, tr_end_excl, thresholds=thresholds
-                    )
-                    prior_tr_start_idx = c_s
-                    prior_tr_end_idx = tr_end_excl
-                    prior_tr_high = c_hi
-                    prior_tr_low = c_lo
+                bo_set = set(bo_bars_sp)
+                tr_end_excl = len(ltf) - 1
+                while tr_end_excl > c_s and tr_end_excl in bo_set:
+                    tr_end_excl -= 1
+                prior_tr_start_idx = c_s
+                prior_tr_end_idx = max(c_s + 1, min(tr_end_excl, len(ltf) - 2))
+                prior_tr_high = c_hi
+                prior_tr_low = c_lo
         else:
             active_ch = ch_seg
             # -3 / 0 / +3 start-shift consensus:
@@ -3965,8 +4197,20 @@ def analyze_bpa_structure(
         )
     ):
         prev_tr = segments[-2]
-        if prev_tr.end_idx > prev_tr.start_idx:
-            c_s, c_lo, c_hi, _ = compute_core_tr_bounds(
+        if active_ch.classification in ("SPIKE_BULL", "SPIKE_BEAR"):
+            c_s, c_lo, c_hi, bo_bars_sp, _, _ = compute_causal_frozen_tr_bounds(
+                ltf, atr_ltf, prev_tr.start_idx, len(ltf) - 1, thresholds=thresholds
+            )
+            bo_set = set(bo_bars_sp)
+            tr_end_excl = len(ltf) - 1
+            while tr_end_excl > c_s and tr_end_excl in bo_set:
+                tr_end_excl -= 1
+            prior_tr_start_idx = c_s
+            prior_tr_end_idx = max(c_s + 1, min(tr_end_excl, len(ltf) - 2))
+            prior_tr_high = c_hi
+            prior_tr_low = c_lo
+        elif prev_tr.end_idx > prev_tr.start_idx:
+            c_s, c_lo, c_hi, _, _, _ = compute_causal_frozen_tr_bounds(
                 ltf, atr_ltf, prev_tr.start_idx, prev_tr.end_idx, thresholds=thresholds
             )
             prior_tr_start_idx = c_s
@@ -3999,20 +4243,29 @@ def analyze_bpa_structure(
     elif active_ch.classification == "TRADING_RANGE":
         tr_start_idx = max(0, len(ltf) - min(65, len(ltf)))
 
-    # P2 Risk-control guard for BPA-NEV-003 (range_pos):
-    # ONLY adopt tr_start_idx Core TR bounds when unified cycle is certain TR AND both sides have >= 2 distinct visits AND >= 15 bars!
-    use_causal_tr_range = (
+    # Causal frozen Core TR boundary & 4-state breakout tracker (INSIDE / TEST / BO_ATTEMPT / BREAKOUT_CONFIRMED):
+    # - Active TR: freeze bounds causally before evaluating each bar t so Day-1/Day-2 active breakouts NEVER inflate range_high/low.
+    # - Fresh post-TR SPIKE (<= 12 bars past prior_tr_end_idx): stay anchored on frozen prior_tr bounds instead of 80-bar raw max.
+    # - Once price stays outside into a new trend segment (> 12 bars or non-SPIKE channel), the new segment naturally releases the freeze.
+    can_use_causal_tr_range = (
         not cycle_uncertain
         and active_ch.classification == "TRADING_RANGE"
-        and active_ch.upper_touches >= 2
-        and active_ch.lower_touches >= 2
         and tr_start_idx is not None
         and (len(ltf) - tr_start_idx) >= 15
+        and (
+            (active_ch.upper_touches >= 2 and active_ch.lower_touches >= 2)
+            or (bool(segments) and segments[-1].cycle == "TRADING_RANGE")
+        )
     )
     core_tr_high: Optional[float] = None
     core_tr_low: Optional[float] = None
-    if use_causal_tr_range and tr_start_idx is not None:
-        core_s, core_lo, core_hi, _ = compute_core_tr_bounds(
+    tr_breakout_state: Literal["INSIDE", "TEST", "BO_ATTEMPT", "BREAKOUT_CONFIRMED"] = "INSIDE"
+    tr_breakout_direction: Literal["NONE", "UP", "DOWN"] = "NONE"
+    is_frozen_tr_bounds = False
+    current_price = float(ltf["close"].iloc[-1])
+
+    if can_use_causal_tr_range and tr_start_idx is not None:
+        core_s, core_lo, core_hi, _, bo_st, bo_dr = compute_causal_frozen_tr_bounds(
             ltf, atr_ltf, tr_start_idx, len(ltf) - 1, thresholds=thresholds
         )
         tr_start_idx = core_s
@@ -4020,12 +4273,60 @@ def analyze_bpa_structure(
         core_tr_low = core_lo
         range_high = core_hi
         range_low = core_lo
+        tr_breakout_state = bo_st
+        tr_breakout_direction = bo_dr
+        is_frozen_tr_bounds = True
+    elif (
+        active_ch.classification in ("SPIKE_BULL", "SPIKE_BEAR")
+        and prior_tr_high is not None
+        and prior_tr_low is not None
+        and prior_tr_high > prior_tr_low
+        and prior_tr_end_idx is not None
+        and (len(ltf) - 1 - prior_tr_end_idx) <= 12
+    ):
+        range_high = prior_tr_high
+        range_low = prior_tr_low
+        core_tr_high = prior_tr_high
+        core_tr_low = prior_tr_low
+        is_frozen_tr_bounds = True
+        atr_prev_b0 = float(atr_ltf.iloc[-2]) if (len(atr_ltf) >= 2 and np.isfinite(atr_ltf.iloc[-2]) and atr_ltf.iloc[-2] > 0.0) else atr_val
+        buf_sp = thresholds.tr_breakout_buffer_atr * atr_prev_b0
+        c_arr_sp = ltf["close"].to_numpy(dtype=float)
+        h_last_sp = float(ltf["high"].iloc[-1])
+        l_last_sp = float(ltf["low"].iloc[-1])
+        if current_price > range_high + buf_sp:
+            tr_breakout_direction = "UP"
+            consec_up = 0
+            for idx_k in range(len(c_arr_sp) - 1, max(prior_tr_end_idx - 1, -1), -1):
+                a_k = float(atr_ltf.iloc[idx_k - 1]) if (idx_k >= 1 and np.isfinite(atr_ltf.iloc[idx_k - 1]) and atr_ltf.iloc[idx_k - 1] > 0.0) else atr_val
+                if c_arr_sp[idx_k] > range_high + thresholds.tr_breakout_buffer_atr * a_k:
+                    consec_up += 1
+                else:
+                    break
+            tr_breakout_state = "BREAKOUT_CONFIRMED" if consec_up >= 2 else "BO_ATTEMPT"
+        elif current_price < range_low - buf_sp:
+            tr_breakout_direction = "DOWN"
+            consec_dn = 0
+            for idx_k in range(len(c_arr_sp) - 1, max(prior_tr_end_idx - 1, -1), -1):
+                a_k = float(atr_ltf.iloc[idx_k - 1]) if (idx_k >= 1 and np.isfinite(atr_ltf.iloc[idx_k - 1]) and atr_ltf.iloc[idx_k - 1] > 0.0) else atr_val
+                if c_arr_sp[idx_k] < range_low - thresholds.tr_breakout_buffer_atr * a_k:
+                    consec_dn += 1
+                else:
+                    break
+            tr_breakout_state = "BREAKOUT_CONFIRMED" if consec_dn >= 2 else "BO_ATTEMPT"
+        elif h_last_sp > range_high:
+            tr_breakout_direction = "UP"
+            tr_breakout_state = "TEST"
+        elif l_last_sp < range_low:
+            tr_breakout_direction = "DOWN"
+            tr_breakout_state = "TEST"
     else:
         range_slice = ltf.iloc[-min(80, len(ltf)) :]
         range_high = float(range_slice["high"].max())
         range_low = float(range_slice["low"].min())
-    current_price = float(ltf["close"].iloc[-1])
-    range_pos = float(np.clip((current_price - range_low) / max(range_high - range_low, 1e-9), 0.0, 1.0))
+
+    raw_range_pos = float((current_price - range_low) / max(range_high - range_low, 1e-9))
+    range_pos = raw_range_pos if is_frozen_tr_bounds else float(np.clip(raw_range_pos, 0.0, 1.0))
 
     always_in = _infer_always_in(active_ch, ltf, ema_ltf)
     is_barbwire = detect_barbwire(ltf, atr_ltf, ema_ltf)
@@ -4417,6 +4718,8 @@ def analyze_bpa_structure(
         tr_start_idx=tr_start_idx,
         core_tr_high=core_tr_high,
         core_tr_low=core_tr_low,
+        tr_breakout_state=tr_breakout_state,
+        tr_breakout_direction=tr_breakout_direction,
         prior_tr_high=prior_tr_high,
         prior_tr_low=prior_tr_low,
         prior_tr_start_idx=prior_tr_start_idx,

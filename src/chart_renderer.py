@@ -1057,9 +1057,21 @@ def _plot_context_panel(
     # Also draw visible PRIOR Trading Range segment boxes using Core TR bounds (trims launch bars & tolerates isolated spikes)
     atr_snap_full = compute_atr(df_snap, 20)
     pre_tr_overlays = [ov for ov in snapshot.structural_overlays if ov.kind == "TRADING_RANGE" and ov.end_idx < snap_last_idx - 2]
+    is_fresh_spike_post_tr = (
+        snapshot.ltf_market_cycle in ("SPIKE_BULL", "SPIKE_BEAR")
+        and not snapshot.cycle_uncertain
+        and snapshot.tr_breakout_state in ("BO_ATTEMPT", "BREAKOUT_CONFIRMED")
+        and snapshot.prior_tr_high is not None
+        and snapshot.prior_tr_low is not None
+        and snapshot.prior_tr_start_idx is not None
+    )
+
     if snapshot.segments and len(snapshot.segments) >= 2:
-        for prior_seg in snapshot.segments[:-1]:
+        for idx_p, prior_seg in enumerate(snapshot.segments[:-1]):
             if prior_seg.cycle != "TRADING_RANGE":
+                continue
+            # Avoid duplicate box when fresh post-TR SPIKE renders the unified frozen TR envelope below
+            if is_fresh_spike_post_tr and idx_p == len(snapshot.segments) - 2:
                 continue
             # Skip fragmented sub-TR already enveloped by a consolidated pre-gap TR overlay
             if any(ov.start_idx <= prior_seg.start_idx and ov.end_idx >= prior_seg.end_idx for ov in pre_tr_overlays):
@@ -1120,19 +1132,25 @@ def _plot_context_panel(
 
     main_tr_drawn = False
     merged_active_tr_ov: Optional[StructuralOverlay] = None
-    if snapshot.ltf_market_cycle == "TRADING_RANGE" and not snapshot.cycle_uncertain:
+    if (snapshot.ltf_market_cycle == "TRADING_RANGE" and not snapshot.cycle_uncertain) or is_fresh_spike_post_tr:
         main_tr_drawn = True
-        eff_tr_start_idx = snapshot.tr_start_idx
-        for ov in snapshot.structural_overlays:
-            if ov.kind == "TRADING_RANGE" and ov.end_idx >= snap_last_idx - 2:
-                if eff_tr_start_idx is None or ov.start_idx < eff_tr_start_idx:
-                    eff_tr_start_idx = ov.start_idx
-                merged_active_tr_ov = ov
-                break
+        eff_tr_start_idx = snapshot.prior_tr_start_idx if is_fresh_spike_post_tr else snapshot.tr_start_idx
+        if not is_fresh_spike_post_tr:
+            for ov in snapshot.structural_overlays:
+                if ov.kind == "TRADING_RANGE" and ov.end_idx >= snap_last_idx - 2:
+                    if eff_tr_start_idx is None or ov.start_idx < eff_tr_start_idx:
+                        eff_tr_start_idx = ov.start_idx
+                    merged_active_tr_ov = ov
+                    break
         tr_start = _to_local_x(eff_tr_start_idx, max(0, n - min(65, n)))
         tr_start = max(0, min(tr_start, max(0, n - 4)))
+        tr_end_loc = (
+            max(tr_start + 3, min(n - 1, _to_local_x(snapshot.prior_tr_end_idx, n - 1)))
+            if is_fresh_spike_post_tr and snapshot.prior_tr_end_idx is not None
+            else (n - 1)
+        )
         tr_h = max(snapshot.range_high - snapshot.range_low, 1e-6)
-        tr_w = (n - 1 - tr_start) + 0.8
+        tr_w = (tr_end_loc - tr_start) + 0.8
         ax.add_patch(
             mpatches.Rectangle(
                 (tr_start - 0.4, snapshot.range_low),
@@ -1146,36 +1164,63 @@ def _plot_context_panel(
                 zorder=1,
             )
         )
-        # Draw BPA-NEV-003 core mid-range no-chase band [0.38, 0.62] strictly inside the TR span
-        mid_lo = snapshot.range_low + 0.38 * tr_h
-        mid_hi = snapshot.range_low + 0.62 * tr_h
-        ax.add_patch(
-            mpatches.Rectangle(
-                (tr_start - 0.4, mid_lo),
-                tr_w,
-                mid_hi - mid_lo,
-                facecolor="#FDE68A",
-                edgecolor="none",
-                alpha=0.22,
-                zorder=1,
+        if not is_fresh_spike_post_tr:
+            # Draw BPA-NEV-003 core mid-range no-chase band [0.38, 0.62] strictly inside the TR span
+            mid_lo = snapshot.range_low + 0.38 * tr_h
+            mid_hi = snapshot.range_low + 0.62 * tr_h
+            ax.add_patch(
+                mpatches.Rectangle(
+                    (tr_start - 0.4, mid_lo),
+                    tr_w,
+                    mid_hi - mid_lo,
+                    facecolor="#FDE68A",
+                    edgecolor="none",
+                    alpha=0.22,
+                    zorder=1,
+                )
             )
-        )
-        ax.text(
-            tr_start + 0.6,
-            mid_lo + 0.02 * tr_h,
-            "区间中部禁追带 (38%–62%)",
-            fontsize=7.0,
-            color="#92400E",
-            alpha=0.88,
-            va="bottom",
-            ha="left",
-            bbox=dict(boxstyle="round,pad=0.18", facecolor="#FEF3C7", edgecolor="none", alpha=0.72),
-            zorder=6,
-        )
+            ax.text(
+                tr_start + 0.6,
+                mid_lo + 0.02 * tr_h,
+                "区间中部禁追带 (38%–62%)",
+                fontsize=7.0,
+                color="#92400E",
+                alpha=0.88,
+                va="bottom",
+                ha="left",
+                bbox=dict(boxstyle="round,pad=0.18", facecolor="#FEF3C7", edgecolor="none", alpha=0.72),
+                zorder=6,
+            )
+        # Visual badge when price is actively breaking out of frozen Core TR bounds
+        if snapshot.tr_breakout_state in ("BO_ATTEMPT", "BREAKOUT_CONFIRMED") and snapshot.tr_breakout_direction in ("UP", "DOWN"):
+            is_up_bo = snapshot.tr_breakout_direction == "UP"
+            is_conf_bo = snapshot.tr_breakout_state == "BREAKOUT_CONFIRMED"
+            bo_lbl = (
+                ("上破确认" if is_conf_bo else "上破试探")
+                if is_up_bo
+                else ("下破确认" if is_conf_bo else "下破试探")
+            )
+            bo_col = "#0F766E" if is_up_bo else "#BE123C"
+            bo_bg = "#CCFBF1" if is_up_bo else "#FFE4E6"
+            bo_y = snapshot.range_high if is_up_bo else snapshot.range_low
+            ax.text(
+                n - 1.5,
+                bo_y,
+                f"{bo_lbl} (pos={snapshot.range_position_pct:.2f})",
+                fontsize=7.1,
+                fontweight="bold",
+                color=bo_col,
+                ha="right",
+                va="bottom" if is_up_bo else "top",
+                bbox=dict(boxstyle="round,pad=0.18", facecolor=bo_bg, edgecolor=bo_col, linewidth=0.65, alpha=0.92),
+                zorder=8,
+            )
+        tr_hi_lbl = f"冻结上沿 {snapshot.range_high:.2f}" if snapshot.tr_breakout_state in ("BO_ATTEMPT", "BREAKOUT_CONFIRMED") else f"区间上沿 {snapshot.range_high:.2f}"
+        tr_lo_lbl = f"冻结下沿 {snapshot.range_low:.2f}" if snapshot.tr_breakout_state in ("BO_ATTEMPT", "BREAKOUT_CONFIRMED") else f"区间下沿 {snapshot.range_low:.2f}"
         level_items.append(
             PriceLevelItem(
                 price=snapshot.range_high,
-                label=f"区间上沿 {snapshot.range_high:.2f}",
+                label=tr_hi_lbl,
                 layer="LAYER_1B",
                 kind="1D_TR_HIGH",
                 priority=1,
@@ -1184,7 +1229,7 @@ def _plot_context_panel(
         level_items.append(
             PriceLevelItem(
                 price=snapshot.range_low,
-                label=f"区间下沿 {snapshot.range_low:.2f}",
+                label=tr_lo_lbl,
                 layer="LAYER_1B",
                 kind="1D_TR_LOW",
                 priority=1,
@@ -1332,7 +1377,8 @@ def _plot_context_panel(
     )
     prior_tr_expiry_dist = max(2.2 * prior_tr_h, 6.0 * atr_ref)
     if (
-        eff_c_ctx in ("SPIKE_BULL", "TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL")
+        (not main_tr_drawn)
+        and eff_c_ctx in ("SPIKE_BULL", "TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL")
         and snapshot.prior_tr_high is not None
         and (snapshot.current_price - snapshot.prior_tr_high) <= prior_tr_expiry_dist
     ):
@@ -1348,7 +1394,8 @@ def _plot_context_panel(
             )
             origin_x_by_kind["1D_TR_HIGH"] = _to_local_x(snapshot.prior_tr_start_idx, int(n * 0.45))
     elif (
-        eff_c_ctx in ("SPIKE_BEAR", "TIGHT_BEAR_CHANNEL", "BROAD_BEAR_CHANNEL")
+        (not main_tr_drawn)
+        and eff_c_ctx in ("SPIKE_BEAR", "TIGHT_BEAR_CHANNEL", "BROAD_BEAR_CHANNEL")
         and snapshot.prior_tr_low is not None
         and (snapshot.prior_tr_low - snapshot.current_price) <= prior_tr_expiry_dist
     ):

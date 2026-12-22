@@ -562,6 +562,22 @@ class AlBrooksHardValidator:
                         has_extreme_origin_mtr = True
 
             if not has_extreme_origin_mtr:
+                is_bo_exempt_long = (
+                    snapshot.tr_breakout_state == "BREAKOUT_CONFIRMED"
+                    and snapshot.tr_breakout_direction == "UP"
+                ) or (
+                    snapshot.tr_breakout_state == "BO_ATTEMPT"
+                    and snapshot.tr_breakout_direction == "UP"
+                    and "BPA-ENT-002" in setup.matched_rule_ids
+                )
+                is_bo_exempt_short = (
+                    snapshot.tr_breakout_state == "BREAKOUT_CONFIRMED"
+                    and snapshot.tr_breakout_direction == "DOWN"
+                ) or (
+                    snapshot.tr_breakout_state == "BO_ATTEMPT"
+                    and snapshot.tr_breakout_direction == "DOWN"
+                    and "BPA-ENT-002" in setup.matched_rule_ids
+                )
                 if in_midrange_hyst:
                     issues.append(
                         ValidationIssue(
@@ -571,22 +587,22 @@ class AlBrooksHardValidator:
                             saw=f"{setup.direction} at mid-range position {pos:.2f}",
                         )
                     )
-                elif snapshot.ltf_market_cycle == "TRADING_RANGE" and setup.direction == "LONG" and pos > 0.65:
+                elif snapshot.ltf_market_cycle == "TRADING_RANGE" and setup.direction == "LONG" and pos > 0.65 and not is_bo_exempt_long:
                     issues.append(
                         ValidationIssue(
                             rule_id="BPA-NEV-003",
                             location="direction",
-                            expected="BLSHS: Do not buy top third (>0.65) of a Trading Range",
-                            saw=f"LONG at range position {pos:.2f}",
+                            expected="BLSHS: Do not buy top third (>0.65) of a Trading Range unless breakout is confirmed",
+                            saw=f"LONG at range position {pos:.2f} (tr_state={snapshot.tr_breakout_state})",
                         )
                     )
-                elif snapshot.ltf_market_cycle == "TRADING_RANGE" and setup.direction == "SHORT" and pos < 0.35:
+                elif snapshot.ltf_market_cycle == "TRADING_RANGE" and setup.direction == "SHORT" and pos < 0.35 and not is_bo_exempt_short:
                     issues.append(
                         ValidationIssue(
                             rule_id="BPA-NEV-003",
                             location="direction",
-                            expected="BLSHS: Do not sell bottom third (<0.35) of a Trading Range",
-                            saw=f"SHORT at range position {pos:.2f}",
+                            expected="BLSHS: Do not sell bottom third (<0.35) of a Trading Range unless breakout is confirmed",
+                            saw=f"SHORT at range position {pos:.2f} (tr_state={snapshot.tr_breakout_state})",
                         )
                     )
 
@@ -655,15 +671,24 @@ class AlBrooksHardValidator:
                     )
                 )
         if "TR_2ND_LEG_TRAP" in flags and setup.entry_type in ("STOP", "MARKET"):
-            if (setup.direction == "LONG" and snapshot.range_position_pct >= 0.80) or (
-                setup.direction == "SHORT" and snapshot.range_position_pct <= 0.20
+            confirmed_bo_aligned = (
+                snapshot.tr_breakout_state == "BREAKOUT_CONFIRMED"
+                and "BPA-ENT-002" in setup.matched_rule_ids
+                and (
+                    (setup.direction == "LONG" and snapshot.tr_breakout_direction == "UP")
+                    or (setup.direction == "SHORT" and snapshot.tr_breakout_direction == "DOWN")
+                )
+            )
+            if (not confirmed_bo_aligned) and (
+                (setup.direction == "LONG" and snapshot.range_position_pct >= 0.80)
+                or (setup.direction == "SHORT" and snapshot.range_position_pct <= 0.20)
             ):
                 issues.append(
                     ValidationIssue(
                         rule_id="BPA-NEV-007",
                         location="direction",
                         expected="Do not chase TR 2nd Leg Trap at outer range boundary",
-                        saw=f"{setup.direction} chase at range_pos={snapshot.range_position_pct:.2f}",
+                        saw=f"{setup.direction} chase at range_pos={snapshot.range_position_pct:.2f} (tr_state={snapshot.tr_breakout_state})",
                     )
                 )
 

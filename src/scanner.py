@@ -337,7 +337,13 @@ def _extract_1d_anchors(
     elif c1d in ("SPIKE_BEAR", "TIGHT_BEAR_CHANNEL") and not snap_1d.has_trendline_break:
         allowed, forbidden = ["SHORT"], ["LONG"]
     elif c1d == "TRADING_RANGE":
-        if snap_1d.range_position_pct < 0.35:
+        if snap_1d.tr_breakout_state == "BREAKOUT_CONFIRMED" and snap_1d.tr_breakout_direction == "UP":
+            allowed, forbidden = ["LONG"], ["SHORT"]
+        elif snap_1d.tr_breakout_state == "BREAKOUT_CONFIRMED" and snap_1d.tr_breakout_direction == "DOWN":
+            allowed, forbidden = ["SHORT"], ["LONG"]
+        elif snap_1d.tr_breakout_state == "BO_ATTEMPT":
+            allowed, forbidden = ["LONG", "SHORT"], []
+        elif snap_1d.range_position_pct < 0.35:
             allowed, forbidden = ["LONG"], ["SHORT"]
         elif snap_1d.range_position_pct > 0.65:
             allowed, forbidden = ["SHORT"], ["LONG"]
