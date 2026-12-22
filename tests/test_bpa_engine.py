@@ -1008,7 +1008,53 @@ def test_renderer_handles_overlays_and_rejects_spike_pause_fake_channel(tmp_path
     assert drew is False, "3-bar breakout SPIKE + 7-bar flat pause must NOT be drawn as a Broad Bull Channel!"
 
 
+def test_core_tr_trims_single_contiguous_3bar_failed_breakout_excursion() -> None:
+    """A single 3-bar failed breakout spike (breakout + climax + snap-back) must NOT hijack a multi-touch TR top."""
+    import numpy as np
+    from src.bpa_engine import compute_atr, compute_core_tr_bounds
+
+    # 45-bar horizontal TR oscillating between 90 and 103 with multiple clean touches at ~103
+    xs = np.arange(45, dtype=float)
+    closes = 96.5 + 5.0 * np.sin(2.0 * np.pi * xs / 10.0)
+    opens = np.concatenate([[96.5], closes[:-1]])
+    highs = np.maximum(opens, closes) + 1.4
+    lows = np.minimum(opens, closes) - 1.4
+    # Inject a single contiguous 3-bar earnings/climax failed breakout at bars 16..18 that snaps straight back inside
+    highs[16], closes[16] = 106.2, 105.0
+    opens[17], highs[17], lows[17], closes[17] = 110.0, 114.2, 108.8, 112.8
+    opens[18], highs[18], lows[18], closes[18] = 105.2, 108.5, 102.4, 103.0
+
+    df = pd.DataFrame({"open": opens, "high": highs, "low": lows, "close": closes, "volume": 1000.0})
+    atr = compute_atr(df, 20)
+    _, core_lo, core_hi, bo_bars = compute_core_tr_bounds(df, atr, 0, len(df) - 1)
+    assert core_hi < 105.5, f"3-bar single failed breakout hijacked Core TR ceiling: core_hi={core_hi}"
+    assert core_lo >= 88.5
+    assert 17 in bo_bars
 
 
+def test_expanding_triangle_rejects_4point_tight_bull_channel_plus_v_crash() -> None:
+    """Per CARD-26-01/02, a 4-point Tight Bull Channel + V-crash (H1-L1-H2-L2 without 5th push) is NOT an Expanding Triangle."""
+    import numpy as np
+    from src.bpa_engine import compute_atr, compute_ema, detect_causal_swings, detect_independent_structural_overlays, fit_channel_window
 
-
+    # Tight bull channel (bars 0..45: 5000 -> 5350 -> 5210 -> 5720), then sharp V-crash to 5120 (bar 58) & rebound to 5650 (bar 74)
+    anchors = [(0, 5020.0), (14, 5340.0), (20, 5210.0), (46, 5720.0), (59, 5130.0), (74, 5640.0)]
+    xs = np.arange(75, dtype=float)
+    closes = np.interp(xs, [p[0] for p in anchors], [p[1] for p in anchors])
+    opens = np.concatenate([[5020.0], closes[:-1]])
+    df = pd.DataFrame(
+        {
+            "open": opens,
+            "high": np.maximum(opens, closes) + 28.0,
+            "low": np.minimum(opens, closes) - 28.0,
+            "close": closes,
+            "volume": 1000.0,
+        }
+    )
+    atr = compute_atr(df, 20)
+    ema = compute_ema(df["close"], 20)
+    sw = detect_causal_swings(df, atr, 1.4, "MESO")
+    ch = fit_channel_window(df, atr, ema, window_bars=len(df))
+    ovs = detect_independent_structural_overlays(df, atr, ema, sw, [], ch, cycle_uncertain=True)
+    et = [o for o in ovs if o.kind == "EXPANDING_TRIANGLE"]
+    assert not et, f"4-point Bull Channel + V-Crash must NEVER be classified as EXPANDING_TRIANGLE, got {et}"

@@ -339,11 +339,15 @@ def test_v31_causal_pivot_segments_pattern_lifecycle_and_zero_backfill_anchors(t
     assert s1.cycle == "BROAD_BULL_CHANNEL"
     assert s2.cycle == "TRADING_RANGE"
 
-    # 2. Unified TR base preserving true market extremes (removed fragile single-bar outlier wick clamp so panic lows / climax highs are never chopped)
+    # 2. Business-spec upgrade (Al Brooks Core TR): anchor TR bounds on multi-touch core (`compute_core_tr_bounds`),
+    #    trimming the single isolated 3-bar failed breakout spike (~437.35 at bar 124-125) back to the ~419.33 ceiling
+    #    while preserving the multi-tested floor (`338.00`).
     assert snap_1d.ltf_market_cycle == "TRADING_RANGE"
     assert snap_1d.tr_start_idx == s2.start_idx
     assert snap_1d.range_low == pytest.approx(float(df_1d.iloc[snap_1d.tr_start_idx :]["low"].min()), abs=1e-4)
-    assert snap_1d.range_high == pytest.approx(float(df_1d.iloc[snap_1d.tr_start_idx :]["high"].max()), abs=1e-4)
+    raw_tr_max = float(df_1d.iloc[snap_1d.tr_start_idx :]["high"].max())
+    assert snap_1d.core_tr_high == pytest.approx(snap_1d.range_high, abs=1e-4)
+    assert 410.0 <= snap_1d.range_high < raw_tr_max - 5.0
 
     # 3. DOUBLE_BOTTOM at range top is downgraded to NEUTRAL CANDIDATE with blank targets
     db_list = [p for p in snap_1d.candidate_patterns if p.pattern_type == "DOUBLE_BOTTOM"]

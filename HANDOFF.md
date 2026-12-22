@@ -22,21 +22,21 @@
    - `scripts/eval_holdout_set.py` 已内置硬过滤：只加载 `data/holdout_v2/set_a_human_labels.yaml` 中 `acceptable_cycles` 非空的样本。
 3. **诚实统计与单测纪律**：所有翻转率/命中率必须同时报 **分子/分母 + Wilson 95% CI**，严格区分改码前纯 OOS 成绩与改码后复测成绩；禁止针对个例写特判代码。
 
-### 0.3 已完成进展（`171 passed` + `A01 ~ A15` 冻结验证 + 6 大通用升级在 `fix/pa-v31-layer1-hardening`）
+### 0.3 已完成进展（`173 passed` + `A01 ~ A15` 冻结验证 + 6 大通用升级在 `fix/pa-v31-layer1-hardening`）
 - **已完成人工盲标并冻结**：**`A01 ~ A15`（`15 / 20`）** 已写入 `data/holdout_v2/set_a_human_labels.yaml`；`A16 ~ A20` 保持空表零接触。
 - **`A11 ~ A15` 改码前零改码纯 OOS 成绩（基于 `61fd29d`）**：
   - `G4 Coverage 3/5 (60.0%)`、`G4 In-Coverage Hit 3/3 (100.0%)`、`G4 Overall Hit 3/5 (60.0%)`、`G5b Recall 14/15 (93.3%)`、`G6 ±4 9/14 (64.3%)`、`G7 Causal 5/5 (100.0%)`。
 - **本轮基于 OOS `A11 ~ A15` + 3 张实盘图（`NQ/AMZN/ES`）+ `wrun-ts` 状态机思路的 6 大第一性原理升级（仅在 `fix/pa-v31-layer1-hardening`）**：
-  1. **Core TR 双步抗污染定界（`compute_core_tr_bounds`）**：剥离左端单边启动突破柱 + 基于多触点核心锚定并仅容忍 `<=2` 根孤立失败突破刺头（绝不裁掉多根趋势腿），新增 `tr_outlier_spike_atr=0.95`。
-  2. **独立可嵌套几何叠加层（`StructuralOverlay` + `detect_independent_structural_overlays`）**：独立检测收敛三角、扩张三角（按各自首拐点起笔 + 平衡起笔与防穿刺门禁；未确认画**虚线**、突破转实线）、独立嵌套水平 TR（与通道共存互不覆盖，含跳空前 TR）及未定态虚线候选轨道（`CANDIDATE_TRENDLINE`）。
+  1. **Core TR 双步抗污染定界（`compute_core_tr_bounds`）**：剥离左端单边启动突破柱 + 基于多触点核心（`h2/h3 <= 0.85 ATR`）锚定，并自动剥离已跌回区间内的单次连续假突破脉冲（`<=4` 根、`<=3` 根收盘越界、永未二次回踩，如 `A14` `114.00` 财报刺头剥离回 `103.95`），新增 `tr_outlier_spike_atr=0.95`。
+  2. **独立可嵌套几何叠加层（`StructuralOverlay` + `detect_independent_structural_overlays`）**：独立检测收敛三角、严格 5 点交替扩张三角（`CARD-26-01/02`：`H1<H2<H3 + L1>L2` 或 `L1>L2>L3 + H1<H2` + EMA20 双向横盘振荡 + 均衡斜率，杜绝把 4 点「单边窄通道 + V 形暴跌」误判为扩张三角；未确认画**虚线**、突破转实线）、独立嵌套水平 TR（与通道共存互不覆盖，含跳空前 TR）及未定态虚线候选轨道（`CANDIDATE_TRENDLINE`）。
   3. **缺口 Tier-0 保送 + 吸收 `wrun-ts` 三态生命周期（`Fresh -> Triggered -> Frozen`）**：`OpenGapAnchor` / `MeasuredMoveLevel` 新增 `origin_bar_idx` 与因果 `triggered_bar_idx`（`age >= 1`）；巨幅未补 `TRAD_OPEN_GAP`（`size_atr >= 1.5` & `unfilled_atr >= 0.35`）无论 `OPEN/TOUCHED` 均享 Tier-0 优先，渲染层按首次回测点分段双层着色；MM 一旦历史触及即永久锁定 `REACHED` 不因反弹复活。
   4. **跳空后回抽段上下文统一（`GAP_PULLBACK_BEAR/BULL`）**：`>= 2.2 ATR` 巨幅未补跳空纳入结构切分，跳空同侧短回抽不再画反向假通道，全量 `15/15` 达成 `cycle_segment_consistent=True`。
   5. **纯水平零斜率 TR 稳定性 + 伪短宽通道拦截**：`fit_channel_window` 新增水平 TR 路径（`tr_flat_max_width_atr=4.6`, `tr_flat_max_slope=0.025`）并按真实启动极值后算 `trend_pullback_depth`；`_draw_segment_channels` 剔除可见区「3~4 根突破脉冲 + 窄停顿」伪通道与跨大缺口悬浮通道。
   6. **Barbwire 铁丝网紧框**：`detect_ttr_box_and_mag20_span` 收紧至尾部 `<= 6` 根且向左遇 `>= 1.5 ATR` 大跳空即截断。
 - **`A01 ~ A15`（调优内复测）全量核验**：
   - `G4 Coverage 12/15 (80.0%)`（`A11~A15: 4/5`）、`G4 In-Coverage Hit 10/12 (83.3%)`（`A11~A15: 4/4`）、`G4 Overall Hit 11/15 (73.3%)`、`G5b Recall 39/40 (97.5%)`（`A11~A15: 15/15`）、`G6 ±4 16/31 (51.6%)`、`G7 Causal 15/15 (100.0%)`、`Cycle/Segment 15/15 (100.0%)`；
-  - 最右活跃边界滚动漂移（`>±4` bars）`3/75 (4.0%)`（`A12` 由 `2/5` 降至 `0/5`），单图均值耗时 `100.4 ms`；`G3 ±35%` 确定态 `NEV-003` 翻转 `0/12`（30/31 阈值，仅 `tr_flat_max_width_atr` 缩至 `-35%` 时 `A15` `1/12`）；
-  - 全套自动化验收：`uv run pytest -q` **`171 passed`**（新增 7 条纯合成单测）· POC-1 离线基准 **`GO (PASSED)`** · 知识库 **`FULL_BOOK_AUDIT_PASSED`**。
+  - 最右活跃边界滚动漂移（`>±4` bars）`3/75 (4.0%)`（`A12` 由 `2/5` 降至 `0/5`）；`G3 ±35%` 确定态 `NEV-003` 翻转 `0/12`（28/31 阈值，3 项各 `1/12`）；
+  - 全套自动化验收：`uv run pytest -q` **`173 passed`**（新增 9 条纯合成单测）· POC-1 离线基准 **`GO (PASSED)`** · 知识库 **`FULL_BOOK_AUDIT_PASSED`**。
 
 ### 0.4 新会话直接接着干的下一步
 1. **等待用户审阅 `A11 ~ A15` 升级后效果**：按用户指令决定是否将 `fix/pa-v31-layer1-hardening` 同步至 `main`（实盘生效）。

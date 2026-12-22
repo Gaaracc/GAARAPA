@@ -2298,9 +2298,22 @@ def compute_core_tr_bounds(
         if (h1 - h2) > thresholds.tr_outlier_spike_atr * atr_med:
             out_hi = np.flatnonzero(highs > h2 + 0.35 * atr_med)
             out_hi_closes = int(np.sum(closes > h2 + 0.35 * atr_med))
-            # Only trim truly isolated 1..2 bar failed breakout spikes (<= 1 close outside), NEVER a multi-bar trend leg!
-            if 1 <= len(out_hi) <= 2 and out_hi_closes <= 1:
-                core_hi = h2
+            is_tiny_wick_poke = 1 <= len(out_hi) <= 2 and out_hi_closes <= 1
+            # Single contiguous failed-breakout excursion (e.g., 1..4 bar earnings/climax pop that snapped right back inside
+            # and was NEVER revisited) above a proven multi-touch horizontal ceiling (h2 backed by >= 1 other touch h3)
+            has_h2_multi_touch = len(hi_clusters) >= 3 and (h2 - hi_clusters[2][0]) <= 0.85 * atr_med
+            is_single_failed_bo = (
+                len(out_hi) >= 1
+                and int(out_hi[-1] - out_hi[0]) + 1 <= 4
+                and len(out_hi) <= 4
+                and out_hi_closes <= 3
+                and int(out_hi[-1]) < len(highs) - 2
+                and has_h2_multi_touch
+            )
+            if is_tiny_wick_poke or is_single_failed_bo:
+                in_core_mask = np.ones(len(highs), dtype=bool)
+                in_core_mask[out_hi] = False
+                core_hi = float(np.max(highs[in_core_mask])) if np.any(in_core_mask) else h2
                 bo_bars.extend(int(core_start + i) for i in out_hi)
 
     if len(lo_clusters) >= 2:
@@ -2309,8 +2322,20 @@ def compute_core_tr_bounds(
         if (l2 - l1) > thresholds.tr_outlier_spike_atr * atr_med:
             out_lo = np.flatnonzero(lows < l2 - 0.35 * atr_med)
             out_lo_closes = int(np.sum(closes < l2 - 0.35 * atr_med))
-            if 1 <= len(out_lo) <= 2 and out_lo_closes <= 1:
-                core_lo = l2
+            is_tiny_wick_poke = 1 <= len(out_lo) <= 2 and out_lo_closes <= 1
+            has_l2_multi_touch = len(lo_clusters) >= 3 and (lo_clusters[2][0] - l2) <= 0.85 * atr_med
+            is_single_failed_bo = (
+                len(out_lo) >= 1
+                and int(out_lo[-1] - out_lo[0]) + 1 <= 4
+                and len(out_lo) <= 4
+                and out_lo_closes <= 3
+                and int(out_lo[-1]) < len(lows) - 2
+                and has_l2_multi_touch
+            )
+            if is_tiny_wick_poke or is_single_failed_bo:
+                in_core_mask = np.ones(len(lows), dtype=bool)
+                in_core_mask[out_lo] = False
+                core_lo = float(np.min(lows[in_core_mask])) if np.any(in_core_mask) else l2
                 bo_bars.extend(int(core_start + i) for i in out_lo)
 
     # Safety check: core must retain meaningful height & contain >= 72% of bar midpoints
@@ -2446,7 +2471,10 @@ def detect_independent_structural_overlays(
                         ov_s = min(h1_i, l1_i)
                         ov_e = n - 1
                         span = ov_e - ov_s + 1
-                        if not (20 <= span <= 72):
+                        max_span = 66 if kind == "EXPANDING_TRIANGLE" else 72
+                        if not (15 <= span <= max_span):
+                            continue
+                        if kind == "CONTRACTING_TRIANGLE" and span < 20:
                             continue
                         # Latest anchor must be fresh (within 24 bars of right edge)
                         if (ov_e - max(h2_i, l2_i)) > 24:
@@ -2464,6 +2492,63 @@ def detect_independent_structural_overlays(
                             continue
                         if _has_interior_giant_gap(ov_s, ov_e, mult=2.0):
                             continue
+
+                        # Al Brooks Expanding Triangle (CARD-26-01 p.119, CARD-26-02 p.122, CARD-21-03 p.73):
+                        # 1) MUST have >= 5 strictly alternating expanding pivots (3 pushes on one side + 2 on the other):
+                        #    Top (HH MTR): H1 < L1 < H2(>H1) < L2(<L1) < H3(>H2)
+                        #    Bottom (LL MTR): L1 < H1 < L2(<L1) < H2(>H1) < L3(<L2)
+                        #    4 points alone (H1-L1-H2-L2) is indistinguishable from "Bull Trend + V-Crash"!
+                        # 2) MUST be a sideways broadening TR oscillating across BOTH sides of EMA20 (never swallowing a
+                        #    long one-sided Tight Channel), with balanced broadening rail slopes and non-TTR amplitude.
+                        if kind == "EXPANDING_TRIANGLE":
+                            has_5pt_top = (
+                                h1_i < l1_i < l2_i < h2_i
+                                and any(
+                                    l1_i < hm_i < l2_i
+                                    and hm_p >= h1_p + 0.25 * atr_ref
+                                    and h2_p >= hm_p + 0.25 * atr_ref
+                                    for hm_i, hm_p in hi_pts
+                                )
+                            )
+                            has_5pt_bot = (
+                                l1_i < h1_i < h2_i < l2_i
+                                and any(
+                                    h1_i < lm_i < h2_i
+                                    and lm_p <= l1_p - 0.25 * atr_ref
+                                    and l2_p <= lm_p - 0.25 * atr_ref
+                                    for lm_i, lm_p in lo_pts
+                                )
+                            )
+                            if not (has_5pt_top or has_5pt_bot):
+                                continue
+                            # Balanced broadening slopes (rejects steep bull channel + tiny dip asymmetry)
+                            slope_hi_abs = abs(u_slope)
+                            slope_lo_abs = abs(l_slope)
+                            if max(slope_hi_abs, slope_lo_abs) > 3.5 * max(min(slope_hi_abs, slope_lo_abs), 1e-9):
+                                continue
+                            # Sideways two-sided EMA20 oscillation (cannot swallow a >= 18-bar one-sided Tight Channel!)
+                            ema_sub = ema20.iloc[ov_s : ov_e + 1].to_numpy(dtype=float)
+                            c_ov = closes[ov_s : ov_e + 1]
+                            fin_e = np.isfinite(ema_sub)
+                            if np.any(fin_e):
+                                above_mask = c_ov[fin_e] > ema_sub[fin_e]
+                                pct_above = float(np.mean(above_mask))
+                                if not (0.22 <= pct_above <= 0.78):
+                                    continue
+                                max_streak = 0
+                                cur_streak = 0
+                                prev_side: Optional[bool] = None
+                                for side in above_mask:
+                                    b_side = bool(side)
+                                    if prev_side is None or b_side == prev_side:
+                                        cur_streak += 1
+                                    else:
+                                        cur_streak = 1
+                                    prev_side = b_side
+                                    if cur_streak > max_streak:
+                                        max_streak = cur_streak
+                                if max_streak >= 18:
+                                    continue
 
                         # Anchor each trendline strictly at its first real pivot (zero backward floor-piercing extrapolation!)
                         u_start = float(h1_p)
@@ -2485,7 +2570,12 @@ def detect_independent_structural_overlays(
                             if w_start < 1.8 * atr_ref or w_end < 0.15 * atr_ref or w_end > 0.78 * w_start:
                                 continue
                         else:
-                            if w_start < 1.0 * atr_ref or w_end < thresholds.expanding_tr_ratio * w_start or w_end > 11.5 * atr_ref:
+                            if (
+                                w_start < 1.0 * atr_ref
+                                or w_end < 2.2 * atr_ref
+                                or w_end < thresholds.expanding_tr_ratio * w_start
+                                or w_end > 10.5 * atr_ref
+                            ):
                                 continue
 
                         # Bar containment & right-tail rail contact over the shared triangle span
