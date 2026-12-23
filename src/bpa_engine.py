@@ -2641,16 +2641,33 @@ def detect_independent_structural_overlays(
         return visits
 
     def _eval_triangle(kind: Literal["CONTRACTING_TRIANGLE", "EXPANDING_TRIANGLE"]) -> Optional[StructuralOverlay]:
-        # Prioritize causally confirmed swings in the recent 75 bars (avoid tiny 2-bar micro noise crowding out major pivots)
+        # Prioritize causally confirmed swings in the recent 75 bars (avoid tiny 2-bar micro noise crowding out major pivots).
+        # Regime-boundary discipline: a sideways triangle MUST NOT reach deep across segments[-1].start_idx to steal
+        # an anchor pivot from a preceding directional trend channel (e.g. bear channel top + trailing horizontal TR).
         win_start = max(0, n - 75)
+        tri_min_start = win_start
+        if segments and len(segments) >= 2:
+            last_seg = segments[-1]
+            prev_seg = segments[-2]
+            last_len = last_seg.end_idx - last_seg.start_idx + 1
+            if last_len >= 18 and prev_seg.cycle != "TRADING_RANGE":
+                tri_min_start = max(tri_min_start, last_seg.start_idx - 2)
+            elif (
+                last_len < 18
+                and last_seg.cycle in ("SPIKE_BULL", "SPIKE_BEAR")
+                and prev_seg.cycle == "TRADING_RANGE"
+                and len(segments) >= 3
+                and segments[-3].cycle != "TRADING_RANGE"
+            ):
+                tri_min_start = max(tri_min_start, prev_seg.start_idx - 2)
         hi_pts: list[tuple[int, float]] = [
-            (s.bar_idx, s.price) for s in swings if s.kind == "HIGH" and s.bar_idx >= win_start and s.confirm_idx < n
+            (s.bar_idx, s.price) for s in swings if s.kind == "HIGH" and s.bar_idx >= tri_min_start and s.confirm_idx < n
         ]
         lo_pts: list[tuple[int, float]] = [
-            (s.bar_idx, s.price) for s in swings if s.kind == "LOW" and s.bar_idx >= win_start and s.confirm_idx < n
+            (s.bar_idx, s.price) for s in swings if s.kind == "LOW" and s.bar_idx >= tri_min_start and s.confirm_idx < n
         ]
         # Supplement with strict 3-bar confirmed local extremes only if spaced >= 7 bars from existing swings
-        for idx in range(max(win_start + 3, 3), n - 3):
+        for idx in range(max(tri_min_start + 3, 3), n - 3):
             if highs[idx] >= float(np.max(highs[idx - 3 : idx])) and highs[idx] >= float(np.max(highs[idx + 1 : idx + 4])):
                 if all(abs(idx - ex_i) >= 7 for ex_i, _ in hi_pts):
                     hi_pts.append((idx, float(highs[idx])))
@@ -2803,6 +2820,18 @@ def detect_independent_structural_overlays(
 
                         if kind == "CONTRACTING_TRIANGLE":
                             if w_start < 1.8 * atr_ref or w_end < 0.15 * atr_ref or w_end > 0.78 * w_start:
+                                continue
+                            # Reject "steep prior-trend cliff + flat bottom TR" illusions where the leading rail floats
+                            # in empty sky far above/below the shared consolidation price action [common_s..ov_e].
+                            post_hi = float(np.max(highs[common_s : ov_e + 1]))
+                            post_lo = float(np.min(lows[common_s : ov_e + 1]))
+                            if h1_i < l1_i:
+                                lead_void_atr = (u_at_common - post_hi) / max(atr_ref, 1e-9)
+                                unrev_ratio = (h1_p - post_hi) / max(h1_p - l1_p, 1e-9)
+                            else:
+                                lead_void_atr = (post_lo - l_at_common) / max(atr_ref, 1e-9)
+                                unrev_ratio = (post_lo - l1_p) / max(h1_p - l1_p, 1e-9)
+                            if lead_void_atr > 1.80 or unrev_ratio > 0.50:
                                 continue
                         else:
                             if (

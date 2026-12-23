@@ -1248,4 +1248,30 @@ def test_validator_exempts_confirmed_tr_breakout_while_blocking_test_and_inside(
     assert "LONG" in anc_test.forbidden_directions
 
 
+def test_contracting_triangle_rejects_prior_bear_channel_top_plus_flat_tr() -> None:
+    """A steep preceding bear channel followed by a flat bottom TR MUST NOT synthesize a fake
+    CONTRACTING_TRIANGLE by stealing the bear-channel peak across the segment boundary."""
+    import numpy as np
+
+    # Bars 0..59: mild bull drift 500 -> 548; Bars 60..81: steep bear channel 548 -> 462;
+    # Bars 82..109: flat horizontal TR [466, 488] (no genuine contracting triangle from 548!)
+    c_up = np.linspace(500.0, 548.0, 60) + 1.5 * np.sin(np.arange(60) * 0.6)
+    c_dn = np.linspace(548.0, 463.0, 22) + 2.0 * np.sin(np.arange(22) * 1.1)
+    xs_tr = np.arange(28, dtype=float)
+    c_tr = 477.0 + 9.0 * np.sin(2.0 * np.pi * xs_tr / 10.0)
+    closes = np.concatenate([c_up, c_dn, c_tr])
+    opens = np.concatenate([[closes[0]], closes[:-1]])
+    highs = np.maximum(opens, closes) + 2.2
+    lows = np.minimum(opens, closes) - 2.2
+    df_1w, df_1d = _make_synthetic_ohlc(opens, highs, lows, closes)
+    snap = analyze_bpa_structure(df_1w, df_1d, "SYN_NO_CLIFF_TRI", htf_timeframe="1W", ltf_timeframe="1D")
+    bad_tris = [
+        ov
+        for ov in snap.structural_overlays
+        if ov.kind == "CONTRACTING_TRIANGLE" and ov.upper_start >= 515.0
+    ]
+    assert not bad_tris, f"Contracting triangle stole preceding bear-channel peak: {bad_tris}"
+
+
+
 
