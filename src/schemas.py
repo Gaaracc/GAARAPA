@@ -405,6 +405,10 @@ class BPAStructureSnapshot(BaseModel):
     core_tr_low: Optional[float] = None
     tr_breakout_state: Literal["INSIDE", "TEST", "BO_ATTEMPT", "BREAKOUT_CONFIRMED"] = "INSIDE"
     tr_breakout_direction: Literal["NONE", "UP", "DOWN"] = "NONE"
+    has_valid_tr_range: bool = Field(
+        default=True,
+        description="True ONLY when range_low/range_high/range_position_pct represent an active, reclaimed, or causally frozen TR; False in mature trends after freeze expiry (TR-position rules skip; channel chase uses CODE-46-02)",
+    )
     prior_tr_high: Optional[float] = None
     prior_tr_low: Optional[float] = None
     prior_tr_start_idx: Optional[int] = None
@@ -442,14 +446,18 @@ class BPAStructureSnapshot(BaseModel):
         P0 invariant: NEVER exposes CANDIDATE or DEVELOPING patterns, nor uncalibrated
         confidence_geom scores, nor already-reached stale measured moves as active targets.
         """
-        range_ctx: dict = {
-            "range_low": round(self.range_low, 6),
-            "range_high": round(self.range_high, 6),
-            "range_position_pct": round(self.range_position_pct, 3),
-        }
-        if self.tr_breakout_state != "INSIDE":
-            range_ctx["tr_breakout_state"] = self.tr_breakout_state
-            range_ctx["tr_breakout_direction"] = self.tr_breakout_direction
+        if self.has_valid_tr_range:
+            range_ctx: dict = {
+                "has_valid_tr_range": True,
+                "range_low": round(self.range_low, 6),
+                "range_high": round(self.range_high, 6),
+                "range_position_pct": round(self.range_position_pct, 3),
+            }
+            if self.tr_breakout_state != "INSIDE":
+                range_ctx["tr_breakout_state"] = self.tr_breakout_state
+                range_ctx["tr_breakout_direction"] = self.tr_breakout_direction
+        else:
+            range_ctx = {"has_valid_tr_range": False}
         if self.prior_tr_high is not None and self.prior_tr_low is not None:
             range_ctx["prior_tr_high"] = round(self.prior_tr_high, 6)
             range_ctx["prior_tr_low"] = round(self.prior_tr_low, 6)

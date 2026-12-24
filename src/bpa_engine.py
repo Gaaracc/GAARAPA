@@ -4982,6 +4982,7 @@ def analyze_bpa_structure(
 
     raw_range_pos = float((current_price - range_low) / max(range_high - range_low, 1e-9))
     range_pos = raw_range_pos if is_frozen_tr_bounds else float(np.clip(raw_range_pos, 0.0, 1.0))
+    has_valid_tr_range = bool(is_frozen_tr_bounds or active_ch.classification == "TRADING_RANGE" or cycle_uncertain)
 
     always_in = _infer_always_in(active_ch, ltf, ema_ltf)
     is_barbwire = detect_barbwire(ltf, atr_ltf, ema_ltf)
@@ -5277,7 +5278,7 @@ def analyze_bpa_structure(
         active_flags.extend(["NEAR_50PCT_PB", "PB_50_PCT"])
     elif pb_metrics["pb_depth_ratio"] >= 0.667 and active_ch.classification != "TRADING_RANGE":
         active_flags.extend(["PB_TWO_THIRDS_50_50", "DEEP_PULLBACK"])
-    if active_ch.classification == "TRADING_RANGE":
+    if active_ch.classification == "TRADING_RANGE" and has_valid_tr_range:
         if range_pos <= 0.35 or range_pos >= 0.65:
             active_flags.append("NEAR_TR_EXTREME")
         if pb_metrics["pullback_bars_count"] >= 20:
@@ -5387,6 +5388,7 @@ def analyze_bpa_structure(
         core_tr_low=core_tr_low,
         tr_breakout_state=tr_breakout_state,
         tr_breakout_direction=tr_breakout_direction,
+        has_valid_tr_range=has_valid_tr_range,
         prior_tr_high=prior_tr_high,
         prior_tr_low=prior_tr_low,
         prior_tr_start_idx=prior_tr_start_idx,

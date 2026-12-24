@@ -39,7 +39,7 @@ def is_bpa_nev_003_midrange_blocked(snapshot: BPAStructureSnapshot) -> bool:
     - Outer hysteresis band `[0.32, 0.68]` stays blocked if previous closed bar `B-1` was already
       inside `[0.35, 0.65]`, preventing 1-tick edge jitter from repeatedly toggling the rule.
     """
-    if snapshot.ltf_market_cycle != "TRADING_RANGE" and not snapshot.cycle_uncertain:
+    if not (snapshot.cycle_uncertain or (snapshot.ltf_market_cycle == "TRADING_RANGE" and snapshot.has_valid_tr_range)):
         return False
     pos = float(snapshot.range_position_pct)
     if 0.38 <= pos <= 0.62:
@@ -536,7 +536,7 @@ class AlBrooksHardValidator:
         # [Rule 10] BPA-NEV-003: BLSHS in Trading Range (or cycle_uncertain conservative fallback)
         # Hysteresis band: core entry [0.38, 0.62] always blocked; outer release [0.32, 0.68] stays blocked
         # if previous closed bar B-1 was already inside [0.35, 0.65] (eliminates boundary jitter flips).
-        if snapshot.ltf_market_cycle == "TRADING_RANGE" or snapshot.cycle_uncertain:
+        if snapshot.cycle_uncertain or (snapshot.ltf_market_cycle == "TRADING_RANGE" and snapshot.has_valid_tr_range):
             pos = snapshot.range_position_pct
             tr_span = max(snapshot.range_high - snapshot.range_low, 1e-9)
             in_midrange_hyst = is_bpa_nev_003_midrange_blocked(snapshot)
@@ -670,7 +670,7 @@ class AlBrooksHardValidator:
                         saw=f"{setup.direction} {setup.entry_type} during {snapshot.gap_classification} climax",
                     )
                 )
-        if "TR_2ND_LEG_TRAP" in flags and setup.entry_type in ("STOP", "MARKET"):
+        if snapshot.has_valid_tr_range and "TR_2ND_LEG_TRAP" in flags and setup.entry_type in ("STOP", "MARKET"):
             confirmed_bo_aligned = (
                 snapshot.tr_breakout_state == "BREAKOUT_CONFIRMED"
                 and "BPA-ENT-002" in setup.matched_rule_ids

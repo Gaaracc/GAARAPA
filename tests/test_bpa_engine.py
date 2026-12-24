@@ -1456,7 +1456,9 @@ def test_causal_frozen_tr_persists_day4_to_day8_and_handles_direct_opposite_pier
     assert s_snap5_next.tr_breakout_state == "INSIDE"
     assert 0.44 <= s_snap5_next.range_position_pct <= 0.56
 
-    # 4) 30-bar continuous rally -> MUST graduate from TR breakout freeze to mature trend (expired > tr_freeze_max_bars=20)
+    # 4) Day 19 vs Day 22 / Day 30 continuous rally:
+    #    - Day 19 (<= tr_freeze_max_bars=20): STILL frozen with has_valid_tr_range=True & BREAKOUT_CONFIRMED
+    #    - Day 22 & Day 30 (> 20): graduated to mature trend -> has_valid_tr_range=False, NO phantom range in AI prompt!
     rally30 = []
     px = 268.0
     for k in range(30):
@@ -1464,10 +1466,19 @@ def test_causal_frozen_tr_persists_day4_to_day8_and_handles_direct_opposite_pier
         c_k = px + 2.2
         rally30.append((o_k, c_k + 0.8, o_k - 0.6, c_k))
         px = c_k
-    s_trend30 = _run_with_tail(rally30)
-    assert s_trend30.tr_breakout_state == "INSIDE", f"30-bar trend failed to expire TR freeze: {s_trend30.tr_breakout_state}"
-    assert s_trend30.tr_breakout_direction == "NONE"
-    assert 0.0 <= s_trend30.range_position_pct <= 1.0, f"30-bar trend still unclipped: {s_trend30.range_position_pct}"
+    s_d19 = _run_with_tail(rally30[:19])
+    assert s_d19.has_valid_tr_range is True
+    assert s_d19.range_high <= 265.2
+    assert s_d19.tr_breakout_state == "BREAKOUT_CONFIRMED"
+
+    for day_exp in (22, 30):
+        s_exp = _run_with_tail(rally30[:day_exp])
+        assert s_exp.has_valid_tr_range is False, f"Day-{day_exp} expired trend must set has_valid_tr_range=False"
+        assert s_exp.tr_breakout_state == "INSIDE", f"Day-{day_exp} trend failed to expire TR freeze: {s_exp.tr_breakout_state}"
+        assert s_exp.tr_breakout_direction == "NONE"
+        rc_exp = s_exp.to_compact_prompt_dict()["range_context"]
+        assert rc_exp["has_valid_tr_range"] is False
+        assert "range_high" not in rc_exp and "range_position_pct" not in rc_exp
 
     # 5) New high-level TR (45 bars oscillating 282..298) -> MUST unfreeze cleanly onto new TR
     xs_hi = np.arange(45, dtype=float)
@@ -1478,6 +1489,7 @@ def test_causal_frozen_tr_persists_day4_to_day8_and_handles_direct_opposite_pier
     new_tr_tail = bo_seq[:5] + list(zip(o_hi, h_hi, l_hi, c_hi))
     s_new_tr = _run_with_tail(new_tr_tail)
     assert s_new_tr.ltf_market_cycle == "TRADING_RANGE"
+    assert s_new_tr.has_valid_tr_range is True
     assert s_new_tr.range_low >= 280.0, f"Expected unfreeze onto new high TR (~282..298), still stuck at {s_new_tr.range_low}"
     assert s_new_tr.range_high >= 295.0
     assert s_new_tr.tr_breakout_state in ("INSIDE", "TEST")
@@ -1486,7 +1498,9 @@ def test_causal_frozen_tr_persists_day4_to_day8_and_handles_direct_opposite_pier
 def test_validator_code_46_02_uses_channel_own_height_not_old_frozen_tr() -> None:
     """CODE-46-02 in BROAD_BULL_CHANNEL must evaluate against the active channel's OWN height:
     - Healthy 50% pullback inside a post-TR Broad Bull Channel MUST pass even when range_pos > 1.0 vs old TR;
-    - Late-trend chase at the top (>0.88) of the Broad Bull Channel itself MUST still be blocked."""
+    - Late-trend chase at the top (>0.88) of the Broad Bull Channel itself MUST still be blocked;
+    - After freeze expiry (has_valid_tr_range=False), TR_2ND_LEG_TRAP MUST skip even if raw range_pos=0.99,
+      delegating chase protection cleanly to CODE-46-02."""
     from pathlib import Path
 
     from src.market_data import generate_poc1_golden_cases
@@ -1517,6 +1531,7 @@ def test_validator_code_46_02_uses_channel_own_height_not_old_frozen_tr() -> Non
             "range_position_pct": 1.607,
             "tr_breakout_state": "BREAKOUT_CONFIRMED",
             "tr_breakout_direction": "UP",
+            "has_valid_tr_range": True,
             "active_flags": [],
         }
     )
@@ -1543,6 +1558,30 @@ def test_validator_code_46_02_uses_channel_own_height_not_old_frozen_tr() -> Non
     setup_chase = setup_pb.model_copy(update={"entry_price": 285.4, "stop_loss": 277.0, "take_profit_1": 304.0})
     res_chase = validator.validate(setup_chase, snap_chase)
     assert "CODE-46-02" in {iss.rule_id for iss in res_chase.issues}, f"Late-trend Broad Bull top chase must still trigger CODE-46-02: {res_chase.issues}"
+
+    # 3) Expired freeze (Day 22+, has_valid_tr_range=False) with raw range_pos=0.99 & TR_2ND_LEG_TRAP flag:
+    #    TR_2ND_LEG_TRAP (BPA-NEV-007) MUST skip; healthy pullback (channel_pos=0.45) passes; top chase still caught by CODE-46-02!
+    snap_exp_pb = snap_pb.model_copy(
+        update={
+            "has_valid_tr_range": False,
+            "tr_breakout_state": "INSIDE",
+            "tr_breakout_direction": "NONE",
+            "range_low": 248.18,
+            "range_high": 312.50,
+            "range_position_pct": 0.99,
+            "active_flags": ["TR_2ND_LEG_TRAP"],
+        }
+    )
+    res_exp_pb = validator.validate(setup_pb, snap_exp_pb)
+    exp_pb_rules = {iss.rule_id for iss in res_exp_pb.issues}
+    assert "BPA-NEV-007" not in exp_pb_rules, f"TR_2ND_LEG_TRAP must skip when has_valid_tr_range=False: {res_exp_pb.issues}"
+    assert "CODE-46-02" not in exp_pb_rules
+
+    snap_exp_chase = snap_exp_pb.model_copy(update={"current_price": 285.0})
+    res_exp_chase = validator.validate(setup_chase, snap_exp_chase)
+    exp_chase_rules = {iss.rule_id for iss in res_exp_chase.issues}
+    assert "BPA-NEV-007" not in exp_chase_rules
+    assert "CODE-46-02" in exp_chase_rules, f"Expired-freeze Broad Bull top chase must still be blocked by CODE-46-02: {res_exp_chase.issues}"
 
 
 

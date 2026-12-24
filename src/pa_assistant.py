@@ -1005,11 +1005,13 @@ class FridayPAAssistant:
                 "atr_warmup": snapshot_1d.atr_warmup,
                 "always_in": snapshot_1d.always_in,
                 "ema20": round(snapshot_1d.ema20_ltf, 2),
-                "range_high": round(snapshot_1d.range_high, 2),
-                "range_low": round(snapshot_1d.range_low, 2),
+                "has_valid_tr_range": snapshot_1d.has_valid_tr_range,
                 "is_barbwire": snapshot_1d.is_barbwire,
                 "active_flags": list(snapshot_1d.active_flags),
             }
+            if snapshot_1d.has_valid_tr_range:
+                d1_dict["range_high"] = round(snapshot_1d.range_high, 2)
+                d1_dict["range_low"] = round(snapshot_1d.range_low, 2)
             if should_plot_pb50(snapshot_1d) and snapshot_1d.pb_50_price is not None:
                 d1_dict["pb_50_price"] = round(snapshot_1d.pb_50_price, 2)
             if snapshot_1d.major_hl_price is not None:
