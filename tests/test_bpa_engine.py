@@ -1305,18 +1305,20 @@ def test_detect_horizontal_key_levels_finds_sr_flip_breakout_retest_causally() -
     df = pd.DataFrame({"open": opens, "high": highs, "low": lows, "close": closes, "volume": 1000.0})
     atr = compute_atr(df, 20)
     swings = detect_causal_swings(df, atr, 1.7, "MESO")
-    kls = detect_horizontal_key_levels(df, atr, swings, segments=[], max_levels=2)
+    kls = detect_horizontal_key_levels(df, atr, swings, segments=[], max_levels=2, include_idle=True)
     assert kls, "Expected at least 1 horizontal key level around 182.0"
     hit_182 = [kl for kl in kls if abs(kl.price - 182.0) <= 1.8]
     assert hit_182, f"Expected S/R flip Key Level near 182.0, got {kls}"
     assert hit_182[0].is_sr_flip is True
+    assert hit_182[0].flip_verified is True
+    assert hit_182[0].state == "IDLE"
     assert hit_182[0].touch_count >= 3
     assert hit_182[0].origin_bar_idx <= 25
     # Verify causal prefix: before bar 46 (when only 2 resistance touches occurred), no SR_FLIP at 182 existed yet
     df_pre = df.iloc[:30].reset_index(drop=True)
     atr_pre = compute_atr(df_pre, 20)
     sw_pre = detect_causal_swings(df_pre, atr_pre, 1.7, "MESO")
-    kls_pre = detect_horizontal_key_levels(df_pre, atr_pre, sw_pre, segments=[], max_levels=2)
+    kls_pre = detect_horizontal_key_levels(df_pre, atr_pre, sw_pre, segments=[], max_levels=2, include_idle=True)
     assert not any(kl.is_sr_flip and abs(kl.price - 182.0) <= 1.5 for kl in kls_pre)
 
 
@@ -1582,6 +1584,172 @@ def test_validator_code_46_02_uses_channel_own_height_not_old_frozen_tr() -> Non
     exp_chase_rules = {iss.rule_id for iss in res_exp_chase.issues}
     assert "BPA-NEV-007" not in exp_chase_rules
     assert "CODE-46-02" in exp_chase_rules, f"Expired-freeze Broad Bull top chase must still be blocked by CODE-46-02: {res_exp_chase.issues}"
+
+
+def test_stage2_key_level_rejects_weak_grazes_without_atr_reaction() -> None:
+    """Stage 2 Spec §1.2: Price hovering/grazing a line without >= 1.0 ATR reversal within 5 bars
+    MUST NOT qualify as a verified HorizontalKeyLevel."""
+    import numpy as np
+    from src.bpa_engine import compute_atr, detect_causal_swings, detect_horizontal_key_levels
+
+    # 65 bars grazing 100.0 with max high-low excursion ~2.0 (< 0.55 * ATR=4.0), so zero tests reach >= 1.0 ATR reaction!
+    xs_g = np.arange(65, dtype=float)
+    c_g = 100.0 + 0.55 * np.sin(xs_g * 0.9)
+    o_g = np.concatenate([[100.0], c_g[:-1]])
+    h_g = np.maximum(o_g, c_g) + 0.45
+    l_g = np.minimum(o_g, c_g) - 0.45
+    df = pd.DataFrame({"open": o_g, "high": h_g, "low": l_g, "close": c_g, "volume": 1000.0})
+    atr_const = pd.Series(np.full(len(df), 4.0))
+    swings = detect_causal_swings(df, atr_const, 1.7, "MESO")
+    kls = detect_horizontal_key_levels(df, atr_const, swings, segments=[], max_levels=2, include_idle=True)
+    assert kls == [], f"Expected zero key levels on weak <1.0 ATR grazes, got {kls}"
+
+
+def test_stage2_key_level_five_states_3step_flip_midline_filter_and_ai_exclusion() -> None:
+    """Stage 2 Spec §1.1-1.5 comprehensive verification:
+    1) Strict 3-step S&R flip (confirmed R reaction -> UP close break -> B0 bull signal-bar retest) -> REACTED + flip_verified + with_trend;
+    2) All 5 mutually exclusive states (BROKEN, REACTED, TOUCHING, APPROACHING, IDLE), with IDLE hidden unless include_idle=True;
+    3) B-1 strong breakout bar does NOT falsely trigger TOUCHING/REACTED on a non-touching B0 continuation bar (stays BROKEN);
+    4) Active TR 38%-62% midline hard exclusion blocks midline levels;
+    5) horizontal_key_levels remains strictly excluded from BPAStructureSnapshot.to_compact_prompt_dict()."""
+    import numpy as np
+    from src.bpa_engine import compute_atr, detect_causal_swings, detect_horizontal_key_levels
+
+    anchors = [
+        (0, 113.0), (12, 119.8), (19, 112.0), (28, 120.0), (35, 112.5),
+        (41, 119.2), (43, 124.0), (48, 128.5),
+    ]
+    closes_base = np.interp(np.arange(49, dtype=float), [a[0] for a in anchors], [a[1] for a in anchors])
+    opens_base = np.concatenate([[113.0], closes_base[:-1]])
+    highs_base = np.maximum(opens_base, closes_base) + 0.9
+    lows_base = np.minimum(opens_base, closes_base) - 0.9
+    highs_base[12], closes_base[12] = 120.1, 118.6
+    highs_base[28], closes_base[28] = 120.0, 118.4
+    opens_base[42], highs_base[42], lows_base[42], closes_base[42] = 119.2, 123.4, 119.0, 123.0
+    opens_base[43], highs_base[43], lows_base[43], closes_base[43] = 123.0, 125.0, 122.4, 124.5
+
+    def _run_tail(
+        extra_bars: list[tuple[float, float, float, float]],
+        *,
+        cycle: str = "BROAD_BULL_CHANNEL",
+        active_tr: tuple[float, float] | None = None,
+        include_idle: bool = False,
+    ):
+        o = np.concatenate([opens_base, [b[0] for b in extra_bars]])
+        h = np.concatenate([highs_base, [b[1] for b in extra_bars]])
+        l = np.concatenate([lows_base, [b[2] for b in extra_bars]])
+        c = np.concatenate([closes_base, [b[3] for b in extra_bars]])
+        df = pd.DataFrame({"open": o, "high": h, "low": l, "close": c, "volume": 1000.0})
+        atr = compute_atr(df, 20)
+        sw = detect_causal_swings(df, atr, 1.7, "MESO")
+        lo_tr, hi_tr = active_tr if active_tr is not None else (None, None)
+        return detect_horizontal_key_levels(
+            df,
+            atr,
+            sw,
+            segments=[],
+            effective_cycle=cycle,  # type: ignore[arg-type]
+            active_tr_low=lo_tr,
+            active_tr_high=hi_tr,
+            max_levels=2,
+            include_idle=include_idle,
+        )
+
+    # State 1: BROKEN right after bar 42 UP break + non-touching B0 continuation bar (guard against B-1 break leak!)
+    df_brk = pd.DataFrame(
+        {
+            "open": np.append(opens_base[:43], 123.1),
+            "high": np.append(highs_base[:43], 125.5),
+            "low": np.append(lows_base[:43], 122.9),
+            "close": np.append(closes_base[:43], 125.1),
+            "volume": 1000.0,
+        }
+    )
+    atr_brk = compute_atr(df_brk, 20)
+    sw_brk = detect_causal_swings(df_brk, atr_brk, 1.7, "MESO")
+    kls_brk = detect_horizontal_key_levels(df_brk, atr_brk, sw_brk, segments=[], max_levels=2, include_idle=True)
+    lvl_brk = [k for k in kls_brk if abs(k.price - 120.0) <= 1.2]
+    assert lvl_brk and lvl_brk[0].state == "BROKEN", f"Expected BROKEN without B-1 leak, got {kls_brk}"
+    assert lvl_brk[0].flip_verified is False, "Flip must NOT verify before opposite-side retest!"
+    assert lvl_brk[0].break_bar_idx == 42
+
+    # State 2: REACTED with strict 3-step flip on B0 bull rejection bar at 120.0
+    kls_react = _run_tail(
+        [
+            (128.0, 128.4, 124.8, 125.2),
+            (125.0, 125.4, 121.8, 122.4),
+            (121.6, 123.6, 119.9, 123.2),
+        ],
+        cycle="BROAD_BULL_CHANNEL",
+    )
+    lvl_react = [k for k in kls_react if abs(k.price - 120.0) <= 1.2]
+    assert lvl_react, f"Expected REACTED 3-step flip at 120.0, got {kls_react}"
+    assert lvl_react[0].state == "REACTED"
+    assert lvl_react[0].flip_verified is True
+    assert lvl_react[0].reaction_direction == "BULL_REACTION"
+    assert lvl_react[0].with_trend is True
+
+    # State 3: TOUCHING (neutral 0.50 close_pos doji touching ~120.8 without directional signal-bar close)
+    kls_touch = _run_tail(
+        [
+            (128.0, 128.4, 124.8, 125.2),
+            (125.0, 125.4, 121.8, 122.4),
+            (120.8, 121.4, 120.2, 120.8),
+        ]
+    )
+    lvl_touch = [k for k in kls_touch if abs(k.price - 120.0) <= 1.2]
+    assert lvl_touch and lvl_touch[0].state == "TOUCHING", f"Expected TOUCHING at 120.0, got {kls_touch}"
+    assert lvl_touch[0].reaction_direction == "NONE"
+
+    # State 4 & 5: After confirmed S retest reaction -> IDLE when far away, APPROACHING when within 0.75 ATR
+    retest_and_rally = [
+        (128.0, 128.4, 124.8, 125.2),
+        (125.0, 125.4, 121.8, 122.4),
+        (121.6, 123.6, 119.9, 123.2),
+        (123.2, 126.4, 123.0, 125.8),
+        (125.8, 127.8, 125.2, 127.2),
+        (127.2, 128.5, 126.8, 128.0),
+    ]
+    kls_idle_hidden = _run_tail(retest_and_rally, include_idle=False)
+    assert not any(abs(k.price - 120.0) <= 1.2 for k in kls_idle_hidden), "IDLE level must be omitted when include_idle=False"
+    kls_idle_shown = _run_tail(retest_and_rally, include_idle=True)
+    lvl_idle = [k for k in kls_idle_shown if abs(k.price - 120.0) <= 1.2]
+    assert lvl_idle and lvl_idle[0].state == "IDLE", f"Expected IDLE when include_idle=True, got {kls_idle_shown}"
+    assert lvl_idle[0].flip_verified is True
+
+    kls_appr = _run_tail(
+        retest_and_rally
+        + [
+            (127.5, 127.8, 124.2, 124.6),
+            (124.5, 124.8, 122.6, 122.9),
+            (122.8, 123.0, 122.2, 122.4),
+        ],
+        include_idle=False,
+    )
+    lvl_appr = [k for k in kls_appr if abs(k.price - 120.0) <= 1.2]
+    assert lvl_appr and lvl_appr[0].state == "APPROACHING", f"Expected APPROACHING near 120.0, got {kls_appr}"
+
+    # Deterministic Pre-Filter #1: Active TR [110.0, 130.0] midline band [117.6, 122.4] excludes 120.0
+    kls_mid_excl = _run_tail(
+        [
+            (128.0, 128.4, 124.8, 125.2),
+            (125.0, 125.4, 121.8, 122.4),
+            (121.6, 123.6, 119.9, 123.2),
+        ],
+        cycle="TRADING_RANGE",
+        active_tr=(110.0, 130.0),
+        include_idle=True,
+    )
+    assert not any(abs(k.price - 120.0) <= 1.2 for k in kls_mid_excl), f"TR midline level 120.0 must be excluded: {kls_mid_excl}"
+
+    # AI Fail-Closed Gate: full analyze_bpa_structure MUST still exclude horizontal_key_levels from AI prompt dict!
+    o_full = np.concatenate([opens_base, [128.0, 125.0, 121.6]])
+    h_full = np.concatenate([highs_base, [128.4, 125.4, 123.6]])
+    l_full = np.concatenate([lows_base, [124.8, 121.8, 119.9]])
+    c_full = np.concatenate([closes_base, [125.2, 122.4, 123.2]])
+    df_1w, df_1d = _make_synthetic_ohlc(o_full, h_full, l_full, c_full)
+    snap_full = analyze_bpa_structure(df_1w, df_1d, "SYN_STAGE2_KL", htf_timeframe="1W", ltf_timeframe="1D")
+    assert "horizontal_key_levels" not in snap_full.to_compact_prompt_dict()
 
 
 

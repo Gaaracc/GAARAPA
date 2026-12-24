@@ -221,21 +221,46 @@ class StructuralOverlay(BaseModel):
     )
 
 
+KeyLevelState = Literal["BROKEN", "REACTED", "TOUCHING", "APPROACHING", "IDLE"]
+KeyLevelReactionDir = Literal["BULL_REACTION", "BEAR_REACTION", "NONE"]
+
+
 class HorizontalKeyLevel(BaseModel):
-    """Causal multi-touch horizontal Support/Resistance or Breakout-Retest Polarity Flip Key Level (CARD-19-01/02)."""
+    """Causal reaction-verified horizontal S/R or strict 3-step Breakout-Retest Polarity Flip Key Level (Stage 2 Spec)."""
 
     price: float
     origin_bar_idx: int = Field(ge=0, description="Earliest causal bar where this horizontal key level emerged")
-    last_touch_bar_idx: int = Field(ge=0, description="Most recent causal reaction/test bar index")
-    touch_count: int = Field(ge=2, description="Distinct causal reaction visits separated by gap & excursion away")
-    res_touches: int = Field(ge=0, description="Independent resistance rejections from below")
-    sup_touches: int = Field(ge=0, description="Independent support bounces from above")
-    is_sr_flip: bool = Field(
-        default=False,
-        description="True when tested as BOTH resistance and support (classic Al Brooks breakout-point retest)",
+    last_touch_bar_idx: int = Field(ge=0, description="Most recent causal test/reaction bar index")
+    state: KeyLevelState = Field(default="IDLE", description="Mutually exclusive 5-state machine on B0")
+    reaction_direction: KeyLevelReactionDir = Field(
+        default="NONE",
+        description="BULL_REACTION / BEAR_REACTION on B0 when state==REACTED; NONE otherwise",
     )
+    with_trend: bool = Field(
+        default=False,
+        description="Objective alignment of reaction_direction with effective_market_cycle (Layer-1 metadata only)",
+    )
+    reaction_count: int = Field(
+        default=0, ge=0, description="Causally confirmed historical >=R_min*ATR reactions"
+    )
+    reaction_strength_atr: float = Field(
+        default=0.0, ge=0.0, description="Most recent confirmed reaction excursion in ATR (crispness)"
+    )
+    distance_atr: float = Field(default=0.0, ge=0.0, description="|B0.close - price| / ATR")
+    flip_verified: bool = Field(
+        default=False,
+        description="True ONLY after strict 3-step S&R polarity flip: prior reaction -> close breakout -> opposite-side retest reaction",
+    )
+    break_bar_idx: Optional[int] = Field(
+        default=None, description="Bar index of most recent effective close break (for chart truncation on BROKEN)"
+    )
+    # Backward-compatible summary fields synced with Stage 2 reaction metrics
+    touch_count: int = Field(default=0, ge=0, description="Synced to reaction_count (confirmed reactions)")
+    res_touches: int = Field(default=0, ge=0, description="Confirmed resistance rejections from below")
+    sup_touches: int = Field(default=0, ge=0, description="Confirmed support bounces from above")
+    is_sr_flip: bool = Field(default=False, description="Synced to flip_verified (strict 3-step polarity flip)")
     role: Literal["SR_FLIP", "RESISTANCE", "SUPPORT"] = "SR_FLIP"
-    label_zh: str = Field(default="", max_length=32)
+    label_zh: str = Field(default="", max_length=40)
 
 
 class CandidatePattern(BaseModel):

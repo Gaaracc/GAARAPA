@@ -1177,8 +1177,10 @@ def _plot_context_panel(
         "1D_TR_LOW": ("#475569", "--", 0.95, "#F8FAFC"),
         "1D_MAJOR_HL": ("#059669", "-.", 0.95, "#FFFFFF"),
         "1D_MAJOR_LH": ("#DC2626", "-.", 0.95, "#FFFFFF"),
-        "1D_KEY_LEVEL_1": ("#4F46E5", "-.", 1.15, "#EEF2FF"),
-        "1D_KEY_LEVEL_2": ("#4F46E5", ":", 1.00, "#EEF2FF"),
+        "1D_KEY_LEVEL_1": ("#4F46E5", "-.", 1.25, "#EEF2FF"),
+        "1D_KEY_LEVEL_2": ("#4F46E5", ":", 1.05, "#EEF2FF"),
+        "1D_KEY_LEVEL_APPROACH": ("#818CF8", ":", 0.85, "#F5F3FF"),
+        "1D_KEY_LEVEL_APPROACH_2": ("#818CF8", ":", 0.85, "#F5F3FF"),
         "1D_MM_TARGET": (MM_COLOR, "--", 0.95, "#F0F9FF"),
         "1D_MM_TARGET_REACHED": ("#94A3B8", ":", 0.80, "#F8FAFC"),
         "1D_PB_50": ("#7C3AED", ":", 0.95, "#FFFFFF"),
@@ -1489,26 +1491,40 @@ def _plot_context_panel(
         )
         origin_x_by_kind["1D_MAJOR_LH"] = _to_local_x(snapshot.major_lh_bar_idx, int(n * 0.55))
 
-    # Deterministic causal multi-touch horizontal Key Levels / Breakout-Retest S&R Flips (<= 2 clean indigo rays)
+    # Stage 2 reaction-verified horizontal Key Levels (5-state visual hierarchy; IDLE hidden, BROKEN dimmed/truncated)
     tr_edge_prices = [
         item.price for item in level_items if item.kind in ("1D_TR_HIGH", "1D_TR_LOW")
     ]
     kl_slot = 0
     for kl in snapshot.horizontal_key_levels[:2]:
+        if kl.state == "IDLE":
+            continue
         if not (y_vis_min - y_pad <= kl.price <= y_vis_max + y_pad):
             continue
         # Skip if virtually identical to an already-drawn active/prior TR boundary edge
         if any(abs(kl.price - ep) <= 0.35 * atr_ref for ep in tr_edge_prices):
             continue
+        if kl.state == "BROKEN":
+            # Dimmed horizontal segment truncated at break_bar_idx so broken levels never compete with active price pills
+            x_s = float(_to_local_x(kl.origin_bar_idx, 0))
+            x_e = float(_to_local_x(kl.break_bar_idx, n - 1))
+            if x_e > x_s + 2.0:
+                ax.plot([x_s, x_e], [kl.price, kl.price], color="#94A3B8", linestyle=":", linewidth=0.90, alpha=0.50, zorder=2)
+            continue
         kl_slot += 1
-        kl_kind = "1D_KEY_LEVEL_1" if kl_slot == 1 else "1D_KEY_LEVEL_2"
+        if kl.state == "APPROACHING":
+            kl_kind = "1D_KEY_LEVEL_APPROACH" if kl_slot == 1 else "1D_KEY_LEVEL_APPROACH_2"
+            kl_prio = 2
+        else:
+            kl_kind = "1D_KEY_LEVEL_1" if kl_slot == 1 else "1D_KEY_LEVEL_2"
+            kl_prio = 1 if (kl.state == "REACTED" or kl.flip_verified or kl_slot == 1) else 2
         level_items.append(
             PriceLevelItem(
                 price=kl.price,
-                label=kl.label_zh or f"关键位({kl.touch_count}测) {kl.price:.2f}",
+                label=kl.label_zh or f"关键位 {kl.price:.2f}",
                 layer="LAYER_1B",
                 kind=kl_kind,
-                priority=1 if (kl.is_sr_flip or kl_slot == 1) else 2,
+                priority=kl_prio,
             )
         )
         origin_x_by_kind[kl_kind] = _to_local_x(kl.origin_bar_idx, 0)

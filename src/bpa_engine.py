@@ -80,11 +80,15 @@ class EngineThresholds:
     tr_flat_max_width_atr: float = 4.6
     tr_flat_max_slope: float = 0.025
     nested_tr_max_width_atr: float = 5.8
-    # Causal multi-touch horizontal Key Level / S&R Polarity Flip thresholds
-    key_level_zone_atr: float = 0.48
+    # Stage 2 Key Level 5-state machine & 3-step polarity-flip thresholds (Spec Section 1.5)
+    key_level_zone_atr: float = 0.45
+    key_level_reaction_min_atr: float = 1.0
+    key_level_reaction_window_bars: int = 5
+    key_level_break_close_atr: float = 0.25
+    key_level_approach_atr: float = 0.75
     key_level_min_gap_bars: int = 5
-    key_level_min_away_atr: float = 0.70
-    key_level_min_touches: int = 3
+    key_level_signal_min_range_atr: float = 0.45
+    key_level_signal_close_pos: float = 0.65
 
 
 DEFAULT_THRESHOLDS = EngineThresholds()
@@ -2811,6 +2815,142 @@ def track_causal_tr_freeze(
     return None
 
 
+def is_level_in_active_tr_midline(
+    level_p: float,
+    active_tr_low: Optional[float],
+    active_tr_high: Optional[float],
+) -> bool:
+    """Deterministic pre-filter (Spec Section 1.1): exclude levels inside active TR 38%-62% midline chop zone."""
+    if active_tr_low is None or active_tr_high is None or active_tr_high <= active_tr_low:
+        return False
+    tr_h = active_tr_high - active_tr_low
+    return (active_tr_low + 0.38 * tr_h) <= level_p <= (active_tr_low + 0.62 * tr_h)
+
+
+def count_level_body_slice_throughs(
+    opens: np.ndarray,
+    closes: np.ndarray,
+    level_p: float,
+    zone_tol: float,
+    win_s: int,
+    n: int,
+) -> int:
+    """Count full-body slice-through bars crossing straight across level_p (Spec Section 1.1 anti-chop filter)."""
+    lo_b = np.minimum(opens[win_s:n], closes[win_s:n])
+    hi_b = np.maximum(opens[win_s:n], closes[win_s:n])
+    return int(np.sum((lo_b < level_p - 0.35 * zone_tol) & (hi_b > level_p + 0.35 * zone_tol)))
+
+
+def evaluate_b0_key_level_signal_bar(
+    opens: np.ndarray,
+    highs: np.ndarray,
+    lows: np.ndarray,
+    closes: np.ndarray,
+    atr_arr: np.ndarray,
+    level_p: float,
+    atr_ref: float,
+    thresholds: EngineThresholds = DEFAULT_THRESHOLDS,
+    allow_prev_bar: bool = True,
+) -> Literal["BULL_REACTION", "BEAR_REACTION", "NONE"]:
+    """Quantified current-bar (B0) Al Brooks Signal Bar Close trigger at a horizontal level (Spec Section 1.3).
+
+    Shared between Treatment (`detect_horizontal_key_levels`) and Stage 3 Control Group (random levels)
+    so both arms execute the exact same signal-bar trigger math with zero divergence.
+    """
+    n = len(closes)
+    if n < 2:
+        return "NONE"
+    a_prev_raw = float(atr_arr[n - 2])
+    atr_prev = a_prev_raw if (np.isfinite(a_prev_raw) and a_prev_raw > 0.0) else atr_ref
+    zone_tol = thresholds.key_level_zone_atr * atr_ref
+
+    o0 = float(opens[n - 1])
+    h0 = float(highs[n - 1])
+    l0 = float(lows[n - 1])
+    c0 = float(closes[n - 1])
+    rng0 = h0 - l0
+    if rng0 <= 1e-9 or rng0 < thresholds.key_level_signal_min_range_atr * atr_prev:
+        return "NONE"
+
+    body0 = abs(c0 - o0)
+    body_ratio0 = body0 / rng0
+    close_pos0 = (c0 - l0) / rng0
+
+    # Guard against B-1 itself being a strong breakout bar through level_p when B0 floats away without retesting
+    o1 = float(opens[n - 2])
+    h1 = float(highs[n - 2])
+    l1 = float(lows[n - 2])
+    c1 = float(closes[n - 2])
+    rng1 = max(h1 - l1, 1e-9)
+    br1 = abs(c1 - o1) / rng1
+    prev_was_up_break = (c1 > level_p + 0.50 * atr_prev) and (c1 > o1) and (br1 >= 0.50)
+    prev_was_dn_break = (c1 < level_p - 0.50 * atr_prev) and (c1 < o1) and (br1 >= 0.50)
+
+    # Bull signal-bar rejection at support / bull polarity flip
+    b0_sup_touch = (level_p - 0.90 * zone_tol) <= l0 <= (level_p + zone_tol)
+    b1_sup_touch = (
+        allow_prev_bar
+        and (not prev_was_up_break)
+        and (level_p - 0.90 * zone_tol) <= l1 <= (level_p + zone_tol)
+        and l0 >= (level_p - 0.90 * zone_tol)
+    )
+    if (
+        (b0_sup_touch or b1_sup_touch)
+        and c0 >= level_p + 0.10 * atr_prev
+        and close_pos0 >= thresholds.key_level_signal_close_pos
+    ):
+        lower_wick_ratio = (min(o0, c0) - l0) / rng0
+        if (c0 > o0 and body_ratio0 >= 0.35) or (lower_wick_ratio >= 0.45 and c0 >= o0 - 0.15 * rng0):
+            return "BULL_REACTION"
+
+    # Bear signal-bar rejection at resistance / bear polarity flip (exact symmetric)
+    b0_res_touch = (level_p - zone_tol) <= h0 <= (level_p + 0.90 * zone_tol)
+    b1_res_touch = (
+        allow_prev_bar
+        and (not prev_was_dn_break)
+        and (level_p - zone_tol) <= h1 <= (level_p + 0.90 * zone_tol)
+        and h0 <= (level_p + 0.90 * zone_tol)
+    )
+    if (
+        (b0_res_touch or b1_res_touch)
+        and c0 <= level_p - 0.10 * atr_prev
+        and close_pos0 <= (1.0 - thresholds.key_level_signal_close_pos)
+    ):
+        upper_wick_ratio = (h0 - max(o0, c0)) / rng0
+        if (c0 < o0 and body_ratio0 >= 0.35) or (upper_wick_ratio >= 0.45 and c0 <= o0 + 0.15 * rng0):
+            return "BEAR_REACTION"
+
+    return "NONE"
+
+
+def is_key_level_reaction_with_trend(
+    reaction_dir: Literal["BULL_REACTION", "BEAR_REACTION", "NONE"],
+    effective_cycle: MarketCycle,
+    level_p: float,
+    active_tr_low: Optional[float] = None,
+    active_tr_high: Optional[float] = None,
+    cycle_uncertain: bool = False,
+) -> bool:
+    """Objective alignment of a B0 key-level reaction with the active market cycle (Spec Section 1.5)."""
+    if reaction_dir == "NONE" or cycle_uncertain:
+        return False
+    if effective_cycle in ("SPIKE_BULL", "TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL"):
+        return reaction_dir == "BULL_REACTION"
+    if effective_cycle in ("SPIKE_BEAR", "TIGHT_BEAR_CHANNEL", "BROAD_BEAR_CHANNEL"):
+        return reaction_dir == "BEAR_REACTION"
+    if (
+        effective_cycle == "TRADING_RANGE"
+        and active_tr_low is not None
+        and active_tr_high is not None
+        and active_tr_high > active_tr_low
+    ):
+        pos_l = (level_p - active_tr_low) / (active_tr_high - active_tr_low)
+        return (reaction_dir == "BULL_REACTION" and pos_l <= 0.35) or (
+            reaction_dir == "BEAR_REACTION" and pos_l >= 0.65
+        )
+    return False
+
+
 def detect_horizontal_key_levels(
     df: pd.DataFrame,
     atr: pd.Series,
@@ -2818,17 +2958,26 @@ def detect_horizontal_key_levels(
     segments: list[MarketSegment],
     prior_tr_low: Optional[float] = None,
     prior_tr_high: Optional[float] = None,
+    effective_cycle: MarketCycle = "TRADING_RANGE",
+    cycle_uncertain: bool = False,
+    active_tr_low: Optional[float] = None,
+    active_tr_high: Optional[float] = None,
     thresholds: EngineThresholds = DEFAULT_THRESHOLDS,
     max_levels: int = 2,
+    include_idle: bool = False,
 ) -> list[HorizontalKeyLevel]:
-    """Detect strictly causal multi-touch horizontal S/R & breakout-point polarity-flip Key Levels (CARD-19-01/02).
+    """Detect strictly causal reaction-verified horizontal Key Levels & 3-step S&R Flips (Stage 2 Spec Section 1).
 
-    First-principles Al Brooks criteria:
-    1) Zero look-ahead: only causally confirmed swings (confirm_idx < n) and confirmed 3-bar local extremes (idx <= n - 4).
-    2) Independent reaction counting: consecutive visits require >= key_level_min_gap_bars AND excursion away >= key_level_min_away_atr * ATR.
-    3) Polarity-flip priority (SR_FLIP): levels tested as BOTH resistance and support (classic breakout-point retest) rank highest.
-    4) Anti-chop slice-through guard: rejects meaningless mid-air levels repeatedly sliced through by full bar bodies.
-    5) Clean budget: returns at most `max_levels` (default 2) well-spaced levels (>= 1.35 ATR apart).
+    1) Zero look-ahead: confirmed swings (confirm_idx < n), prominent 3-bar local extremes (idx <= n - 4),
+       and frozen/prior TR boundaries.
+    2) Historical valid test requires >= key_level_reaction_min_atr * ATR reversal within
+       key_level_reaction_window_bars BEFORE any opposite close break.
+    3) Strict 3-step polarity flip (`flip_verified`): prior reaction -> close breakout -> opposite-side retest reaction.
+    4) Current-bar (B0) mutually exclusive 5-state machine: BROKEN > REACTED (quantified Signal Bar Close) >
+       TOUCHING > APPROACHING > IDLE.
+    5) Deterministic pre-filters: active TR 38%-62% midline exclusion + anti-chop body slice-through guard.
+    6) Ranking NEVER uses raw touch count: ranks by active state, flip_verified, with_trend, reaction crispness,
+       and proximity to B0.close.
     """
     n = len(df)
     if n < 25:
@@ -2845,47 +2994,43 @@ def detect_horizontal_key_levels(
 
     win_s = max(0, n - 125)
     zone_tol = thresholds.key_level_zone_atr * atr_ref
-    away_req = thresholds.key_level_min_away_atr * atr_ref
     min_gap = max(3, int(thresholds.key_level_min_gap_bars))
-    min_touches = max(2, int(thresholds.key_level_min_touches))
+    react_win = max(2, int(thresholds.key_level_reaction_window_bars))
+    react_min_atr = float(thresholds.key_level_reaction_min_atr)
+    break_close_atr = float(thresholds.key_level_break_close_atr)
 
-    # 1) Collect strictly causal candidate price anchors (confirmed swings + prominent local pivots + prior TR boundaries)
-    raw_anchors: list[tuple[float, int, bool]] = []  # (price, bar_idx, is_confirmed_swing)
+    # 1) Collect strictly causal candidate price anchors
+    raw_anchors: list[tuple[float, int]] = []
     for sw in swings:
         if sw.bar_idx >= win_s and sw.confirm_idx < n:
-            raw_anchors.append((float(sw.price), int(sw.bar_idx), True))
+            raw_anchors.append((float(sw.price), int(sw.bar_idx)))
 
-    # Prominent 3-bar confirmed local highs/lows (confirm_idx = idx + 3 < n)
     for idx in range(max(win_s + 3, 3), n - 3):
         a_loc = float(atr_arr[idx]) if (np.isfinite(atr_arr[idx]) and atr_arr[idx] > 0.0) else atr_ref
         if highs[idx] >= float(np.max(highs[idx - 3 : idx])) and highs[idx] >= float(np.max(highs[idx + 1 : idx + 4])):
             local_base = min(float(np.min(lows[idx - 3 : idx + 1])), float(np.min(lows[idx : idx + 4])))
             if highs[idx] - local_base >= 0.90 * a_loc:
-                raw_anchors.append((float(highs[idx]), idx, False))
+                raw_anchors.append((float(highs[idx]), idx))
         if lows[idx] <= float(np.min(lows[idx - 3 : idx])) and lows[idx] <= float(np.min(lows[idx + 1 : idx + 4])):
             local_peak = max(float(np.max(highs[idx - 3 : idx + 1])), float(np.max(highs[idx : idx + 4])))
             if local_peak - lows[idx] >= 0.90 * a_loc:
-                raw_anchors.append((float(lows[idx]), idx, False))
+                raw_anchors.append((float(lows[idx]), idx))
 
     if prior_tr_high is not None and np.isfinite(prior_tr_high):
-        raw_anchors.append((float(prior_tr_high), win_s, True))
+        raw_anchors.append((float(prior_tr_high), win_s))
     if prior_tr_low is not None and np.isfinite(prior_tr_low):
-        raw_anchors.append((float(prior_tr_low), win_s, True))
-    for seg in segments:
-        if seg.cycle == "TRADING_RANGE" and seg.end_idx - seg.start_idx >= 12 and seg.end_idx >= win_s:
-            s_c = max(0, seg.start_idx)
-            e_c = min(n - 1, seg.end_idx)
-            _, clo, chi, _ = compute_core_tr_bounds(df, atr, s_c, e_c, thresholds=thresholds)
-            if chi > clo:
-                raw_anchors.append((float(chi), s_c, True))
-                raw_anchors.append((float(clo), s_c, True))
+        raw_anchors.append((float(prior_tr_low), win_s))
+    if active_tr_high is not None and np.isfinite(active_tr_high):
+        raw_anchors.append((float(active_tr_high), win_s))
+    if active_tr_low is not None and np.isfinite(active_tr_low):
+        raw_anchors.append((float(active_tr_low), win_s))
 
     if not raw_anchors:
         return []
 
-    # 2) Cluster candidate prices deterministically within zone_tol
+    # 2) Deterministic clustering within zone_tol
     raw_anchors.sort(key=lambda x: x[0])
-    clusters: list[list[tuple[float, int, bool]]] = [[raw_anchors[0]]]
+    clusters: list[list[tuple[float, int]]] = [[raw_anchors[0]]]
     for item in raw_anchors[1:]:
         c_med = float(np.median([x[0] for x in clusters[-1]]))
         if abs(item[0] - c_med) <= zone_tol:
@@ -2897,135 +3042,296 @@ def detect_horizontal_key_levels(
     vis_slice_l = lows[max(0, n - 100) :]
     vis_hi = float(np.max(vis_slice_h))
     vis_lo = float(np.min(vis_slice_l))
-    vis_span = max(vis_hi - vis_lo, atr_ref)
 
-    scored: list[tuple[float, HorizontalKeyLevel]] = []
+    state_prio: dict[str, int] = {
+        "REACTED": 4,
+        "TOUCHING": 3,
+        "APPROACHING": 2,
+        "BROKEN": 1,
+        "IDLE": 0,
+    }
+    candidates: list[tuple[tuple, HorizontalKeyLevel]] = []
+
     for cl in clusters:
-        # Representative level = median of cluster anchors
         level_p = float(np.median([x[0] for x in cl]))
         if not (vis_lo - 0.5 * atr_ref <= level_p <= vis_hi + 0.5 * atr_ref):
             continue
-        if abs(level_p - curr_close) > max(7.5 * atr_ref, 0.85 * vis_span):
+        # Deterministic Pre-Filter #1: exclude active TR 38%-62% midline chop band
+        if is_level_in_active_tr_midline(level_p, active_tr_low, active_tr_high):
             continue
 
-        # 3) Strictly causal bar-by-bar reaction scan over [win_s .. n - 1]
-        res_bars: list[int] = []
-        sup_bars: list[int] = []
-        all_visits: list[tuple[int, str]] = []
-        last_v_bar = -999
-        max_away = 1e9
-        slice_throughs = 0
+        # 3) Strictly causal chronological scan for historical valid reactions & effective close breaks
+        # Historical reaction tuple: (test_bar, side "R"/"S", confirm_bar, excursion_atr)
+        hist_reactions: list[tuple[int, str, int, float]] = []
+        last_react_test_bar = -999
+
+        # Break events: (bar_idx, dir "UP"/"DOWN") — strictly requires crossing from the opposite established side
+        # so a normal bounce away from support/resistance is NEVER misclassified as a duplicate breakout!
+        break_events: list[tuple[int, str]] = []
+        established_side: Optional[str] = None
+        consec_above = 0
+        consec_below = 0
+        broke_on_b0 = False
 
         for k in range(win_s, n):
-            h_k = highs[k]
-            l_k = lows[k]
-            c_k = closes[k]
-            o_k = opens[k]
-            body_lo = min(o_k, c_k)
-            body_hi = max(o_k, c_k)
+            a_prev_k = (
+                float(atr_arr[k - 1])
+                if (k >= 1 and np.isfinite(atr_arr[k - 1]) and atr_arr[k - 1] > 0.0)
+                else atr_ref
+            )
+            o_k, h_k, l_k, c_k = float(opens[k]), float(highs[k]), float(lows[k]), float(closes[k])
+            rng_k = max(h_k - l_k, 1e-9)
+            body_ratio_k = abs(c_k - o_k) / rng_k
+            brk_buf_k = break_close_atr * a_prev_k
 
-            # Track excursion away from level_p between visits
-            dist_k = max(abs(c_k - level_p), abs(0.5 * (h_k + l_k) - level_p))
-            if dist_k > max_away:
-                max_away = dist_k
+            above_k = c_k > level_p + brk_buf_k
+            below_k = c_k < level_p - brk_buf_k
+            consec_above = (consec_above + 1) if above_k else 0
+            consec_below = (consec_below + 1) if below_k else 0
 
-            # Count full-body slice-throughs (strong body crossing straight across level_p)
-            if body_lo < level_p - 0.35 * zone_tol and body_hi > level_p + 0.35 * zone_tol:
-                slice_throughs += 1
+            strong_up_brk = (c_k > level_p + 0.50 * a_prev_k) and (c_k > o_k) and (body_ratio_k >= 0.50)
+            strong_dn_brk = (c_k < level_p - 0.50 * a_prev_k) and (c_k < o_k) and (body_ratio_k >= 0.50)
+
+            if established_side is None:
+                if above_k:
+                    established_side = "ABOVE"
+                elif below_k:
+                    established_side = "BELOW"
+            elif established_side == "BELOW" and (consec_above >= 2 or strong_up_brk):
+                break_events.append((k, "UP"))
+                established_side = "ABOVE"
+                if k == n - 1:
+                    broke_on_b0 = True
+            elif established_side == "ABOVE" and (consec_below >= 2 or strong_dn_brk):
+                break_events.append((k, "DOWN"))
+                established_side = "BELOW"
+                if k == n - 1:
+                    broke_on_b0 = True
+
+            # Historical reaction scan strictly for k <= n - 2 (needs >= 1 subsequent closed bar m < n)
+            if k >= n - 1 or (k - last_react_test_bar) < min_gap:
+                continue
 
             is_res = (
                 (level_p - 0.35 * zone_tol) <= h_k <= (level_p + 0.85 * zone_tol)
-                and c_k <= level_p + 0.25 * zone_tol
-                and l_k < level_p - 0.30 * zone_tol
+                and c_k <= (level_p + 0.25 * zone_tol)
+                and l_k < (level_p - 0.15 * zone_tol)
             )
             is_sup = (
                 (level_p - 0.85 * zone_tol) <= l_k <= (level_p + 0.35 * zone_tol)
-                and c_k >= level_p - 0.25 * zone_tol
-                and h_k > level_p + 0.30 * zone_tol
+                and c_k >= (level_p - 0.25 * zone_tol)
+                and h_k > (level_p + 0.15 * zone_tol)
             )
             if is_res and is_sup:
-                # Ambiguous bar straddling level: classify by close side relative to level_p
                 if c_k <= level_p:
                     is_sup = False
                 else:
                     is_res = False
+            if not (is_res or is_sup):
+                continue
 
-            if (is_res or is_sup) and (k - last_v_bar) >= min_gap and max_away >= away_req:
-                side_tag = "R" if is_res else "S"
-                all_visits.append((k, side_tag))
-                if is_res:
-                    res_bars.append(k)
+            a_k = float(atr_arr[k]) if (np.isfinite(atr_arr[k]) and atr_arr[k] > 0.0) else atr_ref
+            side_k = "R" if is_res else "S"
+            m_end = min(k + react_win + 1, n)
+            best_exc = 0.0
+            confirm_m = -1
+            for m in range(k + 1, m_end):
+                a_m_prev = (
+                    float(atr_arr[m - 1])
+                    if (np.isfinite(atr_arr[m - 1]) and atr_arr[m - 1] > 0.0)
+                    else a_k
+                )
+                if side_k == "R":
+                    if float(closes[m]) > level_p + break_close_atr * a_m_prev:
+                        break
+                    exc_m = level_p - float(lows[m])
                 else:
-                    sup_bars.append(k)
-                last_v_bar = k
-                max_away = 0.0
+                    if float(closes[m]) < level_p - break_close_atr * a_m_prev:
+                        break
+                    exc_m = float(highs[m]) - level_p
+                if exc_m > best_exc:
+                    best_exc = exc_m
+                if confirm_m < 0 and best_exc >= react_min_atr * a_k:
+                    confirm_m = m
+            if confirm_m >= 0:
+                hist_reactions.append((k, side_k, confirm_m, best_exc / max(a_k, 1e-9)))
+                last_react_test_bar = k
 
-        total_v = len(all_visits)
-        n_res = len(res_bars)
-        n_sup = len(sup_bars)
-        is_flip = (n_res >= 1) and (n_sup >= 1)
-        has_swing_anchor = any(x[2] for x in cl)
-
-        # Qualification: >= min_touches (default 3) distinct reactions, OR clean confirmed-swing S/R polarity flip (>=2 visits spaced >=10 bars)
-        qualifies = (total_v >= min_touches) or (
-            is_flip
-            and has_swing_anchor
-            and total_v >= 2
-            and (all_visits[-1][0] - all_visits[0][0]) >= 10
+        # 4) Current bar B0 quantified Signal Bar Close & touch status (Spec Section 1.3)
+        # Never treat a B-1 breakout bar itself as a subsequent opposite-side retest on B0
+        last_break_bar = break_events[-1][0] if break_events else -1
+        allow_prev_retest = last_break_bar != (n - 2)
+        b0_react = evaluate_b0_key_level_signal_bar(
+            opens,
+            highs,
+            lows,
+            closes,
+            atr_arr,
+            level_p,
+            atr_ref,
+            thresholds=thresholds,
+            allow_prev_bar=allow_prev_retest,
         )
-        if not qualifies:
-            continue
-        # Anti-chop guard: reject mid-air levels repeatedly sliced through by full bodies
-        if slice_throughs > max(3, total_v):
-            continue
-        # Recency guard: at least one touch inside recent 60 bars (visible right context)
-        origin_idx = int(all_visits[0][0])
-        last_idx = int(all_visits[-1][0])
-        if last_idx < max(0, n - 60):
-            continue
-        if (last_idx - origin_idx) < 8:
+        b0_touching = (
+            (float(lows[-1]) <= level_p + zone_tol and float(highs[-1]) >= level_p - zone_tol)
+            or (
+                allow_prev_retest
+                and n >= 2
+                and float(lows[-2]) <= level_p + zone_tol
+                and float(highs[-2]) >= level_p - zone_tol
+            )
+        )
+
+        # 5) Strict 3-Step S&R Polarity Flip verification (Spec Section 1.2)
+        # Bull Flip: confirmed R reaction at t1 -> UP close break at t2 > confirm(t1) -> S reaction at t3 > t2 (or B0 BULL_REACTION)
+        # Bear Flip: confirmed S reaction at t1 -> DOWN close break at t2 > confirm(t1) -> R reaction at t3 > t2 (or B0 BEAR_REACTION)
+        bull_flip_done = False
+        bear_flip_done = False
+        first_res_confirm = min((cm for _, sd, cm, _ in hist_reactions if sd == "R"), default=None)
+        first_sup_confirm = min((cm for _, sd, cm, _ in hist_reactions if sd == "S"), default=None)
+        if first_res_confirm is not None:
+            up_brks_after = [tb for tb, dr in break_events if dr == "UP" and tb > first_res_confirm]
+            if up_brks_after:
+                t2_up = up_brks_after[0]
+                if any(tk > t2_up and sd == "S" for tk, sd, _, _ in hist_reactions) or (
+                    b0_react == "BULL_REACTION" and (n - 1) > t2_up and not broke_on_b0
+                ):
+                    bull_flip_done = True
+        if first_sup_confirm is not None:
+            dn_brks_after = [tb for tb, dr in break_events if dr == "DOWN" and tb > first_sup_confirm]
+            if dn_brks_after:
+                t2_dn = dn_brks_after[0]
+                if any(tk > t2_dn and sd == "R" for tk, sd, _, _ in hist_reactions) or (
+                    b0_react == "BEAR_REACTION" and (n - 1) > t2_dn and not broke_on_b0
+                ):
+                    bear_flip_done = True
+        flip_verified = bull_flip_done or bear_flip_done
+
+        n_hist = len(hist_reactions)
+        n_res = sum(1 for _, sd, _, _ in hist_reactions if sd == "R")
+        n_sup = sum(1 for _, sd, _, _ in hist_reactions if sd == "S")
+
+        # Qualification gate (Spec Section 1.2): >= 2 confirmed historical reactions OR strict 3-step polarity flip
+        if not (n_hist >= 2 or flip_verified):
             continue
 
-        if is_flip:
+        # Deterministic Pre-Filter #2: Anti-chop full-body slice-through guard (Spec Section 1.1)
+        slice_throughs = count_level_body_slice_throughs(opens, closes, level_p, zone_tol, win_s, n)
+        eff_react_cnt = n_hist + (1 if (b0_react != "NONE" and not broke_on_b0) else 0)
+        if slice_throughs > max(2, eff_react_cnt):
+            continue
+
+        # 6) Mutually exclusive 5-state classification on B0 (Spec Section 1.4 Priority Order)
+        last_react_bar = hist_reactions[-1][0] if hist_reactions else -1
+        dist_atr = abs(curr_close - level_p) / max(atr_ref, 1e-9)
+
+        kl_state: Literal["BROKEN", "REACTED", "TOUCHING", "APPROACHING", "IDLE"]
+        final_react_dir: Literal["BULL_REACTION", "BEAR_REACTION", "NONE"] = "NONE"
+        kl_break_idx: Optional[int] = None
+
+        if broke_on_b0 or (last_break_bar > last_react_bar and not b0_touching and b0_react == "NONE"):
+            kl_state = "BROKEN"
+            kl_break_idx = last_break_bar
+        elif b0_react != "NONE":
+            kl_state = "REACTED"
+            final_react_dir = b0_react
+        elif b0_touching:
+            kl_state = "TOUCHING"
+        elif dist_atr <= thresholds.key_level_approach_atr:
+            kl_state = "APPROACHING"
+        else:
+            kl_state = "IDLE"
+
+        with_trend = (
+            is_key_level_reaction_with_trend(
+                final_react_dir,
+                effective_cycle=effective_cycle,
+                level_p=level_p,
+                active_tr_low=active_tr_low,
+                active_tr_high=active_tr_high,
+                cycle_uncertain=cycle_uncertain,
+            )
+            if kl_state == "REACTED"
+            else False
+        )
+
+        origin_idx = int(hist_reactions[0][0]) if hist_reactions else int(min(x[1] for x in cl))
+        last_touch_idx = (
+            (n - 1)
+            if kl_state in ("REACTED", "TOUCHING")
+            else (last_break_bar if kl_state == "BROKEN" and last_break_bar >= 0 else max(last_react_bar, origin_idx))
+        )
+        # Recency guard: ignore ancient levels with zero interaction in the last 80 bars
+        if max(last_touch_idx, last_break_bar) < max(0, n - 80):
+            continue
+
+        # Reaction crispness = most recent confirmed reaction strength (or B0 bar range/ATR when fresh B0 flip)
+        if hist_reactions:
+            recent_strength = float(hist_reactions[-1][3])
+        else:
+            recent_strength = float((highs[-1] - lows[-1]) / max(atr_ref, 1e-9))
+
+        if flip_verified:
             role: Literal["SR_FLIP", "RESISTANCE", "SUPPORT"] = "SR_FLIP"
-            lbl_zh = f"关键位({total_v}测·互换) {level_p:.2f}"
+            base_zh = "关键互换"
         elif n_res >= n_sup:
             role = "RESISTANCE"
-            lbl_zh = f"关键阻力({total_v}测) {level_p:.2f}"
+            base_zh = "关键阻力"
         else:
             role = "SUPPORT"
-            lbl_zh = f"关键支撑({total_v}测) {level_p:.2f}"
+            base_zh = "关键支撑"
 
-        score = (
-            (3.0 if is_flip else 0.0)
-            + total_v * 1.35
-            + min(n_res, n_sup) * 1.1
-            + (0.6 if has_swing_anchor else 0.0)
-            - slice_throughs * 0.45
-            - 0.015 * float(n - 1 - last_idx)
-            - 0.14 * abs(level_p - curr_close) / max(atr_ref, 1e-9)
+        if kl_state == "REACTED":
+            dir_zh = "顺势" if with_trend else "逆势"
+            lbl_zh = f"{base_zh}(已反应·{dir_zh}) {level_p:.2f}"
+        elif kl_state == "TOUCHING":
+            lbl_zh = f"{base_zh}(触及中) {level_p:.2f}"
+        elif kl_state == "APPROACHING":
+            lbl_zh = f"{base_zh}(接近) {level_p:.2f}"
+        elif kl_state == "BROKEN":
+            lbl_zh = f"{base_zh}(已破) {level_p:.2f}"
+        else:
+            lbl_zh = f"{base_zh} {level_p:.2f}"
+
+        rank_key = (
+            state_prio[kl_state],
+            int(flip_verified),
+            int(with_trend),
+            round(recent_strength, 3),
+            -round(dist_atr, 3),
+            -(n - 1 - last_touch_idx),
         )
-        scored.append(
+        candidates.append(
             (
-                score,
+                rank_key,
                 HorizontalKeyLevel(
                     price=round(level_p, 4),
                     origin_bar_idx=origin_idx,
-                    last_touch_bar_idx=last_idx,
-                    touch_count=total_v,
+                    last_touch_bar_idx=last_touch_idx,
+                    state=kl_state,
+                    reaction_direction=final_react_dir,
+                    with_trend=with_trend,
+                    reaction_count=n_hist,
+                    reaction_strength_atr=round(recent_strength, 3),
+                    distance_atr=round(dist_atr, 3),
+                    flip_verified=flip_verified,
+                    break_bar_idx=kl_break_idx,
+                    touch_count=n_hist,
                     res_touches=n_res,
                     sup_touches=n_sup,
-                    is_sr_flip=is_flip,
+                    is_sr_flip=flip_verified,
                     role=role,
-                    label_zh=lbl_zh,
+                    label_zh=lbl_zh[:40],
                 ),
             )
         )
 
-    scored.sort(key=lambda item: item[0], reverse=True)
+    candidates.sort(key=lambda item: item[0], reverse=True)
     selected: list[HorizontalKeyLevel] = []
     min_sep = 1.35 * atr_ref
-    for _, kl in scored:
+    for _, kl in candidates:
+        if (not include_idle) and kl.state == "IDLE":
+            continue
         if any(abs(kl.price - ex.price) < min_sep for ex in selected):
             continue
         selected.append(kl)
@@ -5238,7 +5544,10 @@ def analyze_bpa_structure(
         thresholds=thresholds,
     )
 
-    # Deterministic causal multi-touch horizontal Key Levels / Breakout-Retest S&R Flips (<= 2 clean levels)
+    # Stage 2 causal reaction-verified horizontal Key Levels & 3-step S&R Flips (<= 2 active non-IDLE levels; excluded from AI)
+    eff_cycle_for_kl: MarketCycle = "TRADING_RANGE" if cycle_uncertain else active_ch.classification
+    active_tr_lo_for_kl = core_tr_low if (has_valid_tr_range and core_tr_low is not None and core_tr_high is not None) else None
+    active_tr_hi_for_kl = core_tr_high if (has_valid_tr_range and core_tr_low is not None and core_tr_high is not None) else None
     horizontal_key_levels = detect_horizontal_key_levels(
         df=ltf,
         atr=atr_ltf,
@@ -5246,8 +5555,13 @@ def analyze_bpa_structure(
         segments=segments,
         prior_tr_low=prior_tr_low,
         prior_tr_high=prior_tr_high,
+        effective_cycle=eff_cycle_for_kl,
+        cycle_uncertain=cycle_uncertain,
+        active_tr_low=active_tr_lo_for_kl,
+        active_tr_high=active_tr_hi_for_kl,
         thresholds=thresholds,
         max_levels=2,
+        include_idle=False,
     )
 
     # Assemble standardized active_flags for F04 Router & F05 Validator
