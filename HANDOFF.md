@@ -22,26 +22,20 @@
    - `scripts/eval_holdout_set.py` 已内置硬过滤：只加载 `data/holdout_v2/set_a_human_labels.yaml` 中 `acceptable_cycles` 非空的样本。
 3. **诚实统计与单测纪律**：所有翻转率/命中率必须同时报 **分子/分母 + Wilson 95% CI**，严格区分改码前纯 OOS 成绩与改码后复测成绩；禁止针对个例写特判代码。
 
-### 0.3 已完成进展（`178 passed` + `A01 ~ A15` 冻结验证 + 因果冻结 TR 突破状态机在 `fix/pa-v31-layer1-hardening`）
-- **已完成人工盲标并冻结**：**`A01 ~ A15`（`15 / 20`）** 已写入 `data/holdout_v2/set_a_human_labels.yaml`；`A16 ~ A20` 保持空表零接触。
-- **`A11 ~ A15` 改码前零改码纯 OOS 成绩（基于 `61fd29d`）**：
-  - `G4 Coverage 3/5 (60.0%)`、`G4 In-Coverage Hit 3/3 (100.0%)`、`G4 Overall Hit 3/5 (60.0%)`、`G5b Recall 14/15 (93.3%)`、`G6 ±4 9/14 (64.3%)`、`G7 Causal 5/5 (100.0%)`。
-- **本轮基于 OOS `A11 ~ A15` + 3 张实盘图（`NQ/AMZN/ES`）+ `wrun-ts` 状态机思路 + 外部评审因果冻结建议的升级（仅在 `fix/pa-v31-layer1-hardening`，`origin/main` 保持 `61fd29d` 不动）**：
-  1. **因果冻结 Core TR 边界 + 四态突破风控联动（`compute_causal_frozen_tr_bounds`）**：逐棒因果冻结边沿（`tr_breakout_buffer_atr=0.15`），Day-1/2/3 连续突破与 `SPIKE_BULL/BEAR` 初期（`<=12` 根）均不撑大 `range_high/low`、假突破回落长影线零污染，且需 `>=2` 次独立触及（间隔 `>=3` 根回撤）才允许扩张；放开冻结态 `range_position_pct` 截断（`>1.0`/`<0.0`），新增 `tr_breakout_state`（`INSIDE / TEST / BO_ATTEMPT / BREAKOUT_CONFIRMED`）与 `tr_breakout_direction`，并打通 `validator.py`（Rule 10 `BPA-NEV-003` + Rule 13 `TR_2ND_LEG_TRAP`）、`scanner.py`（`1D` 方向锁）与 `llm_vision.py`；渲染层标出 `冻结上沿/下沿` 与突破状态徽标。
-  2. **独立可嵌套几何叠加层 + AI 输入硬隔离（`167eb7d`）+ 收敛三角跨段防偷取约束**：独立检测收敛三角（受当前段起点边界约束且拦截悬空瀑布假三角）、严格 5 点交替扩张三角（`CARD-26-01/02`）、嵌套 TR 及未定态虚线候选轨道（`CANDIDATE_TRENDLINE`）；并已从 `BPAStructureSnapshot.to_compact_prompt_dict()` 中剔除未验真 `structural_overlays`（附回归断言单测），严防未确认几何进入 Pass-2 AI。
-  3. **缺口 Tier-0 保送 + 吸收 `wrun-ts` 三态生命周期（`Fresh -> Triggered -> Frozen`）**：`OpenGapAnchor` / `MeasuredMoveLevel` 新增 `origin_bar_idx` 与因果 `triggered_bar_idx`（`age >= 1`）；巨幅未补 `TRAD_OPEN_GAP` 享 Tier-0 优先，渲染层按首次回测点分段双层着色；MM 一旦历史触及即永久锁定 `REACHED` 不因反弹复活。
-  4. **跳空后回抽段上下文统一（`GAP_PULLBACK_BEAR/BULL`）** + **纯水平零斜率 TR 稳定性与伪短宽通道拦截** + **Barbwire 紧框**。
-- **`A01 ~ A15`（调优内回归核验，非纯 OOS）与风控对照（对比 `origin/main@61fd29d`）**：
-  - `G4 Coverage 12/15 (80.0%)`、`G4 In-Coverage Hit 10/12 (83.3%)`、`G4 Overall Hit 11/15 (73.3%)`、`G5b Recall 39/40 (97.5%)`、`G6 ±4 16/31 (51.6%)`、`G7 Causal 15/15 (100.0%)`；
-  - `A01 ~ A15` 全量风控前后对照：**13/15 零变化**，仅 `A14`（剥离 `114.00` 财报假突破脉冲，恢复上三分之一 BLSHS）与 `A15`（识别末端水平 TR，触发中轴拦截）发生符合 PA 交易逻辑的修正；`G3 ±35%` 新增 `tr_breakout_buffer_atr` 翻转为 `0/12`（29/32 阈值 `CertNEV=0/12`）；
-  - 全套自动化验收：`uv run pytest -q` **`178 passed`** · POC-1 离线基准 **`GO (PASSED)`** · 知识库 **`FULL_BOOK_AUDIT_PASSED`**。
+### 0.3 已完成进展（`178 passed` + `Set A 20/20` 盲标全冻结 + `A16 ~ A20` 零改码纯 OOS 验收完成）
+- **已完成人工盲标并冻结**：**`Set A` 全部 `20 / 20`（`A01 ~ A20`）** 已冻结提交在 `data/holdout_v2/set_a_human_labels.yaml`（`4cefba4`）；封存 **`Set B` (`B01 ~ B20`)** 仍保持 100% 零接触。
+- **两批改码前零改码纯 OOS 真实泛化成绩**：
+  - **`A11 ~ A15` 纯 OOS（基于 `61fd29d`，n=5）**：`G4 Coverage 3/5 (60.0%)`、`G4 In-Coverage Hit 3/3 (100.0%)`、`G5b 14/15 (93.3%)`、`G6 ±4 9/14 (64.3%)`、`G7 5/5 (100.0%)`。
+  - **`A16 ~ A20` 纯 OOS（基于 `5340e0e`，n=5，严格零改码）**：`G4 Coverage 4/5 (80.0%) [37.6%,96.4%]`、`G4 In-Coverage Hit 2/4 (50.0%) [15.0%,85.0%]`（同向族一致 `3/4 = 75.0%`；`A17` 为同向窄/宽分界且已画出嵌套 TR、`A20` 保守未定、`A18` 为 `GAP_PULLBACK` 压过右侧 TR）、`G5b 12/14 (85.7%) [60.1%,96.0%]`、`G6 ±4 9/17 (52.9%)`（8 个 0 根精准命中）、`G7 5/5 (100.0%)`、`Cycle/Segment 5/5 (100.0%)`、近 5 日漂移 `4/25 (16.0%)`、`G3 ±35%` 新增 `0/4` 例 `NEV-003` 翻转。
+- **全量 `Set A (A01 ~ A20, n=20)` 合并指标**（前 15 张为回归 + 后 5 张为纯 OOS）：
+  - `G4 Coverage 16/20 (80.0%)`、`G4 In-Coverage Hit 12/16 (75.0%)`、`G4 Overall Hit 13/20 (65.0%)`、`G5b Recall 51/54 (94.4%)`、`G6 ±4 25/48 (52.1%)`、`G7 Causal 20/20 (100.0%)`；
+  - `G3 ±35%` 确定态 `NEV-003` 翻转 29/32 阈值 `0/16` `[0.0%,19.4%]`、3 项 `1/16`；`A01 ~ A15` 对比 `origin/main@61fd29d` 风控 13/15 零变动（仅 `A14`/`A15` 按真实核心边界修正）；
+  - 全套自动化验收：`uv run pytest -q` **`178 passed`** · POC-1 离线 **`GO (PASSED)`** · 知识库 **`FULL_BOOK_AUDIT_PASSED`**。
 
 ### 0.4 新会话直接接着干的下一步
-1. **等待用户审阅验证图与 `fix/pa-v31-layer1-hardening` 分支**：按用户指令决定是否合入 `main`（实盘生效；若需本机稳定运行可固定稳定 tag）。
-2. **完成 `Set A` 最后 5 张纯样本外盲标（`A16 ~ A20`，当前完全零接触）**：
-   - 将用户盲标冻结写入 `data/holdout_v2/set_a_human_labels.yaml` 后，**不改代码**直接运行 `scripts/eval_holdout_set.py` 检验真实泛化成绩。
-3. **封冻终验（含本地私有未入公仓新样本）**：
-   - 注意原 `Set B` 数据仍在公开仓库历史中，最终验收前建议另抽一批仅存本地的新样本一次性盲验，达标后再解锁 PA V3.0 AI Pass-1 / Pass-2（M4/M5）。
+1. **等待用户审阅 `A16 ~ A20` 纯 OOS 实测图**（[set_a_oos_eval_A16_A20.md]）：决定是否针对 `A18` 暴露的 2 条通用问题（`GAP_PULLBACK` 超长横盘自动解除 + 三角跨多段防偷取补漏）做一轮小修，以及是否合入 `main`。
+2. **终验封版与公开仓库样本隔离**：因原 `Set B` 在公开仓库中，最终验收前建议另抽一批仅存本地的新样本（如 2025–2026 独立切片）一次性终验，并按用户确认清理公开仓内封存集。
+3. **解锁 PA V3.0 AI Pass-1 / Pass-2（M4/M5）**：Layer-1 底座定版合入 `main` 后进入 M4/M5。
 
 ---
 
