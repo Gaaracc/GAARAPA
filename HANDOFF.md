@@ -4,25 +4,25 @@
 
 ---
 
-## 零、当前活跃任务交接（2026-12-24 · PA V3.1 Layer-1 确定性底座硬化 · `Set A 20/20` + 互换关键位与单边趋势线升级）
+## 零、当前活跃任务交接（2026-12-24 · PA V3.1 Layer-1 确定性底座定版上线 `main` · `Set A 20/20` + Stage 1/2/3 完结）
 
 ### 0.1 仓库与分支状态（新会话第一时间核对）
 - **GitHub 仓库已更名并转公开**：`Gaaracc/GAARAPA`（`PUBLIC`，`https://github.com/Gaaracc/GAARAPA`，原名 `Gaaracc/PriceAction`）。
 - **当前分支与上线状态**：
-  - `origin/main` 停在上一轮已上线的 `61fd29d`（`A01 ~ A10` 版本）。
-  - 本轮全部 Layer-1 升级（含 `A11 ~ A20` 冻结盲标、因果冻结 TR 边界、AI 叠加层隔离、多触及互换 Key Level、单边 `SWING_TRENDLINE` 与跳空断层守卫）均提交在 **`fix/pa-v31-layer1-hardening`**，等待用户审图确认；**严禁未经用户明确指令推送或合入 `main`**（本机 Windows `scripts/auto_run_windows.ps1` 每 60 秒自动拉取 `origin/main` 并重启 Telegram Bot）。
+  - `fix/pa-v31-layer1-hardening` 的全部 PA V3.1 Layer-1 升级（`A11 ~ A20` 冻结盲标、因果逐根冻结 TR 边界 + `has_valid_tr_range`、单边 `SWING_TRENDLINE`、独立嵌套叠加层 AI 隔离、Stage 2 反应验真关键位五态机 [纯图面参考/AI 永久隔离] 与 Stage 3 100 股 × 13 年回测报告）已获用户明确确认并 **Fast-Forward 合入 `main` 推送至 `origin/main` 上线**。
+  - 本机 Windows `scripts/auto_run_windows.ps1` 每 60 秒自动拉取 `origin/main` 并重启 Telegram Bot，本轮改动零新增依赖、零触动 `config/watchlist.yaml`，可平滑热更新。
+  - **后续新改动仍严格在独立特性分支开发，未经用户明确指令禁止直接推送 `main`**。
 - **基准行情关注**：`SPY/QQQ` 已按用户要求改为期货 `ES=F / NQ=F`。
-- **暂缓事项（已记下勿主动改）**：Gemini `503` 高负载触发 `ERR-F01-005` 告警降噪问题用户已明确暂缓。
+- **暂缓事项（已记下勿主动改）**：Gemini `503` 高负载触发 `ERR-F01-005` 告警降噪问题用户已明确暂缓；公开仓 `Set B` 按用户决定保留不删（仍严禁代码接触）。
 
 ### 0.2 不可违背的科学防污染与工程铁律
-1. **先打通 Layer-1 确定性底座，AI Pass-1 / Pass-2 继续保持冻结**：在 Layer-1 底座定版合入 `main` 前，不同时调 AI 层。
-2. **严格隔离未盲标样本（零泄漏）**：
-   - `data/holdout_v2/` 下已完整冻结 2022–2024 独立时间外样本：**Set A（20 张裸图 `A01..A20`）** 与 **物理封存 Set B（20 份原始 Parquet `B01..B20`）**。
+1. **严格隔离封存样本（零泄漏）**：
+   - `data/holdout_v2/` 下已完整冻结 2022–2024 独立时间外样本：**Set A（20 张裸图 `A01..A20`）** 与 **物理封存 Set B（20 份原始 Parquet `B01..B20`）**（用户明确决定保留不删）。
    - **绝对禁止**对封存 **`Set B` (`B01..B20`)** 运行 `analyze_bpa_structure`、渲染标注图或查看任何代码输出！
    - `scripts/eval_holdout_set.py` 已内置硬过滤：只加载 `data/holdout_v2/set_a_human_labels.yaml` 中 `acceptable_cycles` 非空的样本。
-3. **诚实统计与单测纪律**：所有翻转率/命中率必须同时报 **分子/分母 + Wilson 95% CI**，严格区分改码前纯 OOS 成绩与改码后回归成绩；禁止针对个例写特判代码；所有新增阈值必须进入 `EngineThresholds`；`structural_overlays`（含三角形与单边 `SWING_TRENDLINE`）严禁进入 `to_compact_prompt_dict()`。
+2. **诚实统计与单测纪律**：所有翻转率/命中率必须同时报 **分子/分母 + Wilson 95% CI**，严格区分改码前纯 OOS 成绩与改码后回归成绩；禁止针对个例写特判代码；所有新增阈值必须进入 `EngineThresholds`；`structural_overlays`（含三角形与单边 `SWING_TRENDLINE`）与 `horizontal_key_levels`（Stage 3 裁决 `FAIL` → 永久 Fail-Closed）严禁进入 `to_compact_prompt_dict()`。
 
-### 0.3 已完成进展（`185 passed` + Stage 1/2 全落地 + Stage 3 全量 100 股 × 13 年回测完结：`FAIL` → Fail-Closed）
+### 0.3 已完成进展（已合入 `main` 上线 · `185 passed` + Stage 1/2 全落地 + Stage 3 100 股 × 13 年回测完结：`FAIL` → Fail-Closed）
 - **已完成人工盲标并冻结**：**`Set A` 全部 `20 / 20`（`A01 ~ A20`）** 已冻结提交在 `data/holdout_v2/set_a_human_labels.yaml`（`4cefba4`）；封存 **`Set B` (`B01 ~ B20`)** 仍保持 100% 零接触。
 - **两批改码前零改码纯 OOS 真实泛化成绩（历史留档）**：
   - **`A11 ~ A15` 纯 OOS（基于 `61fd29d`，n=5）**：`G4 Coverage 3/5 (60.0%)`、`G4 In-Coverage Hit 3/3 (100.0%)`、`G5b 14/15 (93.3%)`、`G6 ±4 9/14 (64.3%)`、`G7 5/5 (100.0%)`。
@@ -38,15 +38,15 @@
     - **Gate 1（效能）PASS**：`1R: T_MAIN=12,872 / C_RAND=4,840`，`2R: T_MAIN=11,370 / C_RAND=4,588`（0 扩展股）。
     - **Gate 2A（相对同规则随机位）FAIL**：`1R` 关键位组 `48.68% (E=-0.0674)` 反被随机位 `50.31% (E=-0.0348)` 显著跑赢（`Δp=-1.63%`，月度块 Boot 95% CI `[-2.99%, -0.32%]`；`ΔE[R]=-0.0327`，Boot `[-0.0595, -0.0067]`）；`2R` `32.57% (-0.0298)` vs `33.02% (-0.0097)`（`Δp=-0.45%`）。
     - **Gate 2B（绝对正期望 `E[R] > 0`）FAIL**：在 `Dev / Acceptance / Pure 2026` 全部 3 时段 × `PRIMARY_CLOSE / NEXT_OPEN / NEXT_STOP_BO` 全部 3 口径 × `T_MAIN / T_FLIP / T_ALL` 全部子组中，所有净 `E[R]` 均为负（`-0.02 R` 至 `-0.08 R`）。
-  - **Fail-Closed 执行结论**：`horizontal_key_levels` **永久保持移出 AI 输入**（仅作图表视觉参考），且严禁在 `2021–2025` 回炉调参。
+  - **Fail-Closed 执行结论**：`horizontal_key_levels` **永久保持移出 AI 输入**（仅作人工看图视觉参考），且严禁在 `2021–2025` 回炉调参。
 - **全量回归与自动化验收**：
   - **`Set A (A01 ~ A20, n=20)` 回归零退化**：`G4 Coverage 16/20 (80.0%)`、`G4 In-Coverage Hit 13/16 (81.2%)`、`G4 Overall Hit 14/20 (70.0%)`、`G5b Recall 52/54 (96.3%)`、`G7 Causal 20/20 (100.0%)`。
   - **全套自动化验收**：`uv run pytest -q` **`185 passed`** · POC-1 离线 **`GO (PASSED)`** · 知识库 **`FULL_BOOK_AUDIT_PASSED`**。
 
 ### 0.4 新会话直接接着干的下一步
-1. **向用户确认 Layer-1 底座定版与 `main` 合入时机**：确认 Stage 2 关键位保留为纯图表参考（或加开关默认隐藏）后，是否将 `fix/pa-v31-layer1-hardening` 合并进 `main` 上线 Telegram 实盘（在此之前严禁碰 `main`）。
-2. **公开仓库 `Set B` 清理待拍板**：等待用户确认是否从公开仓移除 `data/holdout_v2/set_b_sealed/` 与 manifest，未来终验改在本地私有目录另抽样本。
-3. **解锁 PA V3.0 AI Pass-1 / Pass-2（M4/M5）**：Layer-1 底座定版合入 `main` 后进入 M4/M5。
+1. **实盘观察新版 Layer-1 出图与 Telegram `/analyze`、`/scan` 表现**：确认本机 `auto_run_windows.ps1` 自动拉取新版 `main` 后的出图清晰度与结构判别效果。
+2. **解锁 PA V3.1 AI Pass-1 / Pass-2（M4/M5）**：Layer-1 确定性底座已定版上线 `main`，后续可开启新分支推进 M4（ES/NQ 历史样本校准与独立评估）与 M5（Shadow Mode 灰度验证）。
+3. **可选后续**：按用户需要安排 Gemini 503/429 冷却表优化或调整图面参考线显示开关。
 
 ---
 

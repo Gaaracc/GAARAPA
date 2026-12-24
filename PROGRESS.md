@@ -1,18 +1,19 @@
 # PROGRESS.md — 美股 Al Brooks PA + Telegram 宏观机器人推进记录
 
-## 当前阶段（PA V3.1 Layer-1 Stage 1/2 完工 + Stage 3 100 股 × 13 年关键位回测完结：`FAIL` → Fail-Closed 永久隔离 · `185 passed`）
-- **仓库与分支**：GitHub 已更名为 **`Gaaracc/GAARAPA`**（`PUBLIC`）；`origin/main` 停在 `61fd29d`（`A01~A10` 版本），本轮 Stage 1/2/3 改动与报告均在 **`fix/pa-v31-layer1-hardening`**（严格未合入 `main`）。
+## 当前阶段（PA V3.1 Layer-1 定版已合入 `main` 上线 · Stage 1/2/3 全完结 · `185 passed`）
+- **仓库与分支**：GitHub 已更名为 **`Gaaracc/GAARAPA`**（`PUBLIC`）；`fix/pa-v31-layer1-hardening` 已获用户确认 **Fast-Forward 合入 `main` 并推送 `origin/main` 上线**（本机 `auto_run_windows.ps1` 自动热更新 Telegram 机器人）。
 - **最新里程碑（2026-12-16 ～ 12-24）**：
   - [x] **Layer-1 确定性底座全面硬化 + 图表可读性重构（已合入 `main`）**：下线重绘 `LIVE_*` 摆动点、SMA(20) 因果 Wilder ATR + `atr_warmup < 40`、固定 `±0.07` 解耦效率不确定带、`BPA-NEV-003` 中轴滞回带、仅保留未破位有效 `MHL/MLH`、多周期区分色 EMA20（`1H` 蓝 / `1D` 橙 / `1W` 紫）与多/空通道段实绘。
   - [x] **构建 2022–2024 独立时间外防污染盲标集**：`Set A`（20 张纯裸 K+EMA20 图 `A01..A20`）与物理封存 `Set B`（20 份原始 Parquet `B01..B20`），落地 `scripts/eval_holdout_set.py`。
   - [x] **`A01 ~ A10` 冻结盲标 + 五项第一性原理升级 & 下游安全加固（已合入 `main` · `164 passed`）**：巨幅跳空断点 `SPIKE` + `GAP_BREAKOUT_MM`、前 TR 右延与前导错侧平台剥离、末端趋势转 TR 切分、合并重拟合校验、`effective_market_cycle` 与 `MeasuredMoveLevel` `ACTIVE/REACHED` 下游全收口、`EngineThresholds` 8 项新阈值收口 + `fit_cache` 提速。
-  - [x] **`A11 ~ A15` 冻结盲标 + 6 大通用升级 + 因果冻结 TR 边界与 AI 隔离（`fix/pa-v31-layer1-hardening` · `178 passed`）**：改码前纯 OOS 达 `G4 覆盖内 3/3 (100%) / G5b 14/15`；落地独立可嵌套叠加层（AI 隔离）、三态缺口与 MM 生命周期、因果逐棒冻结 Core TR 边界 + 四态突破状态机 + `validator/scanner/llm_vision` 全链路风控联动，以及收敛三角跨段防偷取约束。
+  - [x] **`A11 ~ A15` 冻结盲标 + 6 大通用升级 + 因果冻结 TR 边界与 AI 隔离（已合入 `main` · `178 passed`）**：改码前纯 OOS 达 `G4 覆盖内 3/3 (100%) / G5b 14/15`；落地独立可嵌套叠加层（AI 隔离）、三态缺口与 MM 生命周期、因果逐棒冻结 Core TR 边界 + 四态突破状态机 + `validator/scanner/llm_vision` 全链路风控联动，以及收敛三角跨段防偷取约束。
   - [x] **`A16 ~ A20` 冻结盲标（`Set A 20/20` 完结）+ 零改码纯 OOS 验收（`4cefba4`）**：纯 OOS 达 `G4 Coverage 4/5 (80.0%)`、`G4 In-Coverage Hit 2/4 (50.0%，同向族 3/4)`、`G5b 12/14 (85.7%)`、`G6 ±4 9/17 (52.9%，8 处 0 根命中)`、`G7 5/5 (100%)`。
   - [x] **单边摆动趋势线 + 跳空断层守卫与 `GAP_PULLBACK` 18 根横盘释放（`3419caf`）**：Set A 20 题回归达 `G4 Coverage 16/20 (80.0%) / In-Coverage Hit 13/16 (81.2%) / G5b 52/54 (96.3%) / G7 20/20 (100%)`。
   - [x] **Stage 1 因果冻结边界加固（`65e91c6`、`d2410e0`）**：逐根因果冻结追踪 `track_causal_tr_freeze`（突破转通道保持冻结、假突破回区间保留旧边界、反向砸穿即刻翻边、超 `tr_freeze_max_bars` 置 `has_valid_tr_range=False` 并交由 `CODE-46-02` 通道自身高度拦截）、旧版关键位撤出 AI 输入。
   - [x] **Stage 2 反应验真关键位五态机（`4494d41`、`ccfd6d7` · `185 passed` + POC-1 `GO` + 知识库全绿）**：落地五态机（`BROKEN / REACTED / TOUCHING / APPROACHING / IDLE`）、历史有效反应 + 严格三步互换 + `B0` 量化信号 K 收盘触发（严禁 `B-1` 强突破泄漏），`horizontal_key_levels` 严格保持移出 AI 输入。
-  - [x] **Stage 3 预注册 100 股 × 13 年对照回测完结（裁决：`FAIL` → Fail-Closed 永久隔离）**：完成 [scripts/eval_key_level_baselines.py](scripts/eval_key_level_baselines.py) 与正式报告 [docs/stage3_key_level_backtest_report.md](docs/stage3_key_level_backtest_report.md)。冻结验收（`2021–2025`, `R_min=1.0`, `PRIMARY_CLOSE`）Gate 1 PASS（`12,872` vs `4,840`），但 Gate 2A/2B 均 FAIL（`1R: 48.68% / -0.0674 R` 显著跑输随机 `50.31% / -0.0348 R`，`Δp=-1.63%` Boot `[-2.99%,-0.32%]`；全部 3 时段 × 3 口径净 `E[R]` 全为负）；永久维持移出 AI 输入，严禁回炉调参。
-  - [ ] **下一步**：确认 Layer-1 底座定版（含 `Set B` 公开仓清理及 Stage 2 关键位是否保留纯图表参考）后合入 `main` → 解锁 V3.0 AI Pass-1 / Pass-2（M4/M5）。
+  - [x] **Stage 3 预注册 100 股 × 13 年对照回测完结（`9503fb9` · 裁决：`FAIL` → Fail-Closed 永久隔离）**：完成 [scripts/eval_key_level_baselines.py](scripts/eval_key_level_baselines.py) 与正式报告 [docs/stage3_key_level_backtest_report.md](docs/stage3_key_level_backtest_report.md)。冻结验收（`2021–2025`, `R_min=1.0`, `PRIMARY_CLOSE`）Gate 1 PASS（`12,872` vs `4,840`），但 Gate 2A/2B 均 FAIL；永久维持移出 AI 输入（保留为人工图面视觉参考），严禁回炉调参。
+  - [x] **正式合并 `main` 上线实盘（2026-12-24）**：`fix/pa-v31-layer1-hardening` 全量回归 `185/185` 通过后 Fast-Forward 合入 `main` 并推送 `origin/main`。
+  - [ ] **下一步**：观察实盘 Telegram 新版出图与运行表现 → 新开分支推进 PA V3.1 M4/M5（AI Pass-1 / Pass-2 校准与 Shadow Mode）。
 - **产品定稿（V2.2.1 生产加固版）**：纯美股正股 + 核心指数期货（`ES=F / NQ=F` + 自选美股池 + `^VIX`）；`1W/1D→1H` 两段式下钻；官方行情主源 `Alpaca SIP` + `Finnhub/yfinance`；公开电报免账号 `t.me/s/` 优先；PostgreSQL 16+（E 盘原生）；`TBL-15` 事务发件箱；双轨反推 MFE/MAE；\$0 额外 API 费优先。
 - **诚实理解度评分**：**`100.0%`**（`85%` 全书 26 章无损建卡 + `5%` 18 股真实 `Alpaca SIP` 实盘参数校准 + `10%` 10 题未见过真实美股历史盲测与多模态实图复核通关，详见 [docs/us_equity_calibration_and_blind10_report.md](docs/us_equity_calibration_and_blind10_report.md)）。
 
