@@ -634,4 +634,127 @@ async def test_analyze_stock_charts_end_to_end_smoke_with_cycle_uncertain(tmp_pa
     assert "原拟做多结构未通过 Layer-3 硬校验" in res.html_card
 
 
+def test_chart_renderer_english_abbr_no_prices_mm_ruler_and_no_key_levels(tmp_path: Path) -> None:
+    """Verify the chart simplification upgrade end-to-end:
+    1) Zero Chinese characters on any chart panel (1D Context, 1H Drilldown, 3-scale composite);
+    2) Structural line labels carry pure English PA abbreviations with NO price numbers;
+    3) MM renders as an in-place 3-bar uniform-color 3-line ruler (0 / 0.5 / 1) with ONLY target `1` labeled `MM`;
+    4) Speculative TR-height MM is NOT drawn while price stays INSIDE a TRADING_RANGE;
+    5) Unverified horizontal_key_levels are NEVER rendered on the chart."""
+    import re
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import pandas as pd
+
+    from src.chart_renderer import (
+        _plot_1h_drilldown_panel,
+        _plot_context_panel,
+        render_three_scale_charts,
+    )
+    from src.schemas import AnchorLine, HorizontalKeyLevel, HTFAnchors
+
+    root = Path(__file__).resolve().parents[1]
+    aapl_path = root / "data/holdout_v2/set_a_data/A17_AAPL_1D_2024-04-19.parquet"
+    if aapl_path.exists():
+        df_1d = pd.read_parquet(aapl_path)
+        df_1d.columns = [c.lower() for c in df_1d.columns]
+    else:
+        cases = {meta.case_id: (meta, htf, ltf) for meta, htf, ltf in generate_poc1_golden_cases()}
+        _, _, df_1d = cases["case_01_strong_bull_bo_follow_through"]
+
+    snap_1d = analyze_bpa_structure(df_1d, df_1d, "AAPL", htf_timeframe="1W", ltf_timeframe="1D")
+    # Inject a synthetic REACTED HorizontalKeyLevel to prove the renderer strictly ignores it!
+    fake_kl = HorizontalKeyLevel(
+        price=round(float(df_1d["close"].median()), 2),
+        origin_bar_idx=10,
+        last_touch_bar_idx=max(12, len(df_1d) - 2),
+        state="REACTED",
+        reaction_direction="BULL_REACTION",
+        reaction_count=6,
+        touch_count=6,
+        flip_verified=True,
+    )
+    snap_with_kl = snap_1d.model_copy(update={"horizontal_key_levels": [fake_kl]})
+
+    fig, ax = plt.subplots(figsize=(14, 7.6), dpi=120)
+    _plot_context_panel(ax, df_1d, snap_with_kl)
+    texts = [t.get_text() for t in ax.texts]
+    title = ax.get_title()
+    # 1) Zero CJK anywhere
+    assert not any(re.search(r"[\u4e00-\u9fff]", s) for s in texts + [title]), f"Unexpected CJK on chart: {texts} | {title}"
+    # 2) Zero Key Level labels or purple KL lines
+    assert not any("KL" in s or "关键位" in s for s in texts), f"Key level leaked onto chart: {texts}"
+    assert not any(ln.get_color() == "#6D28D9" for ln in ax.lines), "Purple horizontal key level line should not be drawn"
+
+    if aapl_path.exists():
+        # 3) Verify pure English PA tags & NO price digits on structural line labels
+        assert "BO Dn" in texts
+        assert "MM" in texts
+        assert texts.count("MM") == 1, f"Expected ONLY target 1 labeled 'MM' (zero labels on 0/0.5), got {texts}"
+        structural_tags = [
+            s for s in texts
+            if s != title
+            and not re.fullmatch(r"\s*\d+\.\d+\s*", s)
+            and "EMA20" not in s
+            and " · " not in s
+        ]
+        for s in structural_tags:
+            if s in {"DT1", "DT2", "DB1", "DB2", "50%", "61.8%"}:
+                continue
+            assert not re.search(r"\d+\.\d+", s), f"Price number leaked onto structural label: {s!r}"
+
+        # Verify exactly 3 sky-blue 3-bar horizontal MM lines (0 / 0.5 / 1), placed in-place (not pushed to right edge!)
+        mm_lines = [
+            ln for ln in ax.lines
+            if ln.get_color() == "#0284C7"
+            and len(ln.get_xdata()) == 2
+            and abs(float(ln.get_ydata()[0]) - float(ln.get_ydata()[1])) < 1e-6
+            and abs((float(ln.get_xdata()[1]) - float(ln.get_xdata()[0])) - 3.0) < 1e-3
+        ]
+        assert len(mm_lines) == 3, f"Expected 3 horizontal 3-bar sky-blue MM ruler lines (0/0.5/1), found {len(mm_lines)}"
+        ys_mm = sorted(float(ln.get_ydata()[0]) for ln in mm_lines)
+        assert abs((ys_mm[2] - ys_mm[1]) - (ys_mm[1] - ys_mm[0])) < 1e-2, f"MM ruler lines not equidistant: {ys_mm}"
+        n_vis = min(100, len(df_1d))
+        assert all(float(ln.get_xdata()[1]) < n_vis - 2.5 for ln in mm_lines), "MM ruler should sit in-place, not in right margin"
+    plt.close(fig)
+
+    # 4) Verify TR-inside suppresses speculative TR-height MM & 1H drilldown translates Chinese AnchorLine labels to English
+    nq_path = root / "data/holdout_v2/set_a_data/A09_NQ_F_1H_2024-11-26.parquet"
+    if nq_path.exists():
+        df_1h = pd.read_parquet(nq_path)
+        df_1h.columns = [c.lower() for c in df_1h.columns]
+        snap_1h = analyze_bpa_structure(df_1h, df_1h, "NQ=F", htf_timeframe="1D", ltf_timeframe="1H")
+        fig2, ax2 = plt.subplots(figsize=(14, 7.6), dpi=120)
+        _plot_context_panel(ax2, df_1h, snap_1h)
+        texts_tr = [t.get_text() for t in ax2.texts]
+        assert "MM" not in texts_tr, f"Speculative TR-height MM should not render when price is INSIDE range: {texts_tr}"
+        assert not any(re.search(r"[\u4e00-\u9fff]", s) for s in texts_tr), f"CJK found on 1H context: {texts_tr}"
+        plt.close(fig2)
+
+        c_last = float(df_1h["close"].iloc[-1])
+        htf_anc = HTFAnchors(
+            symbol="NQ=F",
+            as_of_1d_close_utc=datetime(2024, 11, 26, 21, 0, tzinfo=timezone.utc),
+            htf_1w_cycle="TIGHT_BULL_CHANNEL",
+            htf_1d_cycle="BROAD_BULL_CHANNEL",
+            always_in_1d="ALWAYS_IN_LONG",
+            anchor_lines=[
+                AnchorLine(kind="1D_BO_POINT", price=round(c_last * 0.996, 2), label="1D 突破回踩点"),
+                AnchorLine(kind="1D_MAJOR_HL", price=round(c_last * 0.992, 2), label="MHL主支撑"),
+            ],
+        )
+        fig3, ax3 = plt.subplots(figsize=(14, 7.6), dpi=120)
+        _plot_1h_drilldown_panel(ax3, df_1h, snap_1h, htf_anchors=htf_anc)
+        texts_1h = [t.get_text() for t in ax3.texts]
+        assert not any(re.search(r"[\u4e00-\u9fff]", s) for s in texts_1h + [ax3.get_title()]), f"CJK found on 1H drilldown: {texts_1h}"
+        assert "1D BOS" in texts_1h and "1D MHL" in texts_1h
+        plt.close(fig3)
+
+    # 5) 3-scale composite smoke check
+    paths = render_three_scale_charts(df_1d, df_1d, snap_1d, tmp_path, "en_mm_smoke")
+    assert paths["combined"].exists() and paths["combined"].stat().st_size > 10_000
+
+
+
 

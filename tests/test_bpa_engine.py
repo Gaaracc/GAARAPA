@@ -1752,7 +1752,91 @@ def test_stage2_key_level_five_states_3step_flip_midline_filter_and_ai_exclusion
     assert "horizontal_key_levels" not in snap_full.to_compact_prompt_dict()
 
 
+def test_measured_move_three_point_anchors_equidistant_and_prompt_excluded() -> None:
+    """Every populated MeasuredMoveLevel (0=base_price, 0.5=mid_price, 1=price) must satisfy exact equidistant
+    geometry and remain excluded from to_compact_prompt_dict() so AI prompt tokens stay unchanged."""
+    from pathlib import Path
+    import numpy as np
+
+    # 1) Synthetic TR (248..265) + 2-bar confirmed upward breakout -> triggers PRIOR_TR_BREAKOUT_MM + MM_RANGE_UP/DOWN
+    xs = np.arange(70, dtype=float)
+    base_c = 256.5 + 6.5 * np.sin(xs * 0.48)
+    base_o = np.concatenate([[256.5], base_c[:-1]])
+    base_h = np.maximum(base_o, base_c) + 1.8
+    base_l = np.minimum(base_o, base_c) - 1.8
+    o = np.concatenate([base_o, [264.0, 270.0]])
+    h = np.concatenate([base_h, [271.2, 276.5]])
+    l = np.concatenate([base_l, [263.5, 269.2]])
+    c = np.concatenate([base_c, [270.4, 275.5]])
+    df_1w, df_1d = _make_synthetic_ohlc(o, h, l, c)
+    snap = analyze_bpa_structure(df_1w, df_1d, "SYN_MM_3PT", htf_timeframe="1W", ltf_timeframe="1D")
+
+    mms_with_3pt = [m for m in snap.measured_moves if m.base_price is not None and m.mid_price is not None]
+    assert len(mms_with_3pt) >= 2, f"Expected >=2 MMs with 0/0.5/1 anchors, got {snap.measured_moves}"
+    for m in mms_with_3pt:
+        leg_a = m.mid_price - m.base_price
+        leg_b = m.price - m.mid_price
+        assert abs(leg_a - leg_b) < 1e-2, f"Non-equidistant MM {m.basis}: 0={m.base_price}, 0.5={m.mid_price}, 1={m.price}"
+
+    # Verify AI prompt compact dict excludes base_price & mid_price
+    prompt_dict = snap.to_compact_prompt_dict()
+    assert prompt_dict.get("measured_moves"), f"Expected non-empty measured_moves in prompt_dict: {prompt_dict.keys()}"
+    for pm in prompt_dict["measured_moves"]:
+        assert "base_price" not in pm, f"base_price leaked into AI prompt dict: {pm}"
+        assert "mid_price" not in pm, f"mid_price leaked into AI prompt dict: {pm}"
+
+    # 2) Also verify GAP_BREAKOUT_MM on Set A NVDA A10 if present in repo
+    nvda_p = Path(__file__).resolve().parents[1] / "data/holdout_v2/set_a_data/A10_NVDA_1D_2023-06-15.parquet"
+    if nvda_p.exists():
+        df_nv = pd.read_parquet(nvda_p)
+        df_nv.columns = [col.lower() for col in df_nv.columns]
+        snap_nv = analyze_bpa_structure(df_nv, df_nv, "NVDA", htf_timeframe="1W", ltf_timeframe="1D")
+        gap_mms = [m for m in snap_nv.measured_moves if m.basis == "GAP_BREAKOUT_MM"]
+        assert gap_mms and gap_mms[0].base_price is not None and gap_mms[0].mid_price is not None
+        g0 = gap_mms[0]
+        assert abs((g0.price - g0.mid_price) - (g0.mid_price - g0.base_price)) < 1e-2
 
 
+def test_nested_tr_overlay_stays_causally_frozen_on_trailing_breakout() -> None:
+    """Nested TRADING_RANGE overlay (_eval_horizontal_core_tr) must use causal frozen TR bounds so a trailing
+    downward breakout bar breaks cleanly OUTSIDE the gray TR box instead of stretching its bottom edge down."""
+    from pathlib import Path
+    import numpy as np
 
+    # 1) Synthetic Bear Channel (200 -> 172 over 45 bars) -> Nested TR (168..178 over 35 bars) -> Breakout bar (low=163.0, close=164.0)
+    n_bear = 45
+    bear_c = np.linspace(200.0, 173.0, n_bear) + 1.4 * np.sin(np.arange(n_bear) * 0.7)
+    bear_o = np.concatenate([[201.0], bear_c[:-1]])
+    bear_h = np.maximum(bear_o, bear_c) + 1.2
+    bear_l = np.minimum(bear_o, bear_c) - 1.2
 
+    n_tr = 35
+    tr_xs = np.arange(n_tr, dtype=float)
+    tr_c = 173.0 + 3.6 * np.sin(tr_xs * 0.62)
+    tr_o = np.concatenate([[173.0], tr_c[:-1]])
+    tr_h = np.maximum(tr_o, tr_c) + 1.3
+    tr_l = np.minimum(tr_o, tr_c) - 1.3
+
+    o = np.concatenate([bear_o, tr_o, [168.5]])
+    h = np.concatenate([bear_h, tr_h, [168.8]])
+    l = np.concatenate([bear_l, tr_l, [162.8]])
+    c = np.concatenate([bear_c, tr_c, [163.4]])
+    df_1w, df_1d = _make_synthetic_ohlc(o, h, l, c)
+    snap = analyze_bpa_structure(df_1w, df_1d, "SYN_NESTED_TR_BO", htf_timeframe="1W", ltf_timeframe="1D")
+    nested_trs = [ov for ov in snap.structural_overlays if ov.kind == "TRADING_RANGE"]
+    for ov in nested_trs:
+        assert min(ov.lower_start, ov.lower_end) > 165.0, (
+            f"Nested TR bottom stretched down to trailing breakout bar low (162.8): {ov}"
+        )
+
+    # 2) Real Set A AAPL A17 regression: trailing 2024-04-19 bar (low=164.08, close=165.00) must break BELOW frozen nested TR box
+    aapl_p = Path(__file__).resolve().parents[1] / "data/holdout_v2/set_a_data/A17_AAPL_1D_2024-04-19.parquet"
+    if aapl_p.exists():
+        df_ap = pd.read_parquet(aapl_p)
+        df_ap.columns = [col.lower() for col in df_ap.columns]
+        snap_ap = analyze_bpa_structure(df_ap, df_ap, "AAPL", htf_timeframe="1W", ltf_timeframe="1D")
+        ap_trs = [ov for ov in snap_ap.structural_overlays if ov.kind == "TRADING_RANGE"]
+        assert ap_trs, "Expected nested TRADING_RANGE overlay on AAPL A17"
+        assert min(ap_trs[0].lower_start, ap_trs[0].lower_end) >= 166.0, (
+            f"AAPL A17 nested TR bottom should stay frozen near ~166.55, not stretched to 164.08: {ap_trs[0]}"
+        )

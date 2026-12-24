@@ -349,6 +349,14 @@ class MeasuredMoveLevel(BaseModel):
     direction: Literal["BULLISH", "BEARISH"]
     price: float
     basis: MeasuredMoveBasis
+    base_price: Optional[float] = Field(
+        default=None,
+        description="0.0 anchor price of the Measured Move leg (base extreme)",
+    )
+    mid_price: Optional[float] = Field(
+        default=None,
+        description="0.5 midpoint / neckline / breakout-edge price of the Measured Move",
+    )
     status: Literal["ACTIVE", "REACHED"] = Field(
         default="ACTIVE",
         description="ACTIVE=still ahead of current price and unreached since origin; REACHED=already achieved/surpassed",
@@ -554,7 +562,9 @@ class BPAStructureSnapshot(BaseModel):
             },
             "latest_bar_count": self.latest_bar_count,
             "confirmed_patterns": confirmed_only,
-            "measured_moves": [m.model_dump() for m in self.active_measured_moves[:4]],
+            "measured_moves": [
+                m.model_dump(exclude={"base_price", "mid_price"}) for m in self.active_measured_moves[:4]
+            ],
             # NOTE: Legacy touch-count `horizontal_key_levels` are excluded from AI input until the Stage 2/3
             # reaction state machine passes both Random-Walk and 1R/2R Out-of-Sample backtest gates.
             "recent_bars": [

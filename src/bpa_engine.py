@@ -782,6 +782,9 @@ def _detect_breakout_candidates(
                 direction="BULLISH",
                 price=round(mm_price, 6),
                 basis="2x breakout body projection",
+                base_price=round(float(o[0]), 6),
+                mid_price=round(float(c[-1]), 6),
+                origin_bar_idx=n - 2,
             )
         )
 
@@ -809,6 +812,9 @@ def _detect_breakout_candidates(
                 direction="BEARISH",
                 price=round(mm_price, 6),
                 basis="2x breakout body projection",
+                base_price=round(float(o[0]), 6),
+                mid_price=round(float(c[-1]), 6),
+                origin_bar_idx=n - 2,
             )
         )
 
@@ -821,6 +827,8 @@ def _detect_breakout_candidates(
                 direction="BULLISH",
                 price=round(range_high + tr_h, 6),
                 basis="Trading range height upward projection",
+                base_price=round(float(range_low), 6),
+                mid_price=round(float(range_high), 6),
             )
         )
         mms.append(
@@ -829,6 +837,8 @@ def _detect_breakout_candidates(
                 direction="BEARISH",
                 price=round(range_low - tr_h, 6),
                 basis="Trading range height downward projection",
+                base_price=round(float(range_high), 6),
+                mid_price=round(float(range_low), 6),
             )
         )
 
@@ -1654,6 +1664,8 @@ def classify_gaps_and_climax(
     # 2. Open micro-gaps across last 15 bars (CODE-11-05, CODE-47-02 Small Pullback Trend)
     open_bull_gaps = 0
     open_bear_gaps = 0
+    last_bull_gap_idx: Optional[int] = None
+    last_bear_gap_idx: Optional[int] = None
     scan_start = max(2, n - 18)
     for i in range(scan_start, n):
         # Bull micro-gap: bar[i].low > bar[i-2].high and remains unclosed by subsequent lows
@@ -1661,11 +1673,13 @@ def classify_gaps_and_climax(
             min_after = float(np.min(l[i:]))
             if min_after > h[i - 2]:
                 open_bull_gaps += 1
+                last_bull_gap_idx = i - 1
                 open_gap_edges.append(round(float(h[i - 2]), 4))
         if h[i] < l[i - 2]:
             max_after = float(np.max(h[i:]))
             if max_after < l[i - 2]:
                 open_bear_gaps += 1
+                last_bear_gap_idx = i - 1
                 open_gap_edges.append(round(float(l[i - 2]), 4))
 
     has_continuous_open_gaps = (open_bull_gaps >= 2) or (open_bear_gaps >= 2)
@@ -1689,6 +1703,9 @@ def classify_gaps_and_climax(
                     direction="BULLISH",
                     price=mm_price,
                     basis="CODE-11-02 Measuring Gap midpoint projection",
+                    base_price=round(leg_origin, 4),
+                    mid_price=round(gap_mid, 4),
+                    origin_bar_idx=last_bull_gap_idx,
                 )
             )
     elif open_bear_gaps >= 1 and cycle in ("SPIKE_BEAR", "TIGHT_BEAR_CHANNEL", "BROAD_BEAR_CHANNEL"):
@@ -1704,6 +1721,9 @@ def classify_gaps_and_climax(
                     direction="BEARISH",
                     price=mm_price,
                     basis="CODE-11-02 Measuring Gap midpoint projection",
+                    base_price=round(leg_origin, 4),
+                    mid_price=round(gap_mid, 4),
+                    origin_bar_idx=last_bear_gap_idx,
                 )
             )
 
@@ -1919,6 +1939,9 @@ def compute_p1_enhanced_flags_and_mms(
                         direction="BULLISH",
                         price=round(float(h[-1] + leg), 4),
                         basis="CODE-15-03 3-bar bull give-up leg projection",
+                        base_price=round(float(o[-3]), 4),
+                        mid_price=round(float(h[-1]), 4),
+                        origin_bar_idx=len(df) - 1,
                     )
                 )
         elif b3_bear:
@@ -1931,6 +1954,9 @@ def compute_p1_enhanced_flags_and_mms(
                         direction="BEARISH",
                         price=round(float(l[-1] - leg), 4),
                         basis="CODE-15-03 3-bar bear give-up leg projection",
+                        base_price=round(float(o[-3]), 4),
+                        mid_price=round(float(l[-1]), 4),
+                        origin_bar_idx=len(df) - 1,
                     )
                 )
 
@@ -3865,19 +3891,32 @@ def detect_independent_structural_overlays(
                 continue
             if _has_interior_giant_gap(s_cand, end_i, mult=2.0):
                 continue
-            cs, clo, chi, bo_bars = compute_core_tr_bounds(df, atr, s_cand, end_i, thresholds=thresholds)
-            span = end_i - cs + 1
-            if span < 18 or chi <= clo:
+            if require_near_close:
+                cs, clo, chi, bo_bars, bo_st, _ = compute_causal_frozen_tr_bounds(
+                    df, atr, s_cand, end_i, thresholds=thresholds
+                )
+            else:
+                cs, clo, chi, bo_bars = compute_core_tr_bounds(df, atr, s_cand, end_i, thresholds=thresholds)
+                bo_st = "INSIDE"
+            is_active_bo = bo_st in ("BO_ATTEMPT", "BREAKOUT_CONFIRMED")
+            core_end = (
+                min(end_i, bo_bars[0] - 1)
+                if (is_active_bo and bo_bars and bo_bars[0] > cs + 14)
+                else end_i
+            )
+            span = core_end - cs + 1
+            if span < 15 or (end_i - cs + 1) < 18 or chi <= clo:
                 continue
             tr_h = chi - clo
             if tr_h < 1.4 * atr_ref or tr_h > thresholds.nested_tr_max_width_atr * atr_ref:
                 continue
-            if require_near_close and not (clo - 0.50 * atr_ref <= closes[end_i] <= chi + 0.50 * atr_ref):
+            near_tol = 1.80 * atr_ref if is_active_bo else 0.50 * atr_ref
+            if require_near_close and not (clo - near_tol <= closes[end_i] <= chi + near_tol):
                 continue
 
-            sub_h = highs[cs : end_i + 1]
-            sub_l = lows[cs : end_i + 1]
-            sub_c = closes[cs : end_i + 1]
+            sub_h = highs[cs : core_end + 1]
+            sub_l = lows[cs : core_end + 1]
+            sub_c = closes[cs : core_end + 1]
             mids = 0.5 * (sub_h + sub_l)
             contain = float(np.mean((mids >= clo - 0.30 * atr_ref) & (mids <= chi + 0.30 * atr_ref)))
             if contain < 0.78:
@@ -5322,6 +5361,8 @@ def analyze_bpa_structure(
                     direction="BULLISH",
                     price=round(prior_tr_high + tr_height_bo, 4),
                     basis=MM_BASIS_PRIOR_TR_BREAKOUT,
+                    base_price=round(prior_tr_low, 4),
+                    mid_price=round(prior_tr_high, 4),
                     origin_bar_idx=prior_tr_end_idx,
                 ),
             )
@@ -5337,6 +5378,8 @@ def analyze_bpa_structure(
                     direction="BEARISH",
                     price=round(prior_tr_low - tr_height_bo, 4),
                     basis=MM_BASIS_PRIOR_TR_BREAKOUT,
+                    base_price=round(prior_tr_high, 4),
+                    mid_price=round(prior_tr_low, 4),
                     origin_bar_idx=prior_tr_end_idx,
                 ),
             )
@@ -5356,6 +5399,8 @@ def analyze_bpa_structure(
                             direction="BULLISH",
                             price=round(gap_mid + (gap_mid - pre_base), 4),
                             basis=MM_BASIS_GAP_BREAKOUT,
+                            base_price=round(pre_base, 4),
+                            mid_price=round(gap_mid, 4),
                             origin_bar_idx=g_idx,
                         ),
                     )
@@ -5370,6 +5415,8 @@ def analyze_bpa_structure(
                             direction="BEARISH",
                             price=round(gap_mid - (pre_top - gap_mid), 4),
                             basis=MM_BASIS_GAP_BREAKOUT,
+                            base_price=round(pre_top, 4),
+                            mid_price=round(gap_mid, 4),
                             origin_bar_idx=g_idx,
                         ),
                     )
