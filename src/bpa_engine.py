@@ -76,6 +76,7 @@ class EngineThresholds:
     # Core TR density/multi-touch, causal frozen breakout buffer & independent nested overlay thresholds
     tr_outlier_spike_atr: float = 0.95
     tr_breakout_buffer_atr: float = 0.15
+    tr_freeze_max_bars: int = 20
     tr_flat_max_width_atr: float = 4.6
     tr_flat_max_slope: float = 0.025
     nested_tr_max_width_atr: float = 5.8
@@ -2600,8 +2601,8 @@ def track_causal_tr_freeze(
         int,
         float,
         float,
-        Literal["BO_ATTEMPT", "BREAKOUT_CONFIRMED"],
-        Literal["UP", "DOWN"],
+        Literal["INSIDE", "TEST", "BO_ATTEMPT", "BREAKOUT_CONFIRMED"],
+        Literal["NONE", "UP", "DOWN"],
     ]
 ]:
     """Segment-independent, strictly causal bar-by-bar TR breakout freeze tracker.
@@ -2610,14 +2611,18 @@ def track_causal_tr_freeze(
     chronologically over `df`:
     1) Freezes a genuine pre-breakout horizontal TR `(lo, hi)` when bar `t` closes beyond
        `edge ± tr_breakout_buffer_atr * ATR[t-1]`.
-    2) Keeps `(lo, hi)` frozen across Day-1..8+ even after the active cycle transitions from
-       TRADING_RANGE -> SPIKE -> TIGHT/BROAD_CHANNEL.
-    3) Unfreezes or flips immediately on exact structural exits:
-       - Close returns inside `[lo - buf, hi + buf]` -> UNFREEZE immediately.
+    2) Keeps `(lo, hi)` frozen across Day-1..tr_freeze_max_bars even after the active cycle
+       transitions from TRADING_RANGE -> SPIKE -> TIGHT/BROAD_CHANNEL.
+    3) Handles all structural exits cleanly:
+       - Close snaps back inside `[lo - buf, hi + buf]` -> exit breakout state, AND retain
+         the original `(lo, hi)` as `reclaimed_tr` so failed-breakout highs/lows never inflate
+         the range (e.g., 5-bar failed breakout snapping back to midline still yields ~0.41 pos!).
        - Direct opposite-side piercing (e.g. UP breakout slams straight below `lo - buf`) ->
          immediately flip `bo_dir` to `"DOWN"` (`consec_out = 1`, `BO_ATTEMPT`), never stuck in old side.
+       - Continuous breakout exceeds `tr_freeze_max_bars` (default 20) -> graduate cleanly to
+         mature trend state (expire TR breakout freeze & exemption).
        - New independent horizontal TR establishes outside the old box (`>= 15` bars fitting
-         `TRADING_RANGE` with `>= 2` touches on both sides) -> UNFREEZE immediately.
+         `TRADING_RANGE` with `>= 2` touches on both sides) -> unfreeze onto new TR immediately.
     """
     n = len(df)
     if n < 20:
@@ -2634,6 +2639,8 @@ def track_causal_tr_freeze(
     abs_diff[0] = 0.0
     path_cs = np.cumsum(abs_diff)
 
+    max_freeze_bars = max(10, int(thresholds.tr_freeze_max_bars))
+
     frozen_tr_start = -1
     frozen_tr_end = -1
     frozen_lo = 0.0
@@ -2641,6 +2648,10 @@ def track_causal_tr_freeze(
     frozen_dir: Literal["NONE", "UP", "DOWN"] = "NONE"
     consec_out = 0
     bo_start_idx = -1
+    # (tr_start, tr_end, lo, hi, return_bar_idx) when a failed breakout snapped back inside original TR
+    reclaimed_tr: Optional[tuple[int, int, float, float, int]] = None
+    # Prevents re-freezing on bars from an already-expired breakout's stale TR
+    min_fresh_tr_start = 0
 
     scan_start = max(18, n - 85)
     for t in range(scan_start, n):
@@ -2648,7 +2659,79 @@ def track_causal_tr_freeze(
         buf = thresholds.tr_breakout_buffer_atr * atr_prev
         c_t = float(closes[t])
 
-        if frozen_dir == "NONE":
+        if frozen_dir != "NONE":
+            out_up = c_t > frozen_hi + buf
+            out_dn = c_t < frozen_lo - buf
+            if not out_up and not out_dn:
+                # Failed breakout snapped back inside: release breakout freeze, keep original TR bounds!
+                reclaimed_tr = (frozen_tr_start, frozen_tr_end, frozen_lo, frozen_hi, t)
+                frozen_dir = "NONE"
+                consec_out = 0
+                bo_start_idx = -1
+            elif (frozen_dir == "UP" and out_dn) or (frozen_dir == "DOWN" and out_up):
+                # Direct opposite-side piercing: immediately flip breakout direction (never stuck in old side)
+                frozen_dir = "DOWN" if out_dn else "UP"
+                consec_out = 1
+                bo_start_idx = t
+                reclaimed_tr = None
+            else:
+                # Continued same-side breakout
+                consec_out += 1
+                bars_out = t - bo_start_idx + 1
+                if consec_out > max_freeze_bars:
+                    # Mature trend transition: breakout freeze & TR exemption expire after tr_freeze_max_bars
+                    frozen_dir = "NONE"
+                    consec_out = 0
+                    bo_start_idx = -1
+                    reclaimed_tr = None
+                    min_fresh_tr_start = max(min_fresh_tr_start, t - 1)
+                elif bars_out >= 15 and ((bars_out % 3 == 0) or t == n - 1):
+                    # Test both full post-BO span (<=30) and trailing sideways sub-span (<=20, excluding launch spike)
+                    sub_ws: list[int] = []
+                    for w_s in (min(bars_out, 30), min(bars_out, 20)):
+                        if w_s >= 15 and w_s not in sub_ws:
+                            sub_ws.append(w_s)
+                    for w_new in sub_ws:
+                        path_new = float(path_cs[t] - path_cs[t - w_new + 1])
+                        eff_new = abs(float(closes[t] - closes[t - w_new + 1])) / max(path_new, 1e-9)
+                        if eff_new > thresholds.tr_efficiency_max + 0.12:
+                            continue
+                        ch_new = fit_channel_window(
+                            df.iloc[: t + 1],
+                            atr.iloc[: t + 1],
+                            ema20.iloc[: t + 1],
+                            window_bars=w_new,
+                            thresholds=thresholds,
+                        )
+                        if (
+                            ch_new.classification == "TRADING_RANGE"
+                            and ch_new.upper_touches >= 2
+                            and ch_new.lower_touches >= 2
+                        ):
+                            # Unfreeze condition #2: a new independent horizontal TR established outside old box
+                            frozen_dir = "NONE"
+                            consec_out = 0
+                            bo_start_idx = -1
+                            reclaimed_tr = None
+                            min_fresh_tr_start = max(min_fresh_tr_start, t - w_new + 1)
+                            break
+        elif reclaimed_tr is not None:
+            r_s, r_e, r_lo, r_hi, r_ret = reclaimed_tr
+            if c_t > r_hi + buf:
+                frozen_tr_start, frozen_tr_end, frozen_lo, frozen_hi = r_s, r_e, r_lo, r_hi
+                frozen_dir = "UP"
+                consec_out = 1
+                bo_start_idx = t
+                reclaimed_tr = None
+            elif c_t < r_lo - buf:
+                frozen_tr_start, frozen_tr_end, frozen_lo, frozen_hi = r_s, r_e, r_lo, r_hi
+                frozen_dir = "DOWN"
+                consec_out = 1
+                bo_start_idx = t
+                reclaimed_tr = None
+            elif (t - r_ret) > max_freeze_bars:
+                reclaimed_tr = None
+        else:
             # Cheap O(1) pre-check: bar t must clear trailing 15-bar closes AND 90/10th bar extremes
             win_c = closes[t - 15 : t]
             is_up_cand = c_t > float(np.max(win_c)) and c_t > float(np.percentile(highs[t - 15 : t], 90))
@@ -2657,9 +2740,12 @@ def track_causal_tr_freeze(
                 continue
 
             # Check if a genuine horizontal TR sits immediately before bar t (strictly causal: df.iloc[:t])
+            avail_bars = t - min_fresh_tr_start
+            if avail_bars < 18:
+                continue
             cand_ws: list[int] = []
             for w_raw in (50, 30, 18):
-                w_c = min(t, w_raw)
+                w_c = min(avail_bars, w_raw)
                 if w_c >= 18 and w_c not in cand_ws:
                     cand_ws.append(w_c)
 
@@ -2705,58 +2791,24 @@ def track_causal_tr_freeze(
                             consec_out = 1
                             bo_start_idx = t
                             break
-        else:
-            out_up = c_t > frozen_hi + buf
-            out_dn = c_t < frozen_lo - buf
-            if not out_up and not out_dn:
-                # Unfreeze condition #1: close returned inside original frozen TR
-                frozen_dir = "NONE"
-                consec_out = 0
-                bo_start_idx = -1
-            elif (frozen_dir == "UP" and out_dn) or (frozen_dir == "DOWN" and out_up):
-                # Direct opposite-side piercing: immediately flip breakout direction (never stuck in old side)
-                frozen_dir = "DOWN" if out_dn else "UP"
-                consec_out = 1
-                bo_start_idx = t
-            else:
-                # Continued same-side breakout
-                consec_out += 1
-                bars_out = t - bo_start_idx + 1
-                if bars_out >= 15 and ((bars_out % 3 == 0) or t == n - 1):
-                    # Test both full post-BO span (<=30) and trailing sideways sub-span (<=20, excluding launch spike)
-                    sub_ws: list[int] = []
-                    for w_s in (min(bars_out, 30), min(bars_out, 20)):
-                        if w_s >= 15 and w_s not in sub_ws:
-                            sub_ws.append(w_s)
-                    for w_new in sub_ws:
-                        path_new = float(path_cs[t] - path_cs[t - w_new + 1])
-                        eff_new = abs(float(closes[t] - closes[t - w_new + 1])) / max(path_new, 1e-9)
-                        if eff_new > thresholds.tr_efficiency_max + 0.12:
-                            continue
-                        ch_new = fit_channel_window(
-                            df.iloc[: t + 1],
-                            atr.iloc[: t + 1],
-                            ema20.iloc[: t + 1],
-                            window_bars=w_new,
-                            thresholds=thresholds,
-                        )
-                        if (
-                            ch_new.classification == "TRADING_RANGE"
-                            and ch_new.upper_touches >= 2
-                            and ch_new.lower_touches >= 2
-                        ):
-                            # Unfreeze condition #2: a new independent horizontal TR established outside old box
-                            frozen_dir = "NONE"
-                            consec_out = 0
-                            bo_start_idx = -1
-                            break
 
-    if frozen_dir == "NONE":
-        return None
-    bo_st: Literal["BO_ATTEMPT", "BREAKOUT_CONFIRMED"] = (
-        "BREAKOUT_CONFIRMED" if consec_out >= 2 else "BO_ATTEMPT"
-    )
-    return frozen_tr_start, frozen_tr_end, float(frozen_lo), float(frozen_hi), bo_st, frozen_dir
+    if frozen_dir != "NONE":
+        bo_st: Literal["INSIDE", "TEST", "BO_ATTEMPT", "BREAKOUT_CONFIRMED"] = (
+            "BREAKOUT_CONFIRMED" if consec_out >= 2 else "BO_ATTEMPT"
+        )
+        return frozen_tr_start, frozen_tr_end, float(frozen_lo), float(frozen_hi), bo_st, frozen_dir
+
+    if reclaimed_tr is not None:
+        r_s, r_e, r_lo, r_hi, _ = reclaimed_tr
+        ret_st: Literal["INSIDE", "TEST", "BO_ATTEMPT", "BREAKOUT_CONFIRMED"] = "INSIDE"
+        ret_dr: Literal["NONE", "UP", "DOWN"] = "NONE"
+        if float(highs[-1]) > r_hi:
+            ret_st, ret_dr = "TEST", "UP"
+        elif float(lows[-1]) < r_lo:
+            ret_st, ret_dr = "TEST", "DOWN"
+        return r_s, r_e, float(r_lo), float(r_hi), ret_st, ret_dr
+
+    return None
 
 
 def detect_horizontal_key_levels(
@@ -4918,7 +4970,7 @@ def analyze_bpa_structure(
             tr_breakout_state = f_st
             tr_breakout_direction = f_dr
             is_frozen_tr_bounds = True
-            if prior_tr_high is None or prior_tr_low is None:
+            if f_st in ("BO_ATTEMPT", "BREAKOUT_CONFIRMED") and (prior_tr_high is None or prior_tr_low is None):
                 prior_tr_start_idx = f_s
                 prior_tr_end_idx = f_e
                 prior_tr_low = f_lo

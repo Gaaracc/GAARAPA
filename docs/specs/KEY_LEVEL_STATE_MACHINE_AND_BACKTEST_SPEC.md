@@ -73,8 +73,8 @@
 | 优先级 | 状态 (`state`) | 精确判定条件（基于 `<= B0` 已闭合 K 线） | 图表展示 | AI 输入资格（需 Stage 3 通过后） |
 | :---: | :--- | :--- | :--- | :---: |
 | 1 | **`BROKEN`** | 最近一次事件为有效收盘击穿（连续 2 根超 `B_break * ATR` 或单根强势超 `0.50 * ATR`），且尚未出现对侧回踩测试 | 淡化/截断于突破点，不争视觉 | **禁止** |
-| 2 | **`REACTED`** | 非 `BROKEN`；满足 1.3 节 `B0` 量化信号 K 反应（`BULL_REACTION` / `BEAR_REACTION`） | 亮靛蓝实/点划线 + 标注 `已反应·顺势/逆势` | **允许（核心）** |
-| 3 | **`TOUCHING`** | 非 `BROKEN / REACTED`；`B0` 或 `B-1` 价格区间与 `[L - zone_tol, L + zone_tol]` 相交，且未有效击穿 | 靛蓝虚点线 + 标注 `触及中` | **允许（提示观察）** |
+| 2 | **`REACTED`** | 非 `BROKEN`；满足 1.3 节 `B0` 量化信号 K 反应（`BULL_REACTION` / `BEAR_REACTION`） | 亮靛蓝实/点划线 + 标注 `已反应·顺势/逆势` | **仅限 `1D 美股正股/ETF` 且 `with_trend=True`（须过 Stage 3）** |
+| 3 | **`TOUCHING`** | 非 `BROKEN / REACTED`；`B0` 或 `B-1` 价格区间与 `[L - zone_tol, L + zone_tol]` 相交，且未有效击穿 | 靛蓝虚点线 + 标注 `触及中` | **禁止（未在 Stage 3 单独回测前不放行）** |
 | 4 | **`APPROACHING`** | 非前三态；未破位且 `|close[B0] - L| <= key_level_approach_atr * ATR`（默认 `0.75 ATR`） | 浅灰蓝细虚线 + 标注 `接近` | **禁止** |
 | 5 | **`IDLE`** | 未破位且 `|close[B0] - L| > key_level_approach_atr * ATR`（离现价远且未破） | 默认不画（保持图面干净，仅保留在调试对象中或过滤） | **禁止** |
 
@@ -85,7 +85,7 @@
    - 有效大周期为空头（`SPIKE_BEAR / TIGHT_BEAR_CHANNEL / BROAD_BEAR_CHANNEL`）：仅 `BEAR_REACTION` 为 `with_trend = True`；
    - `TRADING_RANGE`：下沿 35% 以内 `BULL_REACTION` 或上沿 65% 以上 `BEAR_REACTION` 为 `with_trend = True`（高抛低吸顺区间结构）；
    - `UNCERTAIN`：`with_trend = False`（保守不标顺势）。
-   - **职责边界**：Layer-1 仅提供客观状态与 `with_trend`，不生成主观下单建议；逆势反应在 Layer-2/3 仅作风险/减仓提示，不单独出单。
+   - **职责边界**：Layer-1 仅提供客观状态与 `with_trend`，不生成主观下单建议；逆势反应（`with_trend = False`）不进 AI 放行白名单，仅作图表提示。
 2. **排序规则（彻底废除按总触及次数排序）**：
    - 仅保留非 `IDLE` 的活跃位参与展示与截断（最多 2 条，相互间距 `>= 1.35 * ATR`）；
    - 排序键由高到低：`(state_priority [REACTED=3 > TOUCHING=2 > APPROACHING=1 > BROKEN=0], flip_verified, with_trend, recent_reaction_crispness, -distance_atr, -bars_since_last_reaction)`。
@@ -108,25 +108,25 @@
 1. **固定标的池（执行前锁定，严禁事后挑股）**：
    - 采用固定 **100 只高流动性美股大盘股与核心 ETF**（标普 100 成分股 + `SPY/QQQ/IWM/SMH/XLK/XLF/XLE/XLV/XLI/DIA`，`1D` 复权一致 OHLCV，缓存至本地 `.gitignore` 目录 `data/kl_backtest_cache/`）。
    - **样本量预估与预注册扩容规则**：若 100 只标的在冻结验收时段（5 年约 `125,000` 个交易日样本）上，主实验组触发次数 `< 1,500` 笔，则按**事前冻结规则**顺序增补标普 500 流动性排名第 101–160 名的标的直至达到 `N >= 1,500`（绝不按收益筛选）。
-2. **严格三段时区切分**：
+2. **严格三段零重叠时区切分**：
    - **Dev 调参时段**：**`2014-01-01` ～ `2020-12-31`**（7 年，约 `176,000` 股·日）。
      - **唯一允许调参的时段**：在此区间比较 `key_level_reaction_min_atr ∈ {0.8, 1.0, 1.25}`（最多 3 组预设候选，不做暴力网格搜索），选定 **1 组**参数后即刻冻结写入代码。
    - **Acceptance 冻结验收时段（单次终验，严禁回头调参）**：**`2021-01-01` ～ `2025-12-31`**（5 年，约 `125,000` 股·日）。
      - 使用 Dev 锁定的唯一参数**一次性运行**并按 2.4 节硬门禁直接裁决 `PASS / FAIL`。
-   - **辅助观察子窗（零重叠 `2022–2024` 盲标时代）**：单独列报 **`2025-01-01` ～ `2026-11-30`** 的子区间指标作参考（不替代 5 年主验收门禁）。
+   - **纯 2026 辅助观察窗（与 Acceptance 零重叠）**：单独列报 **`2026-01-01` ～ `2026-12-23`** 的纯 2026 年子窗指标作辅助观察（完全独立于 `2021–2025` 验收集，不替代主门禁）。
    - **防污染**：全过程绝不读取 `data/holdout_v2/set_b_sealed/`。
 
-### 2.2 实验组与同规则随机对照组（严格一一对齐）
+### 2.2 实验组与同规则随机对照组（严格数量与规则双对齐）
 
 在每一个交易日 `t`（严格仅喂入 `df[:t+1]` 因果切片）：
 
 - **实验组（Treatment）**：
-  - **主实验组 `T_MAIN`**：关键位 `state == "REACTED"` 且 `with_trend == True`（已内含 1.3 节量化信号 K 收盘、1.1 节中轴过滤与切穿过滤）；
+  - **主实验组 `T_MAIN`**：关键位 `state == "REACTED"` 且 `with_trend == True`（已内含 1.3 节量化信号 K 收盘、1.1 节中轴过滤与切穿过滤，每图最多 `2` 条活跃位，当日实际活跃条数记为 `K_t ∈ {0, 1, 2}`）；
   - **细分观察组 `T_FLIP`**：`T_MAIN` 中额外满足 `flip_verified == True` 的三步真互换子集；
-  - **全部反应组 `T_ALL`**：不限 `with_trend` 的全部 `REACTED`（用于验证“顺势过滤”本身的增益）。
+  - **全部反应组 `T_ALL`**：不限 `with_trend` 的全部 `REACTED`（仅作诊断对比，验证顺势过滤增益）。
 
-- **同规则随机价位对照组（Control `C_RAND` — 100% 相同规则！）**：
-  - 对每个 `(symbol, bar_t)`，用确定性种子 `seed = sha256(symbol, date_t)` 在当前 100 根可见价格区间 `[vis_lo, vis_hi]` 内随机抽取水平价位 `L_rand`；
+- **同规则随机价位对照组（Control `C_RAND` — 每天抽取同等数量 `K_t` 条 + 100% 相同规则！）**：
+  - 对每个 `(symbol, bar_t)`，**读取实验组当日通过成位门槛的候选水平位数量 `K_t`（`0 / 1 / 2` 条）**，用确定性种子 `seed = sha256(symbol, date_t)` 在当前 100 根可见价格区间 `[vis_lo, vis_hi]` 内**抽取完全相同数量 `K_t` 条随机水平价位**（同样满足相互间距 `>= 1.35 * ATR`），确保实验组与对照组每天的触发机会与价位分布 100% 对等；
   - **强制经过与实验组 100% 相同的全部过滤与触发条件**：
     1. 同样的活跃 TR `38%–62%` 中轴硬排除；
     2. 同样的实体反复切穿过滤；
@@ -157,10 +157,20 @@
 | 门禁 | 类型 | 精确硬标准（仅在冻结验收时段 `2021–2025` 裁决） |
 | :--- | :---: | :--- |
 | **Gate 1：统计检验力** | 必过 | 主实验组 `T_MAIN` 与对照组 `C_RAND` 的独立成交笔数均 **`N >= 1,500`**（确保对 `50% vs 55%` 的 5pp 差异具备 `>= 80%` 检验力） |
-| **Gate 2：交易正边缘（核心裁决）** | **必过（AI 准入唯一裁决）** | 计算差值 $\Delta p_{1R} = p_{\text{KL},1R} - p_{\text{ctrl},1R}$ 与 $\Delta p_{2R} = p_{\text{KL},2R} - p_{\text{ctrl},2R}$，同时采用 **Newcombe-Wilson 95% CI** 与 **按自然月分块 Bootstrap 95% CI（2,000 次，消除同日跨股相关性）**：<br>满足以下二选一即判 `PASS`：<br>① $\Delta p_{1R}$ 的**两种 95% CI 下限均 `> 0`** 且净期望差 $\Delta E[R]_{1R}$ 块 Bootstrap 95% CI 下限 `> 0`；<br>② $\Delta p_{1R} \ge 0$ 且 $\Delta p_{2R}$ 与净期望差 $\Delta E[R]_{2R}$ 的**两种 95% CI 下限均 `> 0`**。 |
-| **Gate 3：随机游走诊断（Baseline A）** | 仅作诊断参考 | 在 100 组匹配波动率的高斯随机游走 vs 100 组真实美股上对照汇报 `active_level_rate`、`flip_verified_rate` 与 `reaction_count` 分布。**明确声明：随机游走 5 根内也常走出 1 ATR，Baseline A 仅检验结构密度差异，不能证明盈利能力，最终准入完全取决于 Gate 2。** |
+| **Gate 2A：相对随机正边缘** | **必过（AI 准入硬门槛）** | 计算差值 $\Delta p_{1R} = p_{\text{KL},1R} - p_{\text{ctrl},1R}$ 与 $\Delta p_{2R} = p_{\text{KL},2R} - p_{\text{ctrl},2R}$，同时采用 **Newcombe-Wilson 95% CI** 与 **按自然月分块 Bootstrap 95% CI（2,000 次，消除同日跨股相关性）**：<br>满足以下二选一：<br>① $\Delta p_{1R}$ 的**两种 95% CI 下限均 `> 0`** 且净期望差 $\Delta E[R]_{1R}$ 块 Bootstrap 95% CI 下限 `> 0`；<br>② $\Delta p_{1R} \ge 0$ 且 $\Delta p_{2R}$ 与净期望差 $\Delta E[R]_{2R}$ 的**两种 95% CI 下限均 `> 0`**。 |
+| **Gate 2B：绝对正期望门槛** | **必过（防止“两组都亏只是少亏一点”）** | 主实验组 `T_MAIN` 扣除双边 `8 bps` 成本后的绝对净期望 **`E[R]_{KL} > 0`**（对应通过的 `1R` 或 `2R` 结算口径，且其按自然月分块 Bootstrap 95% CI 下限 **`> 0`**）。 |
+| **Gate 3：随机游走诊断（Baseline A）** | 仅作诊断参考 | 在 100 组匹配波动率的高斯随机游走 vs 100 组真实美股上对照汇报 `active_level_rate`、`flip_verified_rate` 与 `reaction_count` 分布。**明确声明：随机游走 5 根内也常走出 1 ATR，Baseline A 仅检验结构密度差异，不能证明盈利能力，最终准入完全取决于 Gate 1 + Gate 2A + Gate 2B。** |
 
-### 2.5 失败即关闭（Fail-Closed）原则
+### 2.5 失败即关闭（Fail-Closed）与“只解锁测过范围”原则
 
-- **若 Gate 1 + Gate 2 在 `2021–2025` 验收时段全部通过**：单独提交解锁 `state in ("TOUCHING", "REACTED")` 进入 `to_compact_prompt_dict()`（携带 `price / state / reaction_direction / with_trend / flip_verified / distance_atr / reaction_count / origin_bar_idx`）。
-- **若 Gate 2 未通过**：如实归档完整回测报告，**严禁在 `2021–2025` 上反复调参凑数**，保持 `horizontal_key_levels` 永久移出 AI 输入（仅作图表辅助显示）。
+- **若 Gate 1 + Gate 2A + Gate 2B 在 `2021–2025` 验收时段全部通过**：
+  - **严格只解锁实际回测验真过的唯一子集**进入 `to_compact_prompt_dict()`：
+    - 仅限 **`ltf_timeframe == "1D"`** + **美股正股 / 核心 ETF**（不含期货 `ES=F / NQ=F`）+ **`state == "REACTED"`** + **`with_trend == True`**；
+    - 导出字段为 `{price, state, reaction_direction, with_trend, flip_verified, distance_atr, reaction_count, origin_bar_idx}`。
+  - **以下未单独回测验真的范围全部继续拦截、不得随之放行进 AI**：
+    - `TOUCHING` 状态；
+    - 逆势反应（`with_trend == False`）；
+    - 日内周期（`1H / 15m`）；
+    - 指数期货（`ES=F / NQ=F`）。
+    （未来若需开放其中任意一项，必须单独补充对应品种/周期/状态的预注册回测并通过同等门禁。）
+- **若任意一项门禁未通过**：如实归档完整回测报告，**严禁在 `2021–2025` 上反复调参凑数**，保持 `horizontal_key_levels` 永久移出 AI 输入（仅作图表辅助显示）。

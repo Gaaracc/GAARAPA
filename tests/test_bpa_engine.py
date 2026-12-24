@@ -1435,7 +1435,41 @@ def test_causal_frozen_tr_persists_day4_to_day8_and_handles_direct_opposite_pier
     assert s_flip2.tr_breakout_state == "BREAKOUT_CONFIRMED"
     assert s_flip2.range_position_pct < -0.5
 
-    # 3) New high-level TR (45 bars oscillating 282..298) -> MUST unfreeze cleanly onto new TR
+    # 3) 5-bar failed breakout snapping back to 255 -> MUST retain original TR [248.1..264.8], range_pos ~0.41 (midline)!
+    snap5_tail = [
+        (263.5, 270.6, 263.0, 270.0),
+        (270.0, 273.8, 269.4, 273.0),
+        (273.0, 276.5, 272.5, 276.0),
+        (276.0, 277.5, 274.5, 275.5),
+        (275.5, 277.0, 272.0, 273.0),
+        (273.0, 273.5, 254.0, 255.0),
+    ]
+    s_snap5 = _run_with_tail(snap5_tail)
+    assert s_snap5.range_high <= 265.2, f"5-bar snap-back inflated range_high={s_snap5.range_high}"
+    assert s_snap5.range_low >= 247.8
+    assert 0.36 <= s_snap5.range_position_pct <= 0.48, f"Expected midline range_pos ~0.41, got {s_snap5.range_position_pct}"
+    assert s_snap5.tr_breakout_state in ("INSIDE", "TEST")
+
+    # Follow-up quiet bar inside [254..258] after 5-bar snap-back -> still retains original TR, state=INSIDE
+    s_snap5_next = _run_with_tail(snap5_tail + [(255.0, 258.0, 254.0, 256.5)])
+    assert s_snap5_next.range_high <= 265.2
+    assert s_snap5_next.tr_breakout_state == "INSIDE"
+    assert 0.44 <= s_snap5_next.range_position_pct <= 0.56
+
+    # 4) 30-bar continuous rally -> MUST graduate from TR breakout freeze to mature trend (expired > tr_freeze_max_bars=20)
+    rally30 = []
+    px = 268.0
+    for k in range(30):
+        o_k = px
+        c_k = px + 2.2
+        rally30.append((o_k, c_k + 0.8, o_k - 0.6, c_k))
+        px = c_k
+    s_trend30 = _run_with_tail(rally30)
+    assert s_trend30.tr_breakout_state == "INSIDE", f"30-bar trend failed to expire TR freeze: {s_trend30.tr_breakout_state}"
+    assert s_trend30.tr_breakout_direction == "NONE"
+    assert 0.0 <= s_trend30.range_position_pct <= 1.0, f"30-bar trend still unclipped: {s_trend30.range_position_pct}"
+
+    # 5) New high-level TR (45 bars oscillating 282..298) -> MUST unfreeze cleanly onto new TR
     xs_hi = np.arange(45, dtype=float)
     c_hi = 290.0 + 6.5 * np.sin(2.0 * np.pi * xs_hi / 11.0)
     o_hi = np.concatenate([[286.4], c_hi[:-1]])
