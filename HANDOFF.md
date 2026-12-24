@@ -22,23 +22,24 @@
    - `scripts/eval_holdout_set.py` 已内置硬过滤：只加载 `data/holdout_v2/set_a_human_labels.yaml` 中 `acceptable_cycles` 非空的样本。
 3. **诚实统计与单测纪律**：所有翻转率/命中率必须同时报 **分子/分母 + Wilson 95% CI**，严格区分改码前纯 OOS 成绩与改码后回归成绩；禁止针对个例写特判代码；所有新增阈值必须进入 `EngineThresholds`；`structural_overlays`（含三角形与单边 `SWING_TRENDLINE`）严禁进入 `to_compact_prompt_dict()`。
 
-### 0.3 已完成进展（`181 passed` + `Set A 20/20` 回归 + 全新 2026 随机抽检 `N01..N04`）
+### 0.3 已完成进展（`183 passed` + Stage 1 止血与逐根冻结落地 + Stage 2/3 预注册规格书已定稿待审）
 - **已完成人工盲标并冻结**：**`Set A` 全部 `20 / 20`（`A01 ~ A20`）** 已冻结提交在 `data/holdout_v2/set_a_human_labels.yaml`（`4cefba4`）；封存 **`Set B` (`B01 ~ B20`)** 仍保持 100% 零接触。
 - **两批改码前零改码纯 OOS 真实泛化成绩（历史留档）**：
   - **`A11 ~ A15` 纯 OOS（基于 `61fd29d`，n=5）**：`G4 Coverage 3/5 (60.0%)`、`G4 In-Coverage Hit 3/3 (100.0%)`、`G5b 14/15 (93.3%)`、`G6 ±4 9/14 (64.3%)`、`G7 5/5 (100.0%)`。
   - **`A16 ~ A20` 纯 OOS（基于 `5340e0e`，n=5，严格零改码）**：`G4 Coverage 4/5 (80.0%) [37.6%,96.4%]`、`G4 In-Coverage Hit 2/4 (50.0%) [15.0%,85.0%]`（同向族一致 `3/4 = 75.0%`）、`G5b 12/14 (85.7%) [60.1%,96.0%]`、`G6 ±4 9/17 (52.9%)`（8 个 0 根命中）、`G7 5/5 (100.0%)`。
-- **最新一轮第一性原理升级（基于 `A16 ~ A20` 纯 OOS 暴露问题 + 用户反馈）**：
-  1. **确定性多触及水平关键位 / S&R 互换（`HorizontalKeyLevel` + `detect_horizontal_key_levels`）**：4 项阈值纳入 `EngineThresholds`（`G3 ±35%` 翻转 `0/16`），严格因果聚类与离开-回访计数，每图最多 2 条靛蓝射线且防重叠，Top-2 导出至 `to_compact_prompt_dict()`。
-  2. **严格 `HH/HL/LH/LL` 摆动点验真 + 单边趋势线降级（`SWING_TRENDLINE`）+ 跳空断层底线**：复用 `thresholds.gap_split_min_atr` 阻断三角/趋势线跨多段或跨跳空偷取顶点；仅单侧成立时降级输出单边趋势线（未破虚线/已破实线）并自动避让 `震荡区间` 胶囊标签；`structural_overlays` 保持 100% 隔离于 AI Pass-2 Prompt 之外。
-  3. **`GAP_PULLBACK` 18 根横盘自动释放 + 跳空起点稳定性防回跨 + 跳空前大区间扫描**：解决 `A18` 长横盘误锁与跨跳空误报 `unc=True`，以及 `A20` 70 根跳空前大区间捕获。
-- **改码后全量回归与全新未见抽检**：
-  - **`Set A (A01 ~ A20, n=20)` 改后回归**：`G4 Coverage 16/20 (80.0%)`、`G4 In-Coverage Hit 13/16 (81.2%)`、`G4 Overall Hit 14/20 (70.0%)`、`G5b Recall 52/54 (96.3%)`、`G6 ±4 25/48 (52.1%)`、`G7 Causal 20/20 (100.0%)`。
-  - **全新未见 2026 随机抽检（`N01..N04`，`GOOGL/META/QQQ 1D + NVDA 1H`，`seed=20261224`）**：互换关键位贴合真实多触及高低点，零假三角、零标签重叠。
-  - **全套自动化验收**：`uv run pytest -q` **`181 passed`** · POC-1 离线 **`GO (PASSED)`** · 知识库 **`FULL_BOOK_AUDIT_PASSED`**。
+- **最新 Stage 1 止血与边界加固（已完成并验证 · `183 passed`）**：
+  1. **不依赖 `segments[-2]` 的逐根因果冻结追踪（`track_causal_tr_freeze`）**：覆盖突破第 4～8+ 根转通道阶段；支持回区间解冻、高位新 TR 解冻与直接反向砸穿即刻翻边（绝不卡死在旧突破方向）。
+  2. **`CODE-46-02` 按通道自身高度计算**：在 [`src/validator.py`](src/validator.py) 改用 `active_channel` 自身高度评估宽通道追单，避免旧冻结 TR 误杀健康回踩，同时保留趋势末端追单拦截。
+  3. **旧版关键位立即撤出 AI 输入**：经 60 组纯随机游走基线证伪后（旧版 98.3% 标满 2 条、中位数 8 测），已将 `horizontal_key_levels` 移出 `to_compact_prompt_dict()` 并加断言守卫；在 Stage 3 硬门禁通过前绝不进入 AI 输入。
+- **Stage 2 / Stage 3 预注册正式规格书（未写代码，等待用户确认）**：
+  - 已落盘 [`docs/specs/KEY_LEVEL_STATE_MACHINE_AND_BACKTEST_SPEC.md`](docs/specs/KEY_LEVEL_STATE_MACHINE_AND_BACKTEST_SPEC.md)：锁定五态机（`BROKEN / REACTED / TOUCHING / APPROACHING / IDLE`）、历史 1 ATR 有效反应 vs 当根 `B0` 量化信号 K 收盘触发、严格三步互换、`Dev (2014–2020)` 与 `Acceptance (2021–2025)` 物理分时段、同规则随机价位对照组（同棒双触保守判亏）、以及 `N >= 1,500` 与 `95% CI 下限 > 0` 的 Fail-Closed 准入硬门禁。
+- **全量回归与自动化验收**：
+  - **`Set A (A01 ~ A20, n=20)` 回归零退化**：`G4 Coverage 16/20 (80.0%)`、`G4 In-Coverage Hit 13/16 (81.2%)`、`G4 Overall Hit 14/20 (70.0%)`、`G5b Recall 52/54 (96.3%)`、`G7 Causal 20/20 (100.0%)`。
+  - **全套自动化验收**：`uv run pytest -q` **`183 passed`** · POC-1 离线 **`GO (PASSED)`** · 知识库 **`FULL_BOOK_AUDIT_PASSED`**。
 
 ### 0.4 新会话直接接着干的下一步
-1. **等待用户审阅本轮核验画廊**（`keylevel_and_trendline_verification.md`）：确认 `A16..A20` 与 4 张未见 2026 图后，决定是否做最终本地私有样本一次性终验，以及何时合入 `main`。
-2. **终验封版与公开仓库样本隔离**：因原 `Set B` 在公开仓库中，最终验收前建议另抽一批仅存本地的新样本（如 2025–2026 独立切片）一次性终验，并按用户确认清理公开仓内封存集。
+1. **等待用户（及外审）确认 [`docs/specs/KEY_LEVEL_STATE_MACHINE_AND_BACKTEST_SPEC.md`](docs/specs/KEY_LEVEL_STATE_MACHINE_AND_BACKTEST_SPEC.md)**：确认五态定义、信号 K 触发公式、分时段与通过线后，再动手实现 Stage 2 状态机与 Stage 3 对照回测。
+2. **公开仓库 `Set B` 清理待拍板**：等待用户确认是否从公开仓移除 `data/holdout_v2/set_b_sealed/` 与 manifest，未来终验改在本地私有目录另抽样本。
 3. **解锁 PA V3.0 AI Pass-1 / Pass-2（M4/M5）**：Layer-1 底座定版合入 `main` 后进入 M4/M5。
 
 ---
