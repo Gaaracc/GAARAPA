@@ -1371,10 +1371,145 @@ def test_single_rail_swing_trendline_emits_when_opposite_rail_missing() -> None:
     single_tls = [ov for ov in snap.structural_overlays if ov.kind == "SWING_TRENDLINE"]
     assert single_tls, f"Expected single-rail SWING_TRENDLINE fallback, got overlays={snap.structural_overlays}"
     assert single_tls[0].rail_side == "UPPER"
-    # P0 AI isolation invariant: structural_overlays (including SWING_TRENDLINE) MUST NEVER leak into compact prompt dict
+    # P0 AI isolation invariant: structural_overlays (including SWING_TRENDLINE) and unverified legacy
+    # horizontal_key_levels MUST NEVER leak into compact prompt dict
     compact = snap.to_compact_prompt_dict()
     assert "structural_overlays" not in compact
+    assert "horizontal_key_levels" not in compact
     assert "趋势线" not in str(compact)
+
+
+def test_causal_frozen_tr_persists_day4_to_day8_and_handles_direct_opposite_pierce_and_new_tr() -> None:
+    """Stage 1 regression:
+    1) Day 4..8 consecutive breakout bars MUST keep original TR frozen (~248.18..264.82) with BREAKOUT_CONFIRMED
+       even after cycle transitions to TIGHT/BROAD_BULL_CHANNEL (no dependence on segments[-2]).
+    2) Direct opposite-side piercing from UP breakout straight below TR low MUST immediately flip to DOWN
+       (never stuck in UP).
+    3) Establishing a new high-level horizontal TR (45 bars) MUST cleanly unfreeze onto the new TR."""
+    import numpy as np
+
+    xs = np.arange(60, dtype=float)
+    c_tr = 256.4 + 6.8 * np.sin(2.0 * np.pi * xs / 12.0)
+    o_tr = np.concatenate([[256.4], c_tr[:-1]])
+    h_tr = np.minimum(264.8, np.maximum(o_tr, c_tr) + 1.5)
+    l_tr = np.maximum(248.0, np.minimum(o_tr, c_tr) - 1.5)
+
+    def _run_with_tail(tail: list[tuple[float, float, float, float]]):
+        o = np.concatenate([o_tr, [b[0] for b in tail]])
+        h = np.concatenate([h_tr, [b[1] for b in tail]])
+        l = np.concatenate([l_tr, [b[2] for b in tail]])
+        c = np.concatenate([c_tr, [b[3] for b in tail]])
+        df_1w, df_1d = _make_synthetic_ohlc(o, h, l, c)
+        return analyze_bpa_structure(df_1w, df_1d, "SYN_STAGE1_BO", htf_timeframe="1W", ltf_timeframe="1D")
+
+    # 1) Day 4, 5, 6, 8 steady breakout continuation (transitions from TR -> SPIKE -> TIGHT/BROAD channel)
+    bo_seq = [
+        (263.5, 270.6, 263.0, 270.0),  # Day 1
+        (270.0, 273.8, 269.4, 273.0),  # Day 2
+        (273.0, 276.5, 272.5, 276.0),  # Day 3
+        (276.0, 279.0, 275.2, 278.4),  # Day 4 (previously unfroze!)
+        (278.4, 281.5, 277.6, 280.8),  # Day 5
+        (280.8, 283.6, 279.5, 282.5),  # Day 6
+        (282.5, 285.0, 280.8, 284.2),  # Day 7
+        (284.2, 287.2, 283.0, 286.4),  # Day 8
+    ]
+    for day_k in (4, 5, 6, 8):
+        s_k = _run_with_tail(bo_seq[:day_k])
+        assert s_k.range_high <= 265.2, f"Day-{day_k} ({s_k.ltf_market_cycle}) unfroze range_high={s_k.range_high}"
+        assert s_k.range_low >= 247.8, f"Day-{day_k} shifted range_low={s_k.range_low}"
+        assert s_k.tr_breakout_state == "BREAKOUT_CONFIRMED", f"Day-{day_k} lost BREAKOUT_CONFIRMED: {s_k.tr_breakout_state}"
+        assert s_k.tr_breakout_direction == "UP"
+        assert s_k.range_position_pct > 1.5, f"Day-{day_k} range_pos clipped: {s_k.range_position_pct}"
+
+    # 2) Direct opposite-side crash: Day 1..3 UP breakout -> Day 4 slams straight below 248.0 to close 241.0!
+    crash_d4 = bo_seq[:3] + [(275.5, 276.0, 240.0, 241.0)]
+    s_flip1 = _run_with_tail(crash_d4)
+    assert s_flip1.tr_breakout_direction == "DOWN", f"Direct opposite pierce stayed stuck in {s_flip1.tr_breakout_direction}"
+    assert s_flip1.tr_breakout_state == "BO_ATTEMPT"
+    assert s_flip1.range_position_pct < 0.0
+
+    # Follow-through bear close at 237.0 -> BREAKOUT_CONFIRMED DOWN
+    crash_d5 = crash_d4 + [(241.0, 242.0, 236.0, 237.0)]
+    s_flip2 = _run_with_tail(crash_d5)
+    assert s_flip2.tr_breakout_direction == "DOWN"
+    assert s_flip2.tr_breakout_state == "BREAKOUT_CONFIRMED"
+    assert s_flip2.range_position_pct < -0.5
+
+    # 3) New high-level TR (45 bars oscillating 282..298) -> MUST unfreeze cleanly onto new TR
+    xs_hi = np.arange(45, dtype=float)
+    c_hi = 290.0 + 6.5 * np.sin(2.0 * np.pi * xs_hi / 11.0)
+    o_hi = np.concatenate([[286.4], c_hi[:-1]])
+    h_hi = np.minimum(298.0, np.maximum(o_hi, c_hi) + 1.4)
+    l_hi = np.maximum(282.0, np.minimum(o_hi, c_hi) - 1.4)
+    new_tr_tail = bo_seq[:5] + list(zip(o_hi, h_hi, l_hi, c_hi))
+    s_new_tr = _run_with_tail(new_tr_tail)
+    assert s_new_tr.ltf_market_cycle == "TRADING_RANGE"
+    assert s_new_tr.range_low >= 280.0, f"Expected unfreeze onto new high TR (~282..298), still stuck at {s_new_tr.range_low}"
+    assert s_new_tr.range_high >= 295.0
+    assert s_new_tr.tr_breakout_state in ("INSIDE", "TEST")
+
+
+def test_validator_code_46_02_uses_channel_own_height_not_old_frozen_tr() -> None:
+    """CODE-46-02 in BROAD_BULL_CHANNEL must evaluate against the active channel's OWN height:
+    - Healthy 50% pullback inside a post-TR Broad Bull Channel MUST pass even when range_pos > 1.0 vs old TR;
+    - Late-trend chase at the top (>0.88) of the Broad Bull Channel itself MUST still be blocked."""
+    from pathlib import Path
+
+    from src.market_data import generate_poc1_golden_cases
+    from src.schemas import PurePASetup
+    from src.validator import AlBrooksHardValidator, load_valid_rule_ids
+
+    validator = AlBrooksHardValidator(valid_rule_ids=load_valid_rule_ids(Path("rules/al_brooks_core.md")))
+    cases = {m.case_id: (m, htf, ltf) for m, htf, ltf in generate_poc1_golden_cases()}
+    _, htf, ltf = cases["case_04_head_and_shoulders_mtr_top"]
+    base_snap = analyze_bpa_structure(htf, ltf, "SYN_CODE4602")
+
+    ch_broad = base_snap.active_channel.model_copy(
+        update={
+            "classification": "BROAD_BULL_CHANNEL",
+            "lower_end": 266.0,
+            "upper_end": 286.0,
+        }
+    )
+    # 1) Pullback to 275.0 (channel_pos = 0.45), even though range_pos vs old frozen TR [248..264.8] is 1.61 > 0.88!
+    snap_pb = base_snap.model_copy(
+        update={
+            "ltf_market_cycle": "BROAD_BULL_CHANNEL",
+            "cycle_uncertain": False,
+            "active_channel": ch_broad,
+            "range_low": 248.0,
+            "range_high": 264.8,
+            "current_price": 275.0,
+            "range_position_pct": 1.607,
+            "tr_breakout_state": "BREAKOUT_CONFIRMED",
+            "tr_breakout_direction": "UP",
+            "active_flags": [],
+        }
+    )
+    setup_pb = PurePASetup(
+        has_valid_setup=True,
+        direction="LONG",
+        setup_name="Broad Bull Channel H2 Pullback",
+        market_cycle_assessment="BROAD_BULL_CHANNEL",
+        always_in_assessment="ALWAYS_IN_LONG",
+        entry_type="STOP",
+        entry_price=275.4,
+        stop_loss=268.0,
+        take_profit_1=292.0,
+        matched_rule_ids=["BPA-MC-001", "BPA-ENT-001", "BPA-EXT-001", "BPA-EXT-002"],
+        invalidation_condition="Close below channel lower rail 266.0",
+        rationale_zh="宽通道 50% 回踩做多",
+        confidence=0.70,
+    )
+    res_pb = validator.validate(setup_pb, snap_pb)
+    assert "CODE-46-02" not in {iss.rule_id for iss in res_pb.issues}, f"Healthy channel pullback falsely hit CODE-46-02: {res_pb.issues}"
+
+    # 2) Chasing the very top of the SAME Broad Bull Channel (current_price = 285.0 -> channel_pos = 0.95 > 0.88)
+    snap_chase = snap_pb.model_copy(update={"current_price": 285.0, "range_position_pct": 2.20})
+    setup_chase = setup_pb.model_copy(update={"entry_price": 285.4, "stop_loss": 277.0, "take_profit_1": 304.0})
+    res_chase = validator.validate(setup_chase, snap_chase)
+    assert "CODE-46-02" in {iss.rule_id for iss in res_chase.issues}, f"Late-trend Broad Bull top chase must still trigger CODE-46-02: {res_chase.issues}"
+
 
 
 

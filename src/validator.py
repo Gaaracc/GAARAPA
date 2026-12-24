@@ -768,25 +768,34 @@ class AlBrooksHardValidator:
                     )
                 )
 
-        # [Rule 19] CODE-46-02: Broad Bear Channel forbids chasing SHORT at fresh lows (symmetric Broad Bull at highs)
+        # [Rule 19] CODE-46-02: Broad Bear Channel forbids chasing SHORT at fresh lows (symmetric Broad Bull at highs).
+        # Measure strictly against the active channel's OWN height (lower_end..upper_end) so a post-TR frozen range
+        # below/above does not false-block healthy channel pullbacks while late-trend channel-edge chases stay blocked.
+        ch_active = snapshot.active_channel
+        ch_height = float(ch_active.upper_end - ch_active.lower_end)
+        ch_pos_own = (
+            float((snapshot.current_price - ch_active.lower_end) / ch_height)
+            if ch_height > 1e-9
+            else float(snapshot.range_position_pct)
+        )
         if eff_cycle == "BROAD_BEAR_CHANNEL" and setup.direction == "SHORT":
-            if snapshot.range_position_pct < 0.12 and "BPA-ENT-002" not in setup.matched_rule_ids:
+            if ch_pos_own < 0.12 and "BPA-ENT-002" not in setup.matched_rule_ids:
                 issues.append(
                     ValidationIssue(
                         rule_id="CODE-46-02",
                         location="entry_price",
-                        expected="In BROAD_BEAR_CHANNEL, sell 50%-61.8% rally / top third rather than chasing new lows (<0.12)",
-                        saw=f"SHORT at range_pos={snapshot.range_position_pct:.2f}",
+                        expected="In BROAD_BEAR_CHANNEL, sell 50%-61.8% rally / top third rather than chasing new lows (<0.12 of channel height)",
+                        saw=f"SHORT at channel_pos={ch_pos_own:.2f} (range_pos={snapshot.range_position_pct:.2f})",
                     )
                 )
         if eff_cycle == "BROAD_BULL_CHANNEL" and setup.direction == "LONG":
-            if snapshot.range_position_pct > 0.88 and "BPA-ENT-002" not in setup.matched_rule_ids:
+            if ch_pos_own > 0.88 and "BPA-ENT-002" not in setup.matched_rule_ids:
                 issues.append(
                     ValidationIssue(
                         rule_id="CODE-46-02",
                         location="entry_price",
-                        expected="In BROAD_BULL_CHANNEL, buy 50%-61.8% pullback / bottom third rather than chasing new highs (>0.88)",
-                        saw=f"LONG at range_pos={snapshot.range_position_pct:.2f}",
+                        expected="In BROAD_BULL_CHANNEL, buy 50%-61.8% pullback / bottom third rather than chasing new highs (>0.88 of channel height)",
+                        saw=f"LONG at channel_pos={ch_pos_own:.2f} (range_pos={snapshot.range_position_pct:.2f})",
                     )
                 )
 

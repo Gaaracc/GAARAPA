@@ -522,21 +522,8 @@ class BPAStructureSnapshot(BaseModel):
             "latest_bar_count": self.latest_bar_count,
             "confirmed_patterns": confirmed_only,
             "measured_moves": [m.model_dump() for m in self.active_measured_moves[:4]],
-            **(
-                {
-                    "horizontal_key_levels": [
-                        {
-                            "price": round(kl.price, 6),
-                            "role": kl.role,
-                            "touches": kl.touch_count,
-                            "is_sr_flip": kl.is_sr_flip,
-                        }
-                        for kl in self.horizontal_key_levels[:2]
-                    ]
-                }
-                if self.horizontal_key_levels
-                else {}
-            ),
+            # NOTE: Legacy touch-count `horizontal_key_levels` are excluded from AI input until the Stage 2/3
+            # reaction state machine passes both Random-Walk and 1R/2R Out-of-Sample backtest gates.
             "recent_bars": [
                 {
                     "label": b.label,
