@@ -1,5 +1,5 @@
-# Layer-1 Holdout Set A (20 Out-of-Time Real Charts, 2022-2024) — Frozen Human Blind Labels (WIP: A01-A15 recorded)
-# ZERO Layer-1 code executed on A11-A20 or Sealed Set B prior to freezing labels.
+# Layer-1 Holdout Set A (20 Out-of-Time Real Charts, 2022-2024) — Frozen Human Blind Labels (COMPLETE: A01-A20 recorded)
+# ZERO Layer-1 code executed on A16-A20 or Sealed Set B prior to freezing labels.
 
 samples:
   A01:  # ES=F 1D (2022-02-01 ~ 2022-06-24, close=3916.25)
@@ -123,36 +123,42 @@ samples:
     raw_notes: "多头宽通道向上突破失败后（或者是区间突破失败）回测了以空头窄通道通道起点，后形成tr，关键位摆动高低点和形态的高低点，禁止在识别到的结构中的中间入场"
 
   A16:  # AMD 1D (2023-12-04 ~ 2024-04-26, close=157.40)
-    acceptable_cycles: []
-    human_turning_points: []
-    must_appear: []
+    acceptable_cycles: [TIGHT_BEAR_CHANNEL, BROAD_BEAR_CHANNEL]
+    human_turning_points: [75, 99, 105, 123]  # #75 bull ch->EMA TR, #99 bull TR BO, #105 climax peak->bear ch, #123 mid-bear EMA TR breakdown
+    key_levels_mentioned: []
+    must_appear: [CHANNEL, PRIOR_TR_BOUNDS, KEY_LEVEL]
     must_not_appear: []
-    raw_notes: ""
+    raw_notes: "开始是多头的通道向上，后在ema20附近进行震荡tr后多头突破tr到达目标位后多头获利了结开始了空头的回撤无太大压力且形成了空头通道，但在空头通道中，ema附近有过一段tr。关键就是tr多次测试的keylever"
 
   A17:  # AAPL 1D (2023-11-27 ~ 2024-04-19, close=165.00)
-    acceptable_cycles: []
-    human_turning_points: []
-    must_appear: []
+    acceptable_cycles: [BROAD_BEAR_CHANNEL, TRADING_RANGE]
+    human_turning_points: [53, 79, 109]  # #53 bear leg 1 high, #79 LH before leg 3 below EMA20, #109 leg 3 low -> trailing TR
+    key_levels_mentioned: []
+    must_appear: [CHANNEL, KEY_LEVEL]
     must_not_appear: []
-    raw_notes: ""
+    raw_notes: "开始判断不了，但是第三腿走完后大致可以判断是个空头宽通道，且一直被ema压制，最后可能形成了一个tr。关键就是在突破趋势线或者就是挨着趋势线的位置，还有ema的位置，当然如果ema和趋势线同时被突破很大可能会去测试通道起点"
 
   A18:  # JPM 1D (2022-12-27 ~ 2023-05-19, close=139.18)
-    acceptable_cycles: []
-    human_turning_points: []
-    must_appear: []
+    acceptable_cycles: [TRADING_RANGE]
+    human_turning_points: [86, 100, 114]  # #86 TR top breakdown through EMA/TL, #100 climax low -> bottom EMA TR, #114 gap-up retest of breakdown & prior high key level -> TR
+    key_levels_mentioned: []
+    must_appear: [TR_BOUNDS, KEY_LEVEL, OPEN_GAP]
     must_not_appear: []
-    raw_notes: ""
+    raw_notes: "刚开始多头在ema来了一个大阳线但是后续没有跟随，就来了一段回调尝试突破ema，但跟随也不行，后多头再次发力突破前高后没有跟随，这时候可以判断形成了斜率低的宽通道，但是后续再次测试前高的时候再次被卖出，所以前面是个kelever，可以判断形成了一个tr，多头多次尝试未果后空头大阴线突破ema且有跟随突破了tr和趋势线和ema非常大几率到达目标位，后面空头在底部形成了宽通道后在ema附近形成了tr，后高开测试前突破点后测试前高的keylever，再次被卖出后又形成了tr。关键就是多次测试的keylever和关键的突破点"
 
   A19:  # IWM 1D (2023-05-09 ~ 2023-09-29, close=176.74)
-    acceptable_cycles: []
-    human_turning_points: []
-    must_appear: []
+    acceptable_cycles: [TIGHT_BEAR_CHANNEL, BROAD_BEAR_CHANNEL, SPIKE_BEAR]
+    human_turning_points: [57, 79, 96, 120]  # #57 initial EMA TR bull BO, #79 strong BO past prior high, #96 peak->bear narrow ch, #120 EMA retest fail->bear breakdown to MM
+    key_levels_mentioned: []
+    must_appear: [CHANNEL, KEY_LEVEL, TR_MEASURED_MOVE]
     must_not_appear: []
-    raw_notes: ""
+    raw_notes: "刚开始在ema附近形成了tr，多头高开后再次测试了突破点空头想回到tr内但是失败了多头上涨达到目标位，后空头发力再测测试前突破点但是没有跟随，多头再次发力测试前高，前高处又被卖出，可以判断这里是个tr，但下次空头再次测试前关键点后再次被买入，后多头超强的突破了前高的关键位到达目标位了？在ema附近形成了tr后空头突破tr和ema且有跟随形成了窄通道再次去测试前关键位，关键位形成了短暂的震荡后多头发力，但是突破ema跟随不好后再次测试关键位，后空头突破关键位到达这段tr的目标位"
 
   A20:  # AVGO 1D (2024-02-27 ~ 2024-07-19, close=157.35)
-    acceptable_cycles: []
-    human_turning_points: []
-    must_appear: []
+    acceptable_cycles: [BROAD_BEAR_CHANNEL]
+    human_turning_points: [114, 118, 131]  # #114 gap-up BO out of long EMA TR, #118 peak->pullback to EMA, #131 LH->potential bear broad ch
+    key_levels_mentioned: []
+    must_appear: [PRIOR_TR_BOUNDS, OPEN_GAP, KEY_LEVEL]
     must_not_appear: []
-    raw_notes: ""
+    raw_notes: "多空在ema形成了很久的tr后跳空高开后远离了ema，卖方发力把价格压回ema后多头再次发力，但是没有形成更高的高点，可能形成了空头宽通道了，关键就是突破点和多次测试的keylever"
+
