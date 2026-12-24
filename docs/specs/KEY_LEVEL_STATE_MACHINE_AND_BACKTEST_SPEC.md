@@ -1,8 +1,8 @@
 # PA V3.1 水平关键位状态机与对照回测规格书（Stage 2 & Stage 3 预注册规范）
 
-> **文档状态**：`FROZEN_FOR_REVIEW`（等待用户确认后再编写任何 Stage 2 / Stage 3 代码）
+> **文档状态**：`EXECUTED_AND_CLOSED`（Stage 2 已于 `ccfd6d7` 落地；Stage 3 全量 100 股 × 13 年回测已于 2026-12-24 完结，冻结验收裁决：**`FAIL`** → **Fail-Closed 永久隔离**，报告见 [`docs/stage3_key_level_backtest_report.md`](../stage3_key_level_backtest_report.md)）
 > **适用分支**：`fix/pa-v31-layer1-hardening`（严禁合入 `main`）
-> **AI 准入铁律（Fail-Closed）**：在 Stage 3 冻结验收时段通过全部硬门禁前，`horizontal_key_levels` **严禁进入 `BPAStructureSnapshot.to_compact_prompt_dict()`**（仅作图表参考层）。
+> **AI 准入铁律（Fail-Closed）**：Stage 3 冻结验收（`2021–2025`）未通过 Gate 2A/2B，`horizontal_key_levels` **永久维持移出 `BPAStructureSnapshot.to_compact_prompt_dict()`**（仅作图表参考层），严禁在 `2021–2025` 验收集回炉调参。
 > **防污染铁律**：全流程**绝不读取、加载或引用** `data/holdout_v2/set_b_sealed/` 与 `set_b_sealed_manifest.json`。
 
 ---
