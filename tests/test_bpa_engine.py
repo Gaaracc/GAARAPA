@@ -1273,5 +1273,110 @@ def test_contracting_triangle_rejects_prior_bear_channel_top_plus_flat_tr() -> N
     assert not bad_tris, f"Contracting triangle stole preceding bear-channel peak: {bad_tris}"
 
 
+def test_detect_horizontal_key_levels_finds_sr_flip_breakout_retest_causally() -> None:
+    """Multi-touch horizontal S/R Polarity Flip (resistance -> breakout -> support -> breakdown) MUST be detected
+    causally with accurate price, origin_bar_idx, and strict prefix consistency (no look-ahead)."""
+    import numpy as np
+    from src.bpa_engine import compute_atr, detect_causal_swings, detect_horizontal_key_levels
+
+    # Construct 100 bars with a textbook S/R flip right around price 182.0:
+    # 0..29: TR under resistance 182 (touches at ~182 on bars 8, 22; lows ~172)
+    # 30..33: bull breakout above 182 to 192
+    # 34..69: stays above 182, pulls back to test support 182 twice (bars 46, 62), rallies to 194
+    # 70..89: breaks back down below 182, bounces to test resistance 182 at bar 80, closes near 175
+    anchors = [
+        (0, 174.0), (8, 181.8), (15, 173.0), (22, 182.1), (28, 175.0),
+        (35, 191.5), (46, 182.2), (55, 193.0), (62, 181.9), (68, 190.0),
+        (74, 177.0), (80, 182.0), (88, 174.5), (99, 175.5),
+    ]
+    xs_a = [a[0] for a in anchors]
+    ys_a = [a[1] for a in anchors]
+    closes = np.interp(np.arange(100, dtype=float), xs_a, ys_a)
+    opens = np.concatenate([[closes[0]], closes[:-1]])
+    highs = np.maximum(opens, closes) + 1.0
+    lows = np.minimum(opens, closes) - 1.0
+    # Pin exact clean test highs/lows at 182.0
+    highs[8], closes[8] = 182.1, 180.5
+    highs[22], closes[22] = 182.2, 180.4
+    lows[46], closes[46] = 181.9, 183.6
+    lows[62], closes[62] = 182.0, 183.8
+    highs[80], closes[80] = 182.1, 180.2
+
+    df = pd.DataFrame({"open": opens, "high": highs, "low": lows, "close": closes, "volume": 1000.0})
+    atr = compute_atr(df, 20)
+    swings = detect_causal_swings(df, atr, 1.7, "MESO")
+    kls = detect_horizontal_key_levels(df, atr, swings, segments=[], max_levels=2)
+    assert kls, "Expected at least 1 horizontal key level around 182.0"
+    hit_182 = [kl for kl in kls if abs(kl.price - 182.0) <= 1.8]
+    assert hit_182, f"Expected S/R flip Key Level near 182.0, got {kls}"
+    assert hit_182[0].is_sr_flip is True
+    assert hit_182[0].touch_count >= 3
+    assert hit_182[0].origin_bar_idx <= 25
+    # Verify causal prefix: before bar 46 (when only 2 resistance touches occurred), no SR_FLIP at 182 existed yet
+    df_pre = df.iloc[:30].reset_index(drop=True)
+    atr_pre = compute_atr(df_pre, 20)
+    sw_pre = detect_causal_swings(df_pre, atr_pre, 1.7, "MESO")
+    kls_pre = detect_horizontal_key_levels(df_pre, atr_pre, sw_pre, segments=[], max_levels=2)
+    assert not any(kl.is_sr_flip and abs(kl.price - 182.0) <= 1.5 for kl in kls_pre)
+
+
+def test_gap_pullback_releases_to_tr_after_18_bar_sideways_consolidation() -> None:
+    """After a giant upward gap out of a bottom TR, a 26-bar horizontal consolidation around EMA20
+    MUST release GAP_PULLBACK_BULL and classify honestly as TRADING_RANGE."""
+    import numpy as np
+
+    # Bars 0..49: bear drift 144 -> 125; Bars 50..69: bottom TR [126, 131];
+    # Bar 70: giant +3.5 ATR gap up to 139, followed by 26-bar sideways TR [133, 143]
+    c_dn = np.linspace(144.0, 126.0, 50) + 1.2 * np.sin(np.arange(50) * 0.7)
+    c_bot = 128.5 + 1.8 * np.sin(2.0 * np.pi * np.arange(20) / 8.0)
+    c_top = 138.0 + 4.2 * np.sin(2.0 * np.pi * np.arange(26) / 9.0)
+    closes = np.concatenate([c_dn, c_bot, c_top])
+    opens = np.concatenate([[closes[0]], closes[:-1]])
+    opens[70] = 138.5  # True upward shock gap from bar 69 (~128.5)
+    highs = np.maximum(opens, closes) + 1.1
+    lows = np.minimum(opens, closes) - 1.1
+    lows[70] = 137.5
+    df_1w, df_1d = _make_synthetic_ohlc(opens, highs, lows, closes)
+    snap = analyze_bpa_structure(df_1w, df_1d, "SYN_GAP_TO_TR", htf_timeframe="1W", ltf_timeframe="1D")
+    assert snap.ltf_market_cycle == "TRADING_RANGE", f"Expected post-gap 26-bar consolidation to release to TRADING_RANGE, got {snap.ltf_market_cycle}"
+    assert snap.cycle_uncertain is False, "Stability consensus must not cross backwards over shock gap into lower shelf"
+    assert snap.segments and snap.segments[-1].local_regime != "GAP_PULLBACK_BULL"
+    assert not any(
+        ov.kind in ("CONTRACTING_TRIANGLE", "EXPANDING_TRIANGLE") and ov.start_idx < 70
+        for ov in snap.structural_overlays
+    ), f"Triangle must not bridge backwards across bar #70 shock gap: {snap.structural_overlays}"
+
+
+def test_single_rail_swing_trendline_emits_when_opposite_rail_missing() -> None:
+    """When causal LH->LH descending swing resistance exists over a flat horizontal floor (so no valid
+    2-rail converging triangle can form), Layer-1 emits a single-rail SWING_TRENDLINE and keeps it out of AI prompt."""
+    import numpy as np
+
+    # 55-bar base TR [90, 110] followed by 28-bar descending resistance (110 -> 105 -> 101) over a FLAT floor at 92
+    xs0 = np.arange(55, dtype=float)
+    c0 = 100.0 + 7.5 * np.sin(2.0 * np.pi * xs0 / 11.0)
+    anchors = [
+        (0, 108.5), (5, 92.5), (12, 105.0), (17, 92.3), (23, 101.8), (27, 95.5),
+    ]
+    c1 = np.interp(np.arange(28, dtype=float), [a[0] for a in anchors], [a[1] for a in anchors])
+    closes = np.concatenate([c0, c1])
+    opens = np.concatenate([[closes[0]], closes[:-1]])
+    highs = np.maximum(opens, closes) + 1.0
+    lows = np.minimum(opens, closes) - 1.0
+    # Enforce exact flat lows (~91.5) so lower rail is horizontal (cannot form contracting triangle),
+    # while upper pivots descend cleanly: 109.5 -> 106.0 -> 102.8
+    highs[55], lows[60], highs[67], lows[72], highs[78] = 109.5, 91.5, 106.0, 91.5, 102.8
+    df_1w, df_1d = _make_synthetic_ohlc(opens, highs, lows, closes)
+    snap = analyze_bpa_structure(df_1w, df_1d, "SYN_SINGLE_TL", htf_timeframe="1W", ltf_timeframe="1D")
+    single_tls = [ov for ov in snap.structural_overlays if ov.kind == "SWING_TRENDLINE"]
+    assert single_tls, f"Expected single-rail SWING_TRENDLINE fallback, got overlays={snap.structural_overlays}"
+    assert single_tls[0].rail_side == "UPPER"
+    # P0 AI isolation invariant: structural_overlays (including SWING_TRENDLINE) MUST NEVER leak into compact prompt dict
+    compact = snap.to_compact_prompt_dict()
+    assert "structural_overlays" not in compact
+    assert "趋势线" not in str(compact)
+
+
+
 
 

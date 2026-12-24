@@ -4,36 +4,40 @@
 
 ---
 
-## 零、当前活跃任务交接（2026-12-22 · PA V3.1 Layer-1 确定性底座硬化 & 独立盲标验收 `15/20`）
+## 零、当前活跃任务交接（2026-12-24 · PA V3.1 Layer-1 确定性底座硬化 · `Set A 20/20` + 互换关键位与单边趋势线升级）
 
 ### 0.1 仓库与分支状态（新会话第一时间核对）
 - **GitHub 仓库已更名并转公开**：`Gaaracc/GAARAPA`（`PUBLIC`，`https://github.com/Gaaracc/GAARAPA`，原名 `Gaaracc/PriceAction`）。
 - **当前分支与上线状态**：
   - `origin/main` 停在上一轮已上线的 `61fd29d`（`A01 ~ A10` 版本）。
-  - 本轮 `A11 ~ A15` 冻结盲标 + 6 大第一性原理几何升级与 `wrun-ts` 三态生命周期吸收已提交在 **`fix/pa-v31-layer1-hardening`**，等待用户审图确认；**严禁未经用户明确指令推送或合入 `main`**（本机 Windows `scripts/auto_run_windows.ps1` 每 60 秒自动拉取 `origin/main` 并重启 Telegram Bot）。
+  - 本轮全部 Layer-1 升级（含 `A11 ~ A20` 冻结盲标、因果冻结 TR 边界、AI 叠加层隔离、多触及互换 Key Level、单边 `SWING_TRENDLINE` 与跳空断层守卫）均提交在 **`fix/pa-v31-layer1-hardening`**，等待用户审图确认；**严禁未经用户明确指令推送或合入 `main`**（本机 Windows `scripts/auto_run_windows.ps1` 每 60 秒自动拉取 `origin/main` 并重启 Telegram Bot）。
 - **基准行情关注**：`SPY/QQQ` 已按用户要求改为期货 `ES=F / NQ=F`。
 - **暂缓事项（已记下勿主动改）**：Gemini `503` 高负载触发 `ERR-F01-005` 告警降噪问题用户已明确暂缓。
 
 ### 0.2 不可违背的科学防污染与工程铁律
-1. **先打通 Layer-1 确定性底座，AI Pass-1 / Pass-2 继续保持冻结**：在 Layer-1 独立盲标验收通过前，不同时调 AI 层。
+1. **先打通 Layer-1 确定性底座，AI Pass-1 / Pass-2 继续保持冻结**：在 Layer-1 底座定版合入 `main` 前，不同时调 AI 层。
 2. **严格隔离未盲标样本（零泄漏）**：
    - `data/holdout_v2/` 下已完整冻结 2022–2024 独立时间外样本：**Set A（20 张裸图 `A01..A20`）** 与 **物理封存 Set B（20 份原始 Parquet `B01..B20`）**。
-   - **绝对禁止**对尚未完成人工盲标的 **`A16 ~ A20`** 或封存 **`Set B`** 运行 `analyze_bpa_structure`、渲染标注图或查看任何代码输出！
+   - **绝对禁止**对封存 **`Set B` (`B01..B20`)** 运行 `analyze_bpa_structure`、渲染标注图或查看任何代码输出！
    - `scripts/eval_holdout_set.py` 已内置硬过滤：只加载 `data/holdout_v2/set_a_human_labels.yaml` 中 `acceptable_cycles` 非空的样本。
-3. **诚实统计与单测纪律**：所有翻转率/命中率必须同时报 **分子/分母 + Wilson 95% CI**，严格区分改码前纯 OOS 成绩与改码后复测成绩；禁止针对个例写特判代码。
+3. **诚实统计与单测纪律**：所有翻转率/命中率必须同时报 **分子/分母 + Wilson 95% CI**，严格区分改码前纯 OOS 成绩与改码后回归成绩；禁止针对个例写特判代码；所有新增阈值必须进入 `EngineThresholds`；`structural_overlays`（含三角形与单边 `SWING_TRENDLINE`）严禁进入 `to_compact_prompt_dict()`。
 
-### 0.3 已完成进展（`178 passed` + `Set A 20/20` 盲标全冻结 + `A16 ~ A20` 零改码纯 OOS 验收完成）
+### 0.3 已完成进展（`181 passed` + `Set A 20/20` 回归 + 全新 2026 随机抽检 `N01..N04`）
 - **已完成人工盲标并冻结**：**`Set A` 全部 `20 / 20`（`A01 ~ A20`）** 已冻结提交在 `data/holdout_v2/set_a_human_labels.yaml`（`4cefba4`）；封存 **`Set B` (`B01 ~ B20`)** 仍保持 100% 零接触。
-- **两批改码前零改码纯 OOS 真实泛化成绩**：
+- **两批改码前零改码纯 OOS 真实泛化成绩（历史留档）**：
   - **`A11 ~ A15` 纯 OOS（基于 `61fd29d`，n=5）**：`G4 Coverage 3/5 (60.0%)`、`G4 In-Coverage Hit 3/3 (100.0%)`、`G5b 14/15 (93.3%)`、`G6 ±4 9/14 (64.3%)`、`G7 5/5 (100.0%)`。
-  - **`A16 ~ A20` 纯 OOS（基于 `5340e0e`，n=5，严格零改码）**：`G4 Coverage 4/5 (80.0%) [37.6%,96.4%]`、`G4 In-Coverage Hit 2/4 (50.0%) [15.0%,85.0%]`（同向族一致 `3/4 = 75.0%`；`A17` 为同向窄/宽分界且已画出嵌套 TR、`A20` 保守未定、`A18` 为 `GAP_PULLBACK` 压过右侧 TR）、`G5b 12/14 (85.7%) [60.1%,96.0%]`、`G6 ±4 9/17 (52.9%)`（8 个 0 根精准命中）、`G7 5/5 (100.0%)`、`Cycle/Segment 5/5 (100.0%)`、近 5 日漂移 `4/25 (16.0%)`、`G3 ±35%` 新增 `0/4` 例 `NEV-003` 翻转。
-- **全量 `Set A (A01 ~ A20, n=20)` 合并指标**（前 15 张为回归 + 后 5 张为纯 OOS）：
-  - `G4 Coverage 16/20 (80.0%)`、`G4 In-Coverage Hit 12/16 (75.0%)`、`G4 Overall Hit 13/20 (65.0%)`、`G5b Recall 51/54 (94.4%)`、`G6 ±4 25/48 (52.1%)`、`G7 Causal 20/20 (100.0%)`；
-  - `G3 ±35%` 确定态 `NEV-003` 翻转 29/32 阈值 `0/16` `[0.0%,19.4%]`、3 项 `1/16`；`A01 ~ A15` 对比 `origin/main@61fd29d` 风控 13/15 零变动（仅 `A14`/`A15` 按真实核心边界修正）；
-  - 全套自动化验收：`uv run pytest -q` **`178 passed`** · POC-1 离线 **`GO (PASSED)`** · 知识库 **`FULL_BOOK_AUDIT_PASSED`**。
+  - **`A16 ~ A20` 纯 OOS（基于 `5340e0e`，n=5，严格零改码）**：`G4 Coverage 4/5 (80.0%) [37.6%,96.4%]`、`G4 In-Coverage Hit 2/4 (50.0%) [15.0%,85.0%]`（同向族一致 `3/4 = 75.0%`）、`G5b 12/14 (85.7%) [60.1%,96.0%]`、`G6 ±4 9/17 (52.9%)`（8 个 0 根命中）、`G7 5/5 (100.0%)`。
+- **最新一轮第一性原理升级（基于 `A16 ~ A20` 纯 OOS 暴露问题 + 用户反馈）**：
+  1. **确定性多触及水平关键位 / S&R 互换（`HorizontalKeyLevel` + `detect_horizontal_key_levels`）**：4 项阈值纳入 `EngineThresholds`（`G3 ±35%` 翻转 `0/16`），严格因果聚类与离开-回访计数，每图最多 2 条靛蓝射线且防重叠，Top-2 导出至 `to_compact_prompt_dict()`。
+  2. **严格 `HH/HL/LH/LL` 摆动点验真 + 单边趋势线降级（`SWING_TRENDLINE`）+ 跳空断层底线**：复用 `thresholds.gap_split_min_atr` 阻断三角/趋势线跨多段或跨跳空偷取顶点；仅单侧成立时降级输出单边趋势线（未破虚线/已破实线）并自动避让 `震荡区间` 胶囊标签；`structural_overlays` 保持 100% 隔离于 AI Pass-2 Prompt 之外。
+  3. **`GAP_PULLBACK` 18 根横盘自动释放 + 跳空起点稳定性防回跨 + 跳空前大区间扫描**：解决 `A18` 长横盘误锁与跨跳空误报 `unc=True`，以及 `A20` 70 根跳空前大区间捕获。
+- **改码后全量回归与全新未见抽检**：
+  - **`Set A (A01 ~ A20, n=20)` 改后回归**：`G4 Coverage 16/20 (80.0%)`、`G4 In-Coverage Hit 13/16 (81.2%)`、`G4 Overall Hit 14/20 (70.0%)`、`G5b Recall 52/54 (96.3%)`、`G6 ±4 25/48 (52.1%)`、`G7 Causal 20/20 (100.0%)`。
+  - **全新未见 2026 随机抽检（`N01..N04`，`GOOGL/META/QQQ 1D + NVDA 1H`，`seed=20261224`）**：互换关键位贴合真实多触及高低点，零假三角、零标签重叠。
+  - **全套自动化验收**：`uv run pytest -q` **`181 passed`** · POC-1 离线 **`GO (PASSED)`** · 知识库 **`FULL_BOOK_AUDIT_PASSED`**。
 
 ### 0.4 新会话直接接着干的下一步
-1. **等待用户审阅 `A16 ~ A20` 纯 OOS 实测图**（[set_a_oos_eval_A16_A20.md]）：决定是否针对 `A18` 暴露的 2 条通用问题（`GAP_PULLBACK` 超长横盘自动解除 + 三角跨多段防偷取补漏）做一轮小修，以及是否合入 `main`。
+1. **等待用户审阅本轮核验画廊**（`keylevel_and_trendline_verification.md`）：确认 `A16..A20` 与 4 张未见 2026 图后，决定是否做最终本地私有样本一次性终验，以及何时合入 `main`。
 2. **终验封版与公开仓库样本隔离**：因原 `Set B` 在公开仓库中，最终验收前建议另抽一批仅存本地的新样本（如 2025–2026 独立切片）一次性终验，并按用户确认清理公开仓内封存集。
 3. **解锁 PA V3.0 AI Pass-1 / Pass-2（M4/M5）**：Layer-1 底座定版合入 `main` 后进入 M4/M5。
 

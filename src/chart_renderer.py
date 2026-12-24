@@ -809,6 +809,16 @@ def _draw_structural_overlays(
     if not overlays or n_vis < 8:
         return extra_ys
 
+    tr_pill_anchors: list[tuple[float, float, float]] = []
+    for ov0 in overlays:
+        if ov0.kind == "TRADING_RANGE" and ov0.end_idx > ov0.start_idx:
+            vs0 = max(ov0.start_idx, snap_offset)
+            ve0 = min(ov0.end_idx, snap_offset + n_vis - 1)
+            if ve0 - vs0 + 1 >= 8:
+                tr_hi0 = max(ov0.upper_start, ov0.upper_end)
+                tr_lo0 = min(ov0.lower_start, ov0.lower_end)
+                tr_pill_anchors.append((0.5 * float(vs0 + ve0 - 2 * snap_offset), tr_hi0, max(tr_hi0 - tr_lo0, 1e-6)))
+
     for ov in overlays:
         if ov.end_idx <= ov.start_idx:
             continue
@@ -941,6 +951,48 @@ def _draw_structural_overlays(
                 zorder=7,
             )
             extra_ys.extend([tr_hi, tr_lo])
+
+        elif ov.kind == "SWING_TRENDLINE":
+            # Single-rail swing-validated trendline (UPPER resistance or LOWER support; dashed if unbroken, solid if broken)
+            is_upper_rail = ov.rail_side == "UPPER"
+            r_s = ov.upper_start_idx if (is_upper_rail and ov.upper_start_idx is not None) else (
+                ov.lower_start_idx if (not is_upper_rail and ov.lower_start_idx is not None) else ov.start_idx
+            )
+            r_vis_s = max(r_s, snap_offset)
+            r_vis_e = min(ov.end_idx, snap_offset + n_vis - 1)
+            if r_vis_e - r_vis_s < 4:
+                continue
+            r_span = max(float(ov.end_idx - r_s), 1.0)
+            y_start_orig = ov.upper_start if is_upper_rail else ov.lower_start
+            y_end_orig = ov.upper_end if is_upper_rail else ov.lower_end
+            ry0 = y_start_orig + (y_end_orig - y_start_orig) * ((r_vis_s - r_s) / r_span)
+            ry1 = y_start_orig + (y_end_orig - y_start_orig) * ((r_vis_e - r_s) / r_span)
+            rx0 = float(r_vis_s - snap_offset)
+            rx1 = float(r_vis_e - snap_offset)
+            tl_col = "#BE123C" if is_upper_rail else "#0F766E"
+            tl_bg = "#FFF1F2" if is_upper_rail else "#F0FDFA"
+            tl_ls = "-" if ov.confirmed else "--"
+            ax.plot([rx0, rx1], [ry0, ry1], color=tl_col, linestyle=tl_ls, linewidth=1.40, alpha=0.88, zorder=6)
+            lbl_t = 0.45
+            for cand_t in (0.45, 0.82, 0.18, 0.92):
+                cx = rx0 + (rx1 - rx0) * cand_t
+                cy = ry0 + (ry1 - ry0) * cand_t
+                if not any(abs(cx - px) < 11.0 and abs(cy - py) < 0.22 * ph for px, py, ph in tr_pill_anchors):
+                    lbl_t = cand_t
+                    break
+            ax.text(
+                rx0 + (rx1 - rx0) * lbl_t,
+                ry0 + (ry1 - ry0) * lbl_t,
+                ov.label_zh,
+                fontsize=7.0,
+                fontweight="bold",
+                color=tl_col,
+                ha="center",
+                va="bottom" if is_upper_rail else "top",
+                bbox=dict(boxstyle="round,pad=0.18", facecolor=tl_bg, edgecolor=tl_col, linestyle=tl_ls, linewidth=0.55, alpha=0.90),
+                zorder=7,
+            )
+            extra_ys.extend([ry0, ry1])
 
         elif ov.kind == "CANDIDATE_TRENDLINE":
             # Dashed tentative trendlines for UNCERTAIN active structure (never solid, never heavy fill)
@@ -1125,6 +1177,8 @@ def _plot_context_panel(
         "1D_TR_LOW": ("#475569", "--", 0.95, "#F8FAFC"),
         "1D_MAJOR_HL": ("#059669", "-.", 0.95, "#FFFFFF"),
         "1D_MAJOR_LH": ("#DC2626", "-.", 0.95, "#FFFFFF"),
+        "1D_KEY_LEVEL_1": ("#4F46E5", "-.", 1.15, "#EEF2FF"),
+        "1D_KEY_LEVEL_2": ("#4F46E5", ":", 1.00, "#EEF2FF"),
         "1D_MM_TARGET": (MM_COLOR, "--", 0.95, "#F0F9FF"),
         "1D_MM_TARGET_REACHED": ("#94A3B8", ":", 0.80, "#F8FAFC"),
         "1D_PB_50": ("#7C3AED", ":", 0.95, "#FFFFFF"),
@@ -1435,6 +1489,30 @@ def _plot_context_panel(
         )
         origin_x_by_kind["1D_MAJOR_LH"] = _to_local_x(snapshot.major_lh_bar_idx, int(n * 0.55))
 
+    # Deterministic causal multi-touch horizontal Key Levels / Breakout-Retest S&R Flips (<= 2 clean indigo rays)
+    tr_edge_prices = [
+        item.price for item in level_items if item.kind in ("1D_TR_HIGH", "1D_TR_LOW")
+    ]
+    kl_slot = 0
+    for kl in snapshot.horizontal_key_levels[:2]:
+        if not (y_vis_min - y_pad <= kl.price <= y_vis_max + y_pad):
+            continue
+        # Skip if virtually identical to an already-drawn active/prior TR boundary edge
+        if any(abs(kl.price - ep) <= 0.35 * atr_ref for ep in tr_edge_prices):
+            continue
+        kl_slot += 1
+        kl_kind = "1D_KEY_LEVEL_1" if kl_slot == 1 else "1D_KEY_LEVEL_2"
+        level_items.append(
+            PriceLevelItem(
+                price=kl.price,
+                label=kl.label_zh or f"关键位({kl.touch_count}测) {kl.price:.2f}",
+                layer="LAYER_1B",
+                kind=kl_kind,
+                priority=1 if (kl.is_sr_flip or kl_slot == 1) else 2,
+            )
+        )
+        origin_x_by_kind[kl_kind] = _to_local_x(kl.origin_bar_idx, 0)
+
     # At most 1 Measured Move target within visible range (prioritize ACTIVE GAP_BREAKOUT_MM > ACTIVE PRIOR_TR_BREAKOUT_MM;
     # degrade REACHED historical targets to muted gray dotted style with '(已达)' badge)
     vis_mms = [mm for mm in snapshot.measured_moves if y_vis_min - y_pad <= mm.price <= y_vis_max + y_pad]
@@ -1512,7 +1590,7 @@ def _plot_context_panel(
         current_price=snapshot.current_price,
         tol_atr=0.14,
         max_layer1a=2,
-        max_layer1b=3,
+        max_layer1b=4,
     )
 
     ray_levels: list[tuple[float, dict[str, Any]]] = []

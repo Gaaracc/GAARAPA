@@ -139,6 +139,8 @@ def _check_required_objects(snap: Any, must_appear: list[str], key_levels: list[
                 cands.append(("PRIOR_TR_HI", snap.prior_tr_high))
             for g in snap.open_gap_anchors:
                 cands.append((f"GAP@{g.bar_idx}", g.price))
+            for kl_obj in getattr(snap, "horizontal_key_levels", []):
+                cands.append((f"KL({kl_obj.touch_count}x)", kl_obj.price))
             if key_levels:
                 tol = max(1.5 * snap.atr_20_ltf, 1e-6)
                 hits = []

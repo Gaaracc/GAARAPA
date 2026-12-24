@@ -179,12 +179,13 @@ OverlayKind = Literal[
     "TRADING_RANGE",
     "CONTRACTING_TRIANGLE",
     "EXPANDING_TRIANGLE",
+    "SWING_TRENDLINE",
     "CANDIDATE_TRENDLINE",
 ]
 
 
 class StructuralOverlay(BaseModel):
-    """An independent, nestable Al Brooks geometric structure (TR, Triangle, or Tentative Trendlines).
+    """An independent, nestable Al Brooks geometric structure (TR, Triangle, Single Swing Trendline, or Tentative Rails).
 
     Unlike 1-D exclusive `segments`, overlays can legitimately overlap/nest with channels or each other.
     Unconfirmed overlays (`confirmed=False`) render with dashed trendlines so traders see developing geometry
@@ -206,6 +207,10 @@ class StructuralOverlay(BaseModel):
     upper_end: float
     lower_start: float
     lower_end: float
+    rail_side: Literal["BOTH", "UPPER", "LOWER"] = Field(
+        default="BOTH",
+        description="BOTH for triangles/TR/channels; UPPER or LOWER for single-rail validated swing trendlines",
+    )
     confirmed: bool = True
     label_zh: str = Field(max_length=32)
     upper_touches: int = 0
@@ -214,6 +219,23 @@ class StructuralOverlay(BaseModel):
         default_factory=list,
         description="Isolated breakout / failed-breakout bars piercing outside core TR bounds",
     )
+
+
+class HorizontalKeyLevel(BaseModel):
+    """Causal multi-touch horizontal Support/Resistance or Breakout-Retest Polarity Flip Key Level (CARD-19-01/02)."""
+
+    price: float
+    origin_bar_idx: int = Field(ge=0, description="Earliest causal bar where this horizontal key level emerged")
+    last_touch_bar_idx: int = Field(ge=0, description="Most recent causal reaction/test bar index")
+    touch_count: int = Field(ge=2, description="Distinct causal reaction visits separated by gap & excursion away")
+    res_touches: int = Field(ge=0, description="Independent resistance rejections from below")
+    sup_touches: int = Field(ge=0, description="Independent support bounces from above")
+    is_sr_flip: bool = Field(
+        default=False,
+        description="True when tested as BOTH resistance and support (classic Al Brooks breakout-point retest)",
+    )
+    role: Literal["SR_FLIP", "RESISTANCE", "SUPPORT"] = "SR_FLIP"
+    label_zh: str = Field(default="", max_length=32)
 
 
 class CandidatePattern(BaseModel):
@@ -394,7 +416,11 @@ class BPAStructureSnapshot(BaseModel):
     structural_lines: list[StructuralLine] = Field(default_factory=list)
     structural_overlays: list[StructuralOverlay] = Field(
         default_factory=list,
-        description="Independent nestable overlays (Core TR, Contracting/Expanding Triangles, Candidate Trendlines)",
+        description="Independent nestable overlays (Core TR, Contracting/Expanding Triangles, Single Swing Trendlines, Candidate Rails)",
+    )
+    horizontal_key_levels: list[HorizontalKeyLevel] = Field(
+        default_factory=list,
+        description="Deterministic causal multi-touch horizontal S/R & breakout-point polarity-flip Key Levels (<= 2)",
     )
     climax_bars: list[int] = Field(default_factory=list)
     ttr_box: Optional[tuple[int, int, float, float]] = None
@@ -496,6 +522,21 @@ class BPAStructureSnapshot(BaseModel):
             "latest_bar_count": self.latest_bar_count,
             "confirmed_patterns": confirmed_only,
             "measured_moves": [m.model_dump() for m in self.active_measured_moves[:4]],
+            **(
+                {
+                    "horizontal_key_levels": [
+                        {
+                            "price": round(kl.price, 6),
+                            "role": kl.role,
+                            "touches": kl.touch_count,
+                            "is_sr_flip": kl.is_sr_flip,
+                        }
+                        for kl in self.horizontal_key_levels[:2]
+                    ]
+                }
+                if self.horizontal_key_levels
+                else {}
+            ),
             "recent_bars": [
                 {
                     "label": b.label,

@@ -1,14 +1,15 @@
 # PROGRESS.md — 美股 Al Brooks PA + Telegram 宏观机器人推进记录
 
-## 当前阶段（PA V3.1 Layer-1 `Set A 20/20` 盲标全冻结 + `A16 ~ A20` 零改码纯 OOS 验收完成 · `178 passed`）
-- **仓库与分支**：GitHub 已更名为 **`Gaaracc/GAARAPA`**（`PUBLIC`）；`origin/main` 停在 `61fd29d`（`A01~A10` 版本），本轮升级与 `A16 ~ A20` 冻结盲标（`4cefba4`）在 **`fix/pa-v31-layer1-hardening`**（严格未合入 `main`，待用户审图后决定）。
+## 当前阶段（PA V3.1 Layer-1 `Set A 20/20` + 互换关键位与单边摆动趋势线升级 · `181 passed`）
+- **仓库与分支**：GitHub 已更名为 **`Gaaracc/GAARAPA`**（`PUBLIC`）；`origin/main` 停在 `61fd29d`（`A01~A10` 版本），本轮升级与 `A16 ~ A20` 冻结盲标（`4cefba4`）均在 **`fix/pa-v31-layer1-hardening`**（严格未合入 `main`，待用户审图后决定）。
 - **最新里程碑（2026-12-16 ～ 12-24）**：
   - [x] **Layer-1 确定性底座全面硬化 + 图表可读性重构（已合入 `main`）**：下线重绘 `LIVE_*` 摆动点、SMA(20) 因果 Wilder ATR + `atr_warmup < 40`、固定 `±0.07` 解耦效率不确定带、`BPA-NEV-003` 中轴滞回带、仅保留未破位有效 `MHL/MLH`、多周期区分色 EMA20（`1H` 蓝 / `1D` 橙 / `1W` 紫）与多/空通道段实绘。
   - [x] **构建 2022–2024 独立时间外防污染盲标集**：`Set A`（20 张纯裸 K+EMA20 图 `A01..A20`）与物理封存 `Set B`（20 份原始 Parquet `B01..B20`），落地 `scripts/eval_holdout_set.py`。
   - [x] **`A01 ~ A10` 冻结盲标 + 五项第一性原理升级 & 下游安全加固（已合入 `main` · `164 passed`）**：巨幅跳空断点 `SPIKE` + `GAP_BREAKOUT_MM`、前 TR 右延与前导错侧平台剥离、末端趋势转 TR 切分、合并重拟合校验、`effective_market_cycle` 与 `MeasuredMoveLevel` `ACTIVE/REACHED` 下游全收口、`EngineThresholds` 8 项新阈值收口 + `fit_cache` 提速。
-  - [x] **`A11 ~ A15` 冻结盲标 + 6 大通用升级 + 因果冻结 TR 边界与 AI 隔离（`fix/pa-v31-layer1-hardening` · `178 passed` + POC-1 `GO` + 知识库审计全绿）**：改码前纯 OOS 达 `G4 覆盖内 3/3 (100%) / G5b 14/15`；落地独立可嵌套叠加层（AI 隔离）、三态缺口与 MM 生命周期、因果逐棒冻结 Core TR 边界 + 四态突破状态机 + `validator/scanner/llm_vision` 全链路风控联动，以及收敛三角跨段防偷取约束。
-  - [x] **`A16 ~ A20` 冻结盲标（`Set A 20/20` 完结）+ 零改码纯 OOS 验收（`4cefba4`）**：纯 OOS 达 `G4 Coverage 4/5 (80.0%)`、`G4 In-Coverage Hit 2/4 (50.0%，同向族 3/4)`、`G5b 12/14 (85.7%)`、`G6 ±4 9/17 (52.9%，8 处 0 根命中)`、`G7 5/5 (100%)`、`G3 ±35%` 新增 `0/4` 例 `NEV-003` 翻转；全量 `A01~A20` 合并达 `G4 Coverage 16/20 (80.0%)`、`In-Coverage Hit 12/16 (75.0%)`、`G5b 51/54 (94.4%)`、`G7 20/20 (100%)`；纯 OOS 新暴露 `A18` `GAP_PULLBACK` 压过超长横盘 TR 与三角跨两段偷取前序趋势顶点 2 条清晰线索。
-  - [ ] **下一步**：用户审阅 `A16 ~ A20` OOS 图 → 决定是否先补齐 `A18` 暴露的 2 条通用修复 → 补充本地私有新样本一次性终验并合入 `main` → 解锁 V3.0 AI Pass-1 / Pass-2（M4/M5）。
+  - [x] **`A11 ~ A15` 冻结盲标 + 6 大通用升级 + 因果冻结 TR 边界与 AI 隔离（`fix/pa-v31-layer1-hardening` · `178 passed`）**：改码前纯 OOS 达 `G4 覆盖内 3/3 (100%) / G5b 14/15`；落地独立可嵌套叠加层（AI 隔离）、三态缺口与 MM 生命周期、因果逐棒冻结 Core TR 边界 + 四态突破状态机 + `validator/scanner/llm_vision` 全链路风控联动，以及收敛三角跨段防偷取约束。
+  - [x] **`A16 ~ A20` 冻结盲标（`Set A 20/20` 完结）+ 零改码纯 OOS 验收（`4cefba4`）**：纯 OOS 达 `G4 Coverage 4/5 (80.0%)`、`G4 In-Coverage Hit 2/4 (50.0%，同向族 3/4)`、`G5b 12/14 (85.7%)`、`G6 ±4 9/17 (52.9%，8 处 0 根命中)`、`G7 5/5 (100%)`。
+  - [x] **互换水平关键位 + 单边摆动趋势线 + 跳空断层守卫与 `GAP_PULLBACK` 释放（`fix/pa-v31-layer1-hardening` · `181 passed` + POC-1 `GO` + 知识库全绿）**：落地 `detect_horizontal_key_levels`（4 项参数收口至 `EngineThresholds`，`G3 ±35%` 翻转 `0/16`）、单边 `SWING_TRENDLINE` 降级与标签防重叠（`structural_overlays` 保持 100% AI 隔离）、`gap_split_min_atr` 跨跳空阻断与稳定性防回跨、`GAP_PULLBACK` `>=18` 根横盘释放及跳空前大区间扫描；Set A 20 题回归升至 `G4 Coverage 16/20 (80.0%) / In-Coverage Hit 13/16 (81.2%) / G5b 52/54 (96.3%) / G7 20/20 (100%)`，并通过 4 张全新未见 2026 随机抽检（`GOOGL/META/QQQ 1D + NVDA 1H`）。
+  - [ ] **下一步**：用户审阅核验画廊 → 确认是否补充本地私有新样本一次性终验并合入 `main` → 解锁 V3.0 AI Pass-1 / Pass-2（M4/M5）。
 - **产品定稿（V2.2.1 生产加固版）**：纯美股正股 + 核心指数期货（`ES=F / NQ=F` + 自选美股池 + `^VIX`）；`1W/1D→1H` 两段式下钻；官方行情主源 `Alpaca SIP` + `Finnhub/yfinance`；公开电报免账号 `t.me/s/` 优先；PostgreSQL 16+（E 盘原生）；`TBL-15` 事务发件箱；双轨反推 MFE/MAE；\$0 额外 API 费优先。
 - **诚实理解度评分**：**`100.0%`**（`85%` 全书 26 章无损建卡 + `5%` 18 股真实 `Alpaca SIP` 实盘参数校准 + `10%` 10 题未见过真实美股历史盲测与多模态实图复核通关，详见 [docs/us_equity_calibration_and_blind10_report.md](docs/us_equity_calibration_and_blind10_report.md)）。
 
