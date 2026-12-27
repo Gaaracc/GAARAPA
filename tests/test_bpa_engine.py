@@ -1898,3 +1898,89 @@ def test_stale_tr_retires_after_full_mm_excursion_and_cannot_resurrect() -> None
         f_s, f_e, _, _, _, _ = res
         assert f_e > 35, f"Stale TR [0..29] should have retired after 2.6x crash + 45 bars, got {res}"
 
+
+def test_pattern_vs_gap_mm_suppression_requires_active_same_direction() -> None:
+    """A confirmed reversal pattern MM may suppress competing gap MMs ONLY when the pattern MM
+    is still ACTIVE (unreached) AND in the SAME direction.
+    1) Earlier BULLISH DB (ACTIVE) MUST NOT suppress a fresh BEARISH downward gap MM;
+    2) Already-REACHED BULLISH DB MUST NOT suppress a fresh BULLISH gap MM;
+    3) ACTIVE BEARISH DT MUST suppress a competing BEARISH Measuring Gap MM."""
+    import numpy as np
+    from src.bpa_engine import _finalize_measured_moves
+    from src.schemas import MM_BASIS_CONFIRMED_PATTERN, MM_BASIS_GAP_BREAKOUT, MeasuredMoveLevel
+
+    highs = np.full(40, 105.0, dtype=float)
+    lows = np.full(40, 95.0, dtype=float)
+
+    # Case 1: ACTIVE BULLISH DB (target 120) + fresh BEARISH breakdown gap (target 85) -> BOTH survive!
+    bull_db_active = MeasuredMoveLevel(
+        name="形态等距目标(DOUBLE_BOTTOM)",
+        direction="BULLISH",
+        price=120.0,
+        basis=MM_BASIS_CONFIRMED_PATTERN,
+        base_price=90.0,
+        mid_price=105.0,
+        origin_bar_idx=10,
+    )
+    bear_gap_active = MeasuredMoveLevel(
+        name="跳空测量等距目标",
+        direction="BEARISH",
+        price=85.0,
+        basis=MM_BASIS_GAP_BREAKOUT,
+        base_price=105.0,
+        mid_price=95.0,
+        origin_bar_idx=38,
+    )
+    res1 = _finalize_measured_moves(
+        [bull_db_active, bear_gap_active], highs=highs, lows=lows, current_price=96.0, atr_val=2.0
+    )
+    assert any(m.basis == MM_BASIS_GAP_BREAKOUT and m.direction == "BEARISH" and m.status == "ACTIVE" for m in res1), (
+        f"Active bullish DB wrongly suppressed opposite-direction bearish gap MM: {res1}"
+    )
+    assert any(m.basis == MM_BASIS_CONFIRMED_PATTERN and m.direction == "BULLISH" for m in res1)
+
+    # Case 2: Already-REACHED BULLISH DB (hit 121 on bar 20) + fresh BULLISH Measuring Gap (target 135) -> gap survives!
+    highs_hit = highs.copy()
+    highs_hit[20] = 121.0
+    bull_gap_new = MeasuredMoveLevel(
+        name="MM_BULL_MEASURING_GAP",
+        direction="BULLISH",
+        price=135.0,
+        basis="CODE-11-02 Measuring Gap midpoint projection",
+        base_price=105.0,
+        mid_price=120.0,
+        origin_bar_idx=38,
+    )
+    res2 = _finalize_measured_moves(
+        [bull_db_active, bull_gap_new], highs=highs_hit, lows=lows, current_price=122.0, atr_val=2.0
+    )
+    assert res2[0].basis == "CODE-11-02 Measuring Gap midpoint projection" and res2[0].status == "ACTIVE", (
+        f"Already-REACHED bull DB wrongly suppressed fresh bull gap MM: {res2}"
+    )
+    assert any(m.basis == MM_BASIS_CONFIRMED_PATTERN and m.status == "REACHED" for m in res2)
+
+    # Case 3: ACTIVE BEARISH DT (target 80) + competing BEARISH Measuring Gap (target 81) -> gap suppressed!
+    bear_dt_active = MeasuredMoveLevel(
+        name="形态等距目标(DOUBLE_TOP)",
+        direction="BEARISH",
+        price=80.0,
+        basis=MM_BASIS_CONFIRMED_PATTERN,
+        base_price=110.0,
+        mid_price=95.0,
+        origin_bar_idx=35,
+    )
+    bear_meas_gap = MeasuredMoveLevel(
+        name="MM_BEAR_MEASURING_GAP",
+        direction="BEARISH",
+        price=81.0,
+        basis="CODE-11-02 Measuring Gap midpoint projection",
+        base_price=110.0,
+        mid_price=95.5,
+        origin_bar_idx=38,
+    )
+    res3 = _finalize_measured_moves(
+        [bear_dt_active, bear_meas_gap], highs=highs, lows=lows, current_price=92.0, atr_val=2.0
+    )
+    assert len(res3) == 1 and res3[0].basis == MM_BASIS_CONFIRMED_PATTERN and res3[0].price == 80.0
+
+

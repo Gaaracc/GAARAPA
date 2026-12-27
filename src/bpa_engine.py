@@ -5155,6 +5155,84 @@ def _detect_bo_pullback_and_climax_patterns(
     return patterns
 
 
+def _finalize_measured_moves(
+    raw_mms: list[MeasuredMoveLevel],
+    *,
+    highs: np.ndarray,
+    lows: np.ndarray,
+    current_price: float,
+    atr_val: float,
+) -> list[MeasuredMoveLevel]:
+    """Normalize ACTIVE/REACHED causally, resolve same-direction ACTIVE pattern-vs-gap conflicts,
+    sort by (ACTIVE first, canonical priority), and deduplicate redundant range-projection duplicates."""
+    n_bars = len(highs)
+    normalized: list[MeasuredMoveLevel] = []
+    for mm in raw_mms:
+        if mm.price <= 0.0:
+            continue
+        trig_idx: Optional[int] = mm.triggered_bar_idx
+        is_reached = (
+            (mm.direction == "BULLISH" and current_price >= mm.price - 0.15 * atr_val)
+            or (mm.direction == "BEARISH" and current_price <= mm.price + 0.15 * atr_val)
+        )
+        if mm.origin_bar_idx is not None and mm.origin_bar_idx + 1 < n_bars:
+            start_chk = mm.origin_bar_idx + 1
+            if mm.direction == "BULLISH":
+                hits = np.flatnonzero(highs[start_chk:] >= mm.price - 0.15 * atr_val)
+            else:
+                hits = np.flatnonzero(lows[start_chk:] <= mm.price + 0.15 * atr_val)
+            if len(hits) > 0:
+                is_reached = True
+                trig_idx = int(start_chk + hits[0])
+        elif is_reached and trig_idx is None:
+            trig_idx = max(0, n_bars - 1)
+        mm_status: Literal["ACTIVE", "REACHED"] = "REACHED" if is_reached else "ACTIVE"
+        normalized.append(mm.model_copy(update={"status": mm_status, "triggered_bar_idx": trig_idx}))
+
+    # Per CARD-11-01 & CARD-25-03: suppress competing gap MMs ONLY when an ACTIVE (unreached)
+    # confirmed reversal pattern MM exists in the EXACT SAME direction.
+    # Opposite-direction gap MMs and fresh gap MMs after a pattern MM is already REACHED are preserved!
+    active_pattern_dirs = {
+        m.direction
+        for m in normalized
+        if m.basis == MM_BASIS_CONFIRMED_PATTERN and m.status == "ACTIVE"
+    }
+    _gap_mm_bases = {MM_BASIS_GAP_BREAKOUT, "CODE-11-02 Measuring Gap midpoint projection"}
+    filtered = [
+        m
+        for m in normalized
+        if not (m.basis in _gap_mm_bases and m.direction in active_pattern_dirs)
+    ]
+
+    _mm_basis_prio: dict[str, int] = {
+        MM_BASIS_CONFIRMED_PATTERN: 0,
+        MM_BASIS_GAP_BREAKOUT: 1,
+        MM_BASIS_PRIOR_TR_BREAKOUT: 2,
+        "2x breakout body projection": 3,
+        "CODE-15-03 3-bar bull give-up leg projection": 3,
+        "CODE-15-03 3-bar bear give-up leg projection": 3,
+        "Trading range height upward projection": 4,
+        "Trading range height downward projection": 4,
+        "CODE-11-02 Measuring Gap midpoint projection": 5,
+    }
+    filtered.sort(key=lambda m: (0 if m.status == "ACTIVE" else 1, _mm_basis_prio.get(m.basis, 9)))
+
+    _dedup_secondary_bases = {
+        MM_BASIS_PRIOR_TR_BREAKOUT,
+        "Trading range height upward projection",
+        "Trading range height downward projection",
+    }
+    deduped: list[MeasuredMoveLevel] = []
+    for mm in filtered:
+        is_dup = mm.basis in _dedup_secondary_bases and any(
+            ex.direction == mm.direction and ex.status == mm.status and abs(ex.price - mm.price) <= 0.25 * atr_val
+            for ex in deduped
+        )
+        if not is_dup:
+            deduped.append(mm)
+    return deduped
+
+
 def analyze_bpa_structure(
     df_htf: pd.DataFrame,
     df_ltf: pd.DataFrame,
@@ -5780,68 +5858,20 @@ def analyze_bpa_structure(
             )
         )
 
-    # 2) Per CARD-11-01 & trader rule: when a confirmed DT/DB/H&S reversal pattern exists,
-    #    primary target uses the pattern MM; gaps remain in `open_gap_anchors` / `open_gap_edges`
-    #    as gap zones ONLY and do NOT emit a competing Measuring Gap / Gap Breakout MM target.
+    # 2) Prepend promoted pattern MMs, then normalize ACTIVE vs REACHED BEFORE conflict resolution
+    #    so that pattern-vs-gap suppression ONLY applies when an ACTIVE (unreached) confirmed reversal
+    #    pattern exists in the EXACT SAME direction (never lets an earlier/reached bull DB suppress a
+    #    fresh bear breakdown gap or a new post-target bull gap!).
     if pattern_mms:
-        measured_moves = pattern_mms + [
-            m
-            for m in measured_moves
-            if m.basis not in (MM_BASIS_GAP_BREAKOUT, "CODE-11-02 Measuring Gap midpoint projection")
-        ]
+        measured_moves = pattern_mms + measured_moves
 
-    # 3) Normalize ACTIVE (Fresh) vs REACHED (Triggered) status strictly causally (age >= 1),
-    #    drop non-positive targets, sort by (ACTIVE first, canonical basis priority), and deduplicate
-    #    same-direction targets within <= 0.25 ATR (keeping highest priority).
-    _mm_basis_prio: dict[str, int] = {
-        MM_BASIS_CONFIRMED_PATTERN: 0,
-        MM_BASIS_GAP_BREAKOUT: 1,
-        MM_BASIS_PRIOR_TR_BREAKOUT: 2,
-        "2x breakout body projection": 3,
-        "CODE-15-03 3-bar bull give-up leg projection": 3,
-        "CODE-15-03 3-bar bear give-up leg projection": 3,
-        "Trading range height upward projection": 4,
-        "Trading range height downward projection": 4,
-        "CODE-11-02 Measuring Gap midpoint projection": 5,
-    }
-    normalized_mms: list[MeasuredMoveLevel] = []
-    for mm in measured_moves:
-        if mm.price <= 0.0:
-            continue
-        trig_idx: Optional[int] = mm.triggered_bar_idx
-        is_reached = (
-            (mm.direction == "BULLISH" and current_price >= mm.price - 0.15 * atr_val)
-            or (mm.direction == "BEARISH" and current_price <= mm.price + 0.15 * atr_val)
-        )
-        if mm.origin_bar_idx is not None and mm.origin_bar_idx + 1 < len(ltf):
-            start_chk = mm.origin_bar_idx + 1
-            if mm.direction == "BULLISH":
-                hits = np.flatnonzero(ltf_highs_arr[start_chk:] >= mm.price - 0.15 * atr_val)
-            else:
-                hits = np.flatnonzero(ltf_lows_arr[start_chk:] <= mm.price + 0.15 * atr_val)
-            if len(hits) > 0:
-                is_reached = True
-                trig_idx = int(start_chk + hits[0])
-        elif is_reached and trig_idx is None:
-            trig_idx = len(ltf) - 1
-        mm_status: Literal["ACTIVE", "REACHED"] = "REACHED" if is_reached else "ACTIVE"
-        normalized_mms.append(mm.model_copy(update={"status": mm_status, "triggered_bar_idx": trig_idx}))
-
-    normalized_mms.sort(key=lambda m: (0 if m.status == "ACTIVE" else 1, _mm_basis_prio.get(m.basis, 9)))
-    _dedup_secondary_bases = {
-        MM_BASIS_PRIOR_TR_BREAKOUT,
-        "Trading range height upward projection",
-        "Trading range height downward projection",
-    }
-    deduped_mms: list[MeasuredMoveLevel] = []
-    for mm in normalized_mms:
-        is_dup = mm.basis in _dedup_secondary_bases and any(
-            ex.direction == mm.direction and ex.status == mm.status and abs(ex.price - mm.price) <= 0.25 * atr_val
-            for ex in deduped_mms
-        )
-        if not is_dup:
-            deduped_mms.append(mm)
-    measured_moves = deduped_mms
+    measured_moves = _finalize_measured_moves(
+        measured_moves,
+        highs=ltf_highs_arr,
+        lows=ltf_lows_arr,
+        current_price=current_price,
+        atr_val=atr_val,
+    )
 
     # Independent nestable geometric overlays (Contracting/Expanding Triangles, Single Swing Trendlines, Nested Core TR)
     structural_overlays = detect_independent_structural_overlays(
