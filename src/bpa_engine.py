@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 
 from src.schemas import (
+    MM_BASIS_CONFIRMED_PATTERN,
     MM_BASIS_GAP_BREAKOUT,
     MM_BASIS_PRIOR_TR_BREAKOUT,
     AlwaysInBias,
@@ -736,6 +737,9 @@ def _detect_breakout_candidates(
     atr: pd.Series,
     range_low: float,
     range_high: float,
+    *,
+    tr_breakout_state: Literal["INSIDE", "TEST", "BO_ATTEMPT", "BREAKOUT_CONFIRMED"] = "INSIDE",
+    tr_breakout_direction: Literal["NONE", "UP", "DOWN"] = "NONE",
 ) -> tuple[list[CandidatePattern], list[MeasuredMoveLevel]]:
     """Detect Al Brooks Breakout (BO) + Follow-Through and compute Measured Moves."""
     patterns: list[CandidatePattern] = []
@@ -818,29 +822,32 @@ def _detect_breakout_candidates(
             )
         )
 
-    # Also expose Trading Range height Measured Move references
+    # Emit Trading Range height Measured Move ONLY when price has actually broken out of the TR
+    # in that direction (never emit speculative unbroken TR targets or negative stock prices to AI/scanner!)
     tr_h = range_high - range_low
-    if tr_h > 0:
-        mms.append(
-            MeasuredMoveLevel(
-                name="MM_RANGE_UP",
-                direction="BULLISH",
-                price=round(range_high + tr_h, 6),
-                basis="Trading range height upward projection",
-                base_price=round(float(range_low), 6),
-                mid_price=round(float(range_high), 6),
+    if tr_h > 0 and tr_breakout_state in ("BO_ATTEMPT", "BREAKOUT_CONFIRMED"):
+        if tr_breakout_direction == "UP" and (range_high + tr_h) > 0:
+            mms.append(
+                MeasuredMoveLevel(
+                    name="MM_RANGE_UP",
+                    direction="BULLISH",
+                    price=round(range_high + tr_h, 6),
+                    basis="Trading range height upward projection",
+                    base_price=round(float(range_low), 6),
+                    mid_price=round(float(range_high), 6),
+                )
             )
-        )
-        mms.append(
-            MeasuredMoveLevel(
-                name="MM_RANGE_DOWN",
-                direction="BEARISH",
-                price=round(range_low - tr_h, 6),
-                basis="Trading range height downward projection",
-                base_price=round(float(range_high), 6),
-                mid_price=round(float(range_low), 6),
+        elif tr_breakout_direction == "DOWN" and (range_low - tr_h) > 0:
+            mms.append(
+                MeasuredMoveLevel(
+                    name="MM_RANGE_DOWN",
+                    direction="BEARISH",
+                    price=round(range_low - tr_h, 6),
+                    basis="Trading range height downward projection",
+                    base_price=round(float(range_high), 6),
+                    mid_price=round(float(range_low), 6),
+                )
             )
-        )
 
     return patterns, mms
 
@@ -2494,8 +2501,6 @@ def compute_causal_frozen_tr_bounds(
     lo, hi, init_bo = _core_bounds_from_arrays(
         highs[:init_len], lows[:init_len], closes[:init_len], atr_med, thresholds=thresholds
     )
-    for b_i in init_bo:
-        excluded[b_i] = True
 
     frozen_bounds: Optional[tuple[float, float]] = None
     frozen_dir: Literal["NONE", "UP", "DOWN"] = "NONE"
@@ -2506,18 +2511,57 @@ def compute_causal_frozen_tr_bounds(
     up_clusters: list[tuple[int, int, list[int]]] = []
     dn_clusters: list[tuple[int, int, list[int]]] = []
     active_cluster: list[int] = []
+    accepted_hi: Optional[float] = None
+    accepted_lo: Optional[float] = None
+
+    def _register_outlier_bars(bar_indices: list[int], ref_lo: float, ref_hi: float) -> None:
+        """Record any `_core_bounds_from_arrays`-stripped extreme bars into up/dn_clusters so a
+        2nd independent visit later in the TR recognizes the prior visit and expands the boundary."""
+        if not bar_indices:
+            return
+        seen_up = {bi for _, _, cb in up_clusters for bi in cb}
+        seen_dn = {bi for _, _, cb in dn_clusters for bi in cb}
+        up_run: list[int] = []
+        dn_run: list[int] = []
+        for b_i in sorted(set(bar_indices)):
+            if float(highs[b_i]) > ref_hi and b_i not in seen_up:
+                if up_run and b_i > up_run[-1] + 2:
+                    up_clusters.append((up_run[0], up_run[-1], list(up_run)))
+                    up_run = []
+                up_run.append(b_i)
+            if float(lows[b_i]) < ref_lo and b_i not in seen_dn:
+                if dn_run and b_i > dn_run[-1] + 2:
+                    dn_clusters.append((dn_run[0], dn_run[-1], list(dn_run)))
+                    dn_run = []
+                dn_run.append(b_i)
+        if up_run:
+            up_clusters.append((up_run[0], up_run[-1], up_run))
+        if dn_run:
+            dn_clusters.append((dn_run[0], dn_run[-1], dn_run))
+
+    for b_i in init_bo:
+        excluded[b_i] = True
+    _register_outlier_bars(init_bo, lo, hi)
 
     def _recompute_bounds(up_to: int) -> tuple[float, float]:
         keep_mask = ~excluded[:up_to]
         if int(np.sum(keep_mask)) < 6:
             return lo, hi
-        n_lo, n_hi, _ = _core_bounds_from_arrays(
+        orig_idxs = np.flatnonzero(keep_mask)
+        n_lo, n_hi, sub_bo = _core_bounds_from_arrays(
             highs[:up_to][keep_mask],
             lows[:up_to][keep_mask],
             closes[:up_to][keep_mask],
             atr_med,
             thresholds=thresholds,
         )
+        if accepted_hi is not None:
+            n_hi = max(n_hi, accepted_hi)
+        if accepted_lo is not None:
+            n_lo = min(n_lo, accepted_lo)
+        if sub_bo:
+            mapped_bo = [int(orig_idxs[k]) for k in sub_bo]
+            _register_outlier_bars(mapped_bo, n_lo, n_hi)
         return n_lo, n_hi
 
     for t in range(init_len, m):
@@ -2537,29 +2581,65 @@ def compute_causal_frozen_tr_bounds(
         out_up = c_t > hi + buf
         out_dn = c_t < lo - buf
 
-        # Boundary acceptance rule: if a 2nd independent visit breaks out on the same side after >= 3 bars
-        # back inside, un-exclude prior accepted cluster(s) and recompute Core TR bounds BEFORE testing bar t.
-        # (Prevents early 12-bar narrow boxes from locking forever, while _core_bounds_from_arrays still strips
-        # any single un-retested extreme spike like an earnings climax!)
-        if out_up and frozen_dir != "UP" and up_clusters and (t - up_clusters[-1][1]) >= 3:
-            for _, _, c_bars in up_clusters:
+        # Boundary acceptance rule (strictly causal: uses ONLY prior cluster bars < t):
+        # If a 2nd independent visit breaks out on the same side >= 3 bars after an earlier completed
+        # cluster on that side (`clusters[0][1]`), corroborate ONLY the prior cluster bars within
+        # `1.25 * atr_prev` of bar `t`'s extreme (so a 2nd visit to ~103.5 accepts 103.5 without
+        # absorbing a 1-time 114 climax spike!). Un-corroborated extreme spikes remain excluded.
+        if out_up and frozen_dir != "UP" and up_clusters and (t - up_clusters[0][1]) >= 3:
+            prior_max_hi = hi
+            corr_cap = max(h_t, hi) + 1.25 * atr_prev
+            rem_up: list[tuple[int, int, list[int]]] = []
+            for cs_i, ce_i, c_bars in up_clusters:
+                kept_spike: list[int] = []
                 for bi in c_bars:
-                    excluded[bi] = False
-            up_clusters.clear()
+                    if float(highs[bi]) <= corr_cap:
+                        excluded[bi] = False
+                        prior_max_hi = max(prior_max_hi, float(highs[bi]))
+                    else:
+                        kept_spike.append(bi)
+                if kept_spike:
+                    rem_up.append((kept_spike[0], kept_spike[-1], kept_spike))
+            up_clusters = rem_up
+            if prior_max_hi > hi:
+                accepted_hi = prior_max_hi if accepted_hi is None else max(accepted_hi, prior_max_hi)
             lo, hi = _recompute_bounds(t)
+            if accepted_hi is not None:
+                hi = max(hi, accepted_hi)
             out_up = c_t > hi + buf
             out_dn = c_t < lo - buf
-        elif out_dn and frozen_dir != "DOWN" and dn_clusters and (t - dn_clusters[-1][1]) >= 3:
-            for _, _, c_bars in dn_clusters:
+        elif out_dn and frozen_dir != "DOWN" and dn_clusters and (t - dn_clusters[0][1]) >= 3:
+            prior_min_lo = lo
+            corr_floor = min(l_t, lo) - 1.25 * atr_prev
+            rem_dn: list[tuple[int, int, list[int]]] = []
+            for cs_i, ce_i, c_bars in dn_clusters:
+                kept_spike = []
                 for bi in c_bars:
-                    excluded[bi] = False
-            dn_clusters.clear()
+                    if float(lows[bi]) >= corr_floor:
+                        excluded[bi] = False
+                        prior_min_lo = min(prior_min_lo, float(lows[bi]))
+                    else:
+                        kept_spike.append(bi)
+                if kept_spike:
+                    rem_dn.append((kept_spike[0], kept_spike[-1], kept_spike))
+            dn_clusters = rem_dn
+            if prior_min_lo < lo:
+                accepted_lo = prior_min_lo if accepted_lo is None else min(accepted_lo, prior_min_lo)
             lo, hi = _recompute_bounds(t)
+            if accepted_lo is not None:
+                lo = min(lo, accepted_lo)
             out_up = c_t > hi + buf
             out_dn = c_t < lo - buf
 
         wick_up = h_t > hi + buf
         wick_dn = l_t < lo - buf
+
+        def _is_minor_wobble(cluster_bars: list[int], side: Literal["NONE", "UP", "DOWN"]) -> bool:
+            if len(cluster_bars) != 1 or side == "NONE":
+                return False
+            b0_i = cluster_bars[0]
+            ov = (float(highs[b0_i]) - hi) if side == "UP" else (lo - float(lows[b0_i]))
+            return ov <= 0.50 * atr_prev
 
         if out_up:
             excluded[t] = True
@@ -2568,7 +2648,11 @@ def compute_causal_frozen_tr_bounds(
                 active_cluster.append(t)
             else:
                 if frozen_dir == "DOWN" and active_cluster:
-                    dn_clusters.append((active_cluster[0], active_cluster[-1], list(active_cluster)))
+                    if _is_minor_wobble(active_cluster, "DOWN"):
+                        excluded[active_cluster[0]] = False
+                        lo = min(lo, float(lows[active_cluster[0]]))
+                    else:
+                        dn_clusters.append((active_cluster[0], active_cluster[-1], list(active_cluster)))
                 frozen_dir = "UP"
                 frozen_bounds = (lo, hi)
                 consec_out = 1
@@ -2580,7 +2664,11 @@ def compute_causal_frozen_tr_bounds(
                 active_cluster.append(t)
             else:
                 if frozen_dir == "UP" and active_cluster:
-                    up_clusters.append((active_cluster[0], active_cluster[-1], list(active_cluster)))
+                    if _is_minor_wobble(active_cluster, "UP"):
+                        excluded[active_cluster[0]] = False
+                        hi = max(hi, float(highs[active_cluster[0]]))
+                    else:
+                        up_clusters.append((active_cluster[0], active_cluster[-1], list(active_cluster)))
                 frozen_dir = "DOWN"
                 frozen_bounds = (lo, hi)
                 consec_out = 1
@@ -2588,15 +2676,28 @@ def compute_causal_frozen_tr_bounds(
         else:
             # Close returned inside [lo - buf, hi + buf]
             if frozen_bounds is not None:
-                # Snap-back bar's upper/lower overshoot wick MUST NOT pollute the frozen boundary
-                if (frozen_dir == "UP" and wick_up) or (frozen_dir == "DOWN" and wick_dn):
-                    excluded[t] = True
-                else:
+                # Strictly causal distinction: DURING the bar itself bounds stayed frozen. Once price
+                # snaps back inside on the next bar, a minor 1-bar edge test (overshoot <= 0.50 ATR,
+                # e.g. a Double Top neckline probe) is absorbed into the TR, whereas genuine failed-BO
+                # spikes (> 0.50 ATR or multi-bar) remain excluded unless accepted by a 2nd visit.
+                if _is_minor_wobble(active_cluster, frozen_dir):
+                    excluded[active_cluster[0]] = False
+                    if frozen_dir == "UP":
+                        hi = max(hi, float(highs[active_cluster[0]]))
+                    elif frozen_dir == "DOWN":
+                        lo = min(lo, float(lows[active_cluster[0]]))
                     dirty = True
-                if frozen_dir == "UP" and active_cluster:
-                    up_clusters.append((active_cluster[0], active_cluster[-1], list(active_cluster)))
-                elif frozen_dir == "DOWN" and active_cluster:
-                    dn_clusters.append((active_cluster[0], active_cluster[-1], list(active_cluster)))
+                else:
+                    # Snap-back bar's upper/lower overshoot wick MUST NOT pollute the frozen boundary
+                    if (frozen_dir == "UP" and wick_up) or (frozen_dir == "DOWN" and wick_dn):
+                        excluded[t] = True
+                        active_cluster.append(t)
+                    else:
+                        dirty = True
+                    if frozen_dir == "UP" and active_cluster:
+                        up_clusters.append((active_cluster[0], active_cluster[-1], list(active_cluster)))
+                    elif frozen_dir == "DOWN" and active_cluster:
+                        dn_clusters.append((active_cluster[0], active_cluster[-1], list(active_cluster)))
                 active_cluster = []
                 frozen_bounds = None
                 frozen_dir = "NONE"
@@ -5330,10 +5431,13 @@ def analyze_bpa_structure(
         is_frozen_tr_bounds = True
     else:
         # Segment-independent bar-by-bar causal TR freeze tracker:
-        # Persists across Day-3..8+ even after active_ch transitions to SPIKE / TIGHT / BROAD channel,
-        # without depending on `segments[-2]`. Unfreezes immediately when price returns inside or forms a new TR,
-        # and immediately flips direction on direct opposite-side piercing.
-        causal_freeze = track_causal_tr_freeze(ltf, atr_ltf, ema_ltf, thresholds=thresholds)
+        # Persists across Day-3..8+ ONLY after active_ch transitions to SPIKE / TIGHT / BROAD channel
+        # (never hijack an uncertain active TRADING_RANGE like A11 with a narrow interior sub-box!).
+        causal_freeze = (
+            track_causal_tr_freeze(ltf, atr_ltf, ema_ltf, thresholds=thresholds)
+            if active_ch.classification != "TRADING_RANGE"
+            else None
+        )
         if causal_freeze is not None:
             f_s, f_e, f_lo, f_hi, f_st, f_dr = causal_freeze
             range_high = f_hi
@@ -5368,7 +5472,14 @@ def analyze_bpa_structure(
 
     # Aggregate candidate geometric patterns across all scales (skip ATR-gated swing patterns during atr_warmup)
     candidates: list[CandidatePattern] = []
-    bo_candidates, measured_moves = _detect_breakout_candidates(ltf, atr_ltf, range_low, range_high)
+    bo_candidates, measured_moves = _detect_breakout_candidates(
+        ltf,
+        atr_ltf,
+        range_low,
+        range_high,
+        tr_breakout_state=tr_breakout_state,
+        tr_breakout_direction=tr_breakout_direction,
+    )
     # Prepend Brooks prior-TR Breakout Measured Move (TR height projected from broken TR edge)
     # Require confirmed close breakout beyond the broken TR edge (not merely proximity below/above edge)
     if prior_tr_high is not None and prior_tr_low is not None and prior_tr_high > prior_tr_low:
@@ -5602,13 +5713,101 @@ def analyze_bpa_structure(
     )
     measured_moves.extend(p1_mms)
 
-    # Normalize ACTIVE (Fresh) vs REACHED (Triggered) status for all measured moves & sort ACTIVE ahead of REACHED.
-    # Absorb Fresh -> Triggered lifecycle: once achieved by any causal bar strictly after origin_bar_idx (age >= 1),
-    # a measured move permanently transitions to REACHED (never resurrects to ACTIVE after a rebound).
+    # Single-source-of-truth Measured Move promotion & conflict resolution (aligned with Al Brooks notes
+    # CARD-11-01, CARD-25-03, CARD-27-01): Chart, AI (`to_compact_prompt_dict()`), and `scanner.py`
+    # MUST read the exact same prioritized `measured_moves` list!
+    # 1) Promote CONFIRMED reversal patterns (DT / DB / HST / HSB) into `measured_moves` at Priority 0.
+    _rev_pattern_bull_map: dict[str, bool] = {
+        "DOUBLE_BOTTOM": True,
+        "HEAD_AND_SHOULDERS_BOTTOM": True,
+        "DOUBLE_TOP": False,
+        "HEAD_AND_SHOULDERS_TOP": False,
+    }
+    _extreme_tags = {"DT1", "DT2", "DB1", "DB2", "LS", "HEAD", "RS"}
+    ltf_closes_arr = ltf["close"].to_numpy(dtype=float)
     ltf_highs_arr = ltf["high"].to_numpy(dtype=float)
     ltf_lows_arr = ltf["low"].to_numpy(dtype=float)
+
+    pattern_mms: list[MeasuredMoveLevel] = []
+    for pat in final_candidates:
+        if (
+            pat.lifecycle_status != "CONFIRMED"
+            or pat.pattern_type not in _rev_pattern_bull_map
+            or pat.neckline_price is None
+            or pat.measured_move_target is None
+        ):
+            continue
+        is_bull_pat = _rev_pattern_bull_map[pat.pattern_type]
+        neck_px = float(pat.neckline_price)
+        head_px: Optional[float] = None
+        ext_prices: list[float] = []
+        vtx_bars: list[int] = []
+        neck_bar_idx: Optional[int] = None
+        for b_i, p_px, p_tag in pat.key_points:
+            if p_tag in _extreme_tags:
+                ext_prices.append(float(p_px))
+                vtx_bars.append(int(b_i))
+                if p_tag == "HEAD":
+                    head_px = float(p_px)
+            if p_tag in ("NECK", "N2", "N1") and neck_bar_idx is None:
+                neck_bar_idx = int(b_i)
+        if not ext_prices:
+            continue
+        # H&S uses HEAD extreme (CARD-27-01); DT/DB defaults to max/min extreme (CARD-25-03)
+        if head_px is not None:
+            base_ext = head_px
+        else:
+            base_ext = min(ext_prices) if is_bull_pat else max(ext_prices)
+        mm_px = float(neck_px + (neck_px - base_ext))
+        if mm_px <= 0.0 or abs(mm_px - neck_px) < 0.25 * atr_val:
+            continue
+        search_s = max(0, min(len(ltf) - 1, max(vtx_bars) if vtx_bars else (neck_bar_idx or 0)))
+        cross_rel = (
+            np.flatnonzero(ltf_closes_arr[search_s:] > neck_px)
+            if is_bull_pat
+            else np.flatnonzero(ltf_closes_arr[search_s:] < neck_px)
+        )
+        bo_origin_idx = int(search_s + cross_rel[0]) if len(cross_rel) > 0 else int(len(ltf) - 1)
+        pattern_mms.append(
+            MeasuredMoveLevel(
+                name=f"形态等距目标({pat.pattern_type})",
+                direction="BULLISH" if is_bull_pat else "BEARISH",
+                price=round(mm_px, 4),
+                basis=MM_BASIS_CONFIRMED_PATTERN,
+                base_price=round(base_ext, 4),
+                mid_price=round(neck_px, 4),
+                origin_bar_idx=bo_origin_idx,
+            )
+        )
+
+    # 2) Per CARD-11-01 & trader rule: when a confirmed DT/DB/H&S reversal pattern exists,
+    #    primary target uses the pattern MM; gaps remain in `open_gap_anchors` / `open_gap_edges`
+    #    as gap zones ONLY and do NOT emit a competing Measuring Gap / Gap Breakout MM target.
+    if pattern_mms:
+        measured_moves = pattern_mms + [
+            m
+            for m in measured_moves
+            if m.basis not in (MM_BASIS_GAP_BREAKOUT, "CODE-11-02 Measuring Gap midpoint projection")
+        ]
+
+    # 3) Normalize ACTIVE (Fresh) vs REACHED (Triggered) status strictly causally (age >= 1),
+    #    drop non-positive targets, sort by (ACTIVE first, canonical basis priority), and deduplicate
+    #    same-direction targets within <= 0.25 ATR (keeping highest priority).
+    _mm_basis_prio: dict[str, int] = {
+        MM_BASIS_CONFIRMED_PATTERN: 0,
+        MM_BASIS_GAP_BREAKOUT: 1,
+        MM_BASIS_PRIOR_TR_BREAKOUT: 2,
+        "2x breakout body projection": 3,
+        "CODE-15-03 3-bar bull give-up leg projection": 3,
+        "CODE-15-03 3-bar bear give-up leg projection": 3,
+        "Trading range height upward projection": 4,
+        "Trading range height downward projection": 4,
+        "CODE-11-02 Measuring Gap midpoint projection": 5,
+    }
     normalized_mms: list[MeasuredMoveLevel] = []
     for mm in measured_moves:
+        if mm.price <= 0.0:
+            continue
         trig_idx: Optional[int] = mm.triggered_bar_idx
         is_reached = (
             (mm.direction == "BULLISH" and current_price >= mm.price - 0.15 * atr_val)
@@ -5627,9 +5826,22 @@ def analyze_bpa_structure(
             trig_idx = len(ltf) - 1
         mm_status: Literal["ACTIVE", "REACHED"] = "REACHED" if is_reached else "ACTIVE"
         normalized_mms.append(mm.model_copy(update={"status": mm_status, "triggered_bar_idx": trig_idx}))
-    measured_moves = [m for m in normalized_mms if m.status == "ACTIVE"] + [
-        m for m in normalized_mms if m.status == "REACHED"
-    ]
+
+    normalized_mms.sort(key=lambda m: (0 if m.status == "ACTIVE" else 1, _mm_basis_prio.get(m.basis, 9)))
+    _dedup_secondary_bases = {
+        MM_BASIS_PRIOR_TR_BREAKOUT,
+        "Trading range height upward projection",
+        "Trading range height downward projection",
+    }
+    deduped_mms: list[MeasuredMoveLevel] = []
+    for mm in normalized_mms:
+        is_dup = mm.basis in _dedup_secondary_bases and any(
+            ex.direction == mm.direction and ex.status == mm.status and abs(ex.price - mm.price) <= 0.25 * atr_val
+            for ex in deduped_mms
+        )
+        if not is_dup:
+            deduped_mms.append(mm)
+    measured_moves = deduped_mms
 
     # Independent nestable geometric overlays (Contracting/Expanding Triangles, Single Swing Trendlines, Nested Core TR)
     structural_overlays = detect_independent_structural_overlays(

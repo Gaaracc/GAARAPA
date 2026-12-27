@@ -688,16 +688,26 @@ def test_chart_renderer_english_abbr_no_prices_mm_ruler_and_no_key_levels(tmp_pa
     assert not any(ln.get_color() == "#6D28D9" for ln in ax.lines), "Purple horizontal key level line should not be drawn"
 
     if aapl_path.exists():
-        # 3) Verify pure Al Brooks English PA tags (BO/NL, GAP, zero non-Brooks 'BOS') & NO price digits on structural lines
-        assert "BO Dn" in texts
+        # 3) Verify pure Al Brooks English PA tags (BO/NL, zero non-Brooks 'BOS', zero GAP text lines) & translucent gap boxes
+        assert "BO Dn?" in texts, f"Expected Day-1 breakout below true neckline 167.11 labeled 'BO Dn?', got {texts}"
         assert "BO/NL" in texts, f"Expected broken DT neckline labeled 'BO/NL', got {texts}"
-        assert "GAP" in texts, f"Expected separate GAP label at actual gap bars, got {texts}"
+        assert not any(s in {"GAP", "GAP(T)"} for s in texts), f"GAP should render as pure translucent box with no line/text: {texts}"
         assert not any("BOS" in s for s in texts), f"Non-Al-Brooks term 'BOS' should not appear: {texts}"
+        # Verify translucent gap boxes exist on ax.patches (borderless shaded rectangles behind candles)
+        import matplotlib.patches as mpatches
+        gap_boxes = [
+            p for p in ax.patches
+            if isinstance(p, mpatches.Rectangle)
+            and p.get_alpha() is not None
+            and 0.10 <= float(p.get_alpha()) <= 0.30
+            and abs(float(p.get_zorder()) - 1.5) < 1e-6
+        ]
+        assert len(gap_boxes) >= 1, f"Expected >=1 translucent gap zone Rectangle patch, found {len(gap_boxes)}"
         assert "MM" in texts
         assert texts.count("MM") == 1, f"Expected ONLY target 1 labeled 'MM' (zero labels on 0/0.5), got {texts}"
-        # Inline BO/NL and GAP tags must be non-bold (regular weight) so they never look chunky or occlude candles
+        # Inline BO/NL and MM tags must be non-bold (regular weight) so they never look chunky or occlude candles
         for t_obj in ax.texts:
-            if t_obj.get_text() in {"BO/NL", "GAP", "MM"}:
+            if t_obj.get_text() in {"BO/NL", "MM"}:
                 assert t_obj.get_fontweight() in ("normal", 400), f"Expected non-bold tag {t_obj.get_text()!r}, got {t_obj.get_fontweight()}"
         structural_tags = [
             s for s in texts
@@ -711,7 +721,7 @@ def test_chart_renderer_english_abbr_no_prices_mm_ruler_and_no_key_levels(tmp_pa
                 continue
             assert not re.search(r"\d+\.\d+", s), f"Price number leaked onto structural label: {s!r}"
 
-        # Verify exactly 3 sky-blue 3-bar horizontal MM lines matching FULL Double Top height (178.67 -> 167.11 -> 155.55)!
+        # Verify 3 sky-blue 3-bar MM lines match FULL Double Top height (178.67 -> 167.11 -> 155.55) == Engine & AI MM[0]!
         mm_lines = [
             ln for ln in ax.lines
             if ln.get_color() == "#0284C7"
@@ -721,9 +731,11 @@ def test_chart_renderer_english_abbr_no_prices_mm_ruler_and_no_key_levels(tmp_pa
         ]
         assert len(mm_lines) == 3, f"Expected 3 horizontal 3-bar sky-blue MM ruler lines (0/0.5/1), found {len(mm_lines)}"
         ys_mm = sorted(float(ln.get_ydata()[0]) for ln in mm_lines)
+        ai_mm0 = snap_1d.to_compact_prompt_dict()["measured_moves"][0]["price"]
         assert abs(ys_mm[2] - 178.67) < 0.05, f"Expected AAPL DT MM 0.0 at 178.67, got {ys_mm}"
         assert abs(ys_mm[1] - 167.11) < 0.05, f"Expected AAPL DT MM 0.5 at BO/NL 167.11, got {ys_mm}"
         assert abs(ys_mm[0] - 155.55) < 0.05, f"Expected AAPL DT MM 1.0 at 155.55, got {ys_mm}"
+        assert abs(ys_mm[0] - ai_mm0) < 1e-3, f"Chart MM ({ys_mm[0]}) != AI prompt MM[0] ({ai_mm0})"
         assert abs((ys_mm[2] - ys_mm[1]) - (ys_mm[1] - ys_mm[0])) < 1e-2, f"MM ruler lines not equidistant: {ys_mm}"
         n_vis = min(100, len(df_1d))
         assert all(float(ln.get_xdata()[1]) < n_vis - 2.5 for ln in mm_lines), "MM ruler should sit in-place, not in right margin"

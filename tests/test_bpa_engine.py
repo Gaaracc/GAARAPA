@@ -1795,6 +1795,8 @@ def test_measured_move_three_point_anchors_equidistant_and_prompt_excluded() -> 
         assert gap_mms and gap_mms[0].base_price is not None and gap_mms[0].mid_price is not None
         g0 = gap_mms[0]
         assert abs((g0.price - g0.mid_price) - (g0.mid_price - g0.base_price)) < 1e-2
+        assert all(m.price > 0.0 for m in snap_nv.measured_moves), f"Non-positive MM price leaked: {snap_nv.measured_moves}"
+        assert not any(m.basis.startswith("Trading range height") for m in snap_nv.measured_moves)
 
 
 def test_nested_tr_overlay_stays_causally_frozen_on_trailing_breakout() -> None:
@@ -1829,7 +1831,11 @@ def test_nested_tr_overlay_stays_causally_frozen_on_trailing_breakout() -> None:
             f"Nested TR bottom stretched down to trailing breakout bar low (162.8): {ov}"
         )
 
-    # 2) Real Set A AAPL A17 regression: trailing 2024-04-19 bar (low=164.08, close=165.00) must break BELOW frozen nested TR box
+    # 2) Real Set A AAPL A17 regression:
+    #    - trailing 2024-04-19 bar (low=164.08, close=165.00) must break BELOW frozen nested TR box;
+    #    - engine range_low/range_high & prior_tr MUST NOT be cropped to [168.27, 174.31] — must anchor on [167.11, 178.67];
+    #    - engine measured_moves[0] == AI to_compact_prompt_dict()["measured_moves"][0] == 155.55 (CONFIRMED_PATTERN_MM),
+    #      with zero competing Measuring Gap MM when a confirmed Double Top exists.
     aapl_p = Path(__file__).resolve().parents[1] / "data/holdout_v2/set_a_data/A17_AAPL_1D_2024-04-19.parquet"
     if aapl_p.exists():
         df_ap = pd.read_parquet(aapl_p)
@@ -1838,8 +1844,19 @@ def test_nested_tr_overlay_stays_causally_frozen_on_trailing_breakout() -> None:
         ap_trs = [ov for ov in snap_ap.structural_overlays if ov.kind == "TRADING_RANGE"]
         assert ap_trs, "Expected nested TRADING_RANGE overlay on AAPL A17"
         assert min(ap_trs[0].lower_start, ap_trs[0].lower_end) >= 166.0, (
-            f"AAPL A17 nested TR bottom should stay frozen near ~166.55, not stretched to 164.08: {ap_trs[0]}"
+            f"AAPL A17 nested TR bottom should stay frozen near ~167.11, not stretched to 164.08: {ap_trs[0]}"
         )
+        assert abs(snap_ap.range_low - 167.11) < 0.10, f"AAPL A17 range_low mis-cropped: {snap_ap.range_low}"
+        assert abs(snap_ap.range_high - 178.67) < 0.10, f"AAPL A17 range_high mis-cropped: {snap_ap.range_high}"
+        assert snap_ap.prior_tr_low is not None and abs(snap_ap.prior_tr_low - 167.11) < 0.10
+        assert snap_ap.prior_tr_high is not None and abs(snap_ap.prior_tr_high - 178.67) < 0.10
+        assert snap_ap.measured_moves, "Expected CONFIRMED_PATTERN_MM in AAPL A17 measured_moves"
+        assert snap_ap.measured_moves[0].basis == "CONFIRMED_PATTERN_MM"
+        assert abs(snap_ap.measured_moves[0].price - 155.55) < 0.05
+        assert not any("Measuring Gap" in m.basis for m in snap_ap.measured_moves)
+        ai_mms = snap_ap.to_compact_prompt_dict()["measured_moves"]
+        assert ai_mms and ai_mms[0]["basis"] == "CONFIRMED_PATTERN_MM"
+        assert abs(ai_mms[0]["price"] - 155.55) < 0.05
 
 
 def test_stale_tr_retires_after_full_mm_excursion_and_cannot_resurrect() -> None:

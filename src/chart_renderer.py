@@ -37,7 +37,7 @@ from src.bpa_engine import compute_atr, compute_core_tr_bounds, compute_ema, fit
 from src.chart_protocol import VerifiedAnnotation, parse_bar_offset
 from src.objective_facts import ObjectiveFactsBundle, PriceLevelItem, merge_same_price_levels
 from src.schemas import (
-    MM_BASIS_GAP_BREAKOUT,
+    MM_BASIS_CONFIRMED_PATTERN,
     MM_BASIS_PRIOR_TR_BREAKOUT,
     AnchorLine,
     BPAStructureSnapshot,
@@ -245,7 +245,7 @@ def _draw_inline_dashed_line(
     linewidth: float = 1.00,
     alpha: float = 0.80,
 ) -> None:
-    """Draw a clean in-place dashed structural line with light, non-bold English PA tag (GAP / BO / BO/NL)."""
+    """Draw a clean in-place dashed structural line with light, non-bold English PA tag (BO / BO/NL / TRH)."""
     ax.plot(
         [x0, x1],
         [y, y],
@@ -268,6 +268,40 @@ def _draw_inline_dashed_line(
         color=color,
         path_effects=_LIGHT_HALO,
         zorder=9,
+    )
+
+
+def _draw_gap_zone_box(
+    ax: plt.Axes,
+    x_left: float,
+    x_right: float,
+    edge_low: float,
+    edge_high: float,
+    *,
+    direction: str = "UP",
+    status: str = "OPEN",
+) -> None:
+    """Draw a pure translucent shaded rectangle for an unfilled/partially-filled gap (NO horizontal line, NO text)."""
+    band_h = float(edge_high) - float(edge_low)
+    width = float(x_right) - float(x_left)
+    if band_h <= 0.0 or width <= 0.0:
+        return
+    is_down = direction == "DOWN"
+    face_col = "#E11D48" if is_down else "#0D9488"
+    if status == "OPEN":
+        alpha_val = 0.22 if is_down else 0.25
+    else:
+        alpha_val = 0.11 if is_down else 0.13
+    ax.add_patch(
+        mpatches.Rectangle(
+            (x_left, float(edge_low)),
+            width,
+            band_h,
+            facecolor=face_col,
+            edgecolor="none",
+            alpha=alpha_val,
+            zorder=1.5,
+        )
     )
 
 
@@ -1522,104 +1556,67 @@ def _plot_context_panel(
             )
 
     # ------------------------------------------------------------------
-    # In-place dashed structural lines: GAP, NL, BOS (merged when close!)
-    # Matches hand-drawn sketch: short dashed line + inline English tag
+    # Unfilled / Partially-Filled Gaps: PURE translucent shaded rectangles ONLY
+    # (NO horizontal lines, NO text clutter — matches trader reference screenshot)
+    # ------------------------------------------------------------------
+    gap_candidates: list[tuple[int, float, float, str, str, str]] = []
+    for ga in snapshot.open_gap_anchors:
+        gx0 = int(ga.bar_idx) - snap_offset
+        if not (0 <= gx0 < n):
+            continue
+        band_h = float(ga.edge_high) - float(ga.edge_low)
+        if band_h < max(0.08 * atr_ref, 1e-6):
+            continue
+        if not (y_vis_min - y_pad <= ga.edge_high and ga.edge_low <= y_vis_max + y_pad):
+            continue
+        gap_candidates.append((gx0, float(ga.edge_low), float(ga.edge_high), ga.direction, ga.status, ga.gap_kind))
+
+    # Deduplicate adjacent overlapping gap zones (e.g. 2-bar TRAD_OPEN_GAP nested inside 3-bar BREAKOUT_GAP)
+    # preferring the wider vertical span so translucent fills never double-stack unevenly.
+    gap_candidates.sort(key=lambda item: (-(item[2] - item[1]), item[0]))
+    drawn_gaps: list[tuple[int, float, float, str, str, str]] = []
+    for cand_g in gap_candidates:
+        gx0, e_lo, e_hi, g_dir, g_st, g_kind = cand_g
+        overlaps_existing = any(
+            abs(gx0 - ex[0]) <= 1 and max(e_lo, ex[1]) < min(e_hi, ex[2])
+            for ex in drawn_gaps
+        )
+        if not overlaps_existing:
+            drawn_gaps.append(cand_g)
+
+    for gx0, e_lo, e_hi, g_dir, g_st, g_kind in drawn_gaps:
+        if g_kind == "BREAKOUT_GAP":
+            # 3-bar gap (ref_idx = i-2, gap bar = i-1, right-boundary bar = i): cover gap bar cleanly
+            x_left = float(gx0) + 0.55
+            x_right = min(float(n - 1) + 0.45, float(gx0) + 2.35)
+        else:
+            # 2-bar traditional open gap (ref_idx = i-1, gap-open bar = i): cover open air & gap bar
+            x_left = float(gx0) + 0.15
+            x_right = min(float(n - 1) + 0.45, float(gx0) + 1.95)
+        _draw_gap_zone_box(
+            ax,
+            x_left=x_left,
+            x_right=x_right,
+            edge_low=e_lo,
+            edge_high=e_hi,
+            direction=g_dir,
+            status=g_st,
+        )
+
+    # ------------------------------------------------------------------
+    # In-place dashed structural lines: BO / BO/NL / TRH / TRL (merged when close)
     # ------------------------------------------------------------------
     inline_specs: list[dict[str, Any]] = []
 
-    # 1) Unfilled Gaps (up to 2; recent <= 22 bars drawn from origin, ancient drawn as short origin + short right reminder)
-    vis_gap_anchors = [
-        ga for ga in snapshot.open_gap_anchors if y_vis_min - y_pad <= ga.price <= y_vis_max + y_pad
-    ]
-    if vis_gap_anchors:
-        major_trad_gaps = sorted(
-            [
-                ga for ga in vis_gap_anchors
-                if ga.gap_kind == "TRAD_OPEN_GAP" and (ga.edge_high - ga.edge_low) >= 1.5 * atr_ref
-            ],
-            key=lambda ga: (-(ga.edge_high - ga.edge_low), -ga.bar_idx),
-        )
-        chosen_gaps: list[Any] = []
-        for mg in major_trad_gaps:
-            if all(abs(mg.price - ex.price) >= 1.2 * atr_ref for ex in chosen_gaps):
-                chosen_gaps.append(mg)
-            if len(chosen_gaps) >= 2:
-                break
-        if len(chosen_gaps) < 2:
-            nearest_ga = min(vis_gap_anchors, key=lambda ga: abs(ga.price - snapshot.current_price))
-            if all(abs(nearest_ga.price - ex.price) >= 1.2 * atr_ref for ex in chosen_gaps):
-                chosen_gaps.append(nearest_ga)
-
-        for ga in chosen_gaps[:2]:
-            gx0 = _to_local_x(ga.bar_idx, max(0, n - 16))
-            is_recent_gap = (n - 1 - gx0) <= 22
-            gap_col = "#E11D48" if ga.direction == "DOWN" else GAP_COLOR
-            if ga.edge_high > ga.edge_low:
-                band_h = max(ga.edge_high - ga.edge_low, 1e-6)
-                if is_recent_gap:
-                    ax.add_patch(
-                        mpatches.Rectangle(
-                            (gx0 - 0.3, ga.edge_low),
-                            (n - 1 - gx0) + 0.7,
-                            band_h,
-                            facecolor=gap_col,
-                            edgecolor="none",
-                            alpha=0.09 if ga.status == "OPEN" else 0.05,
-                            zorder=1,
-                        )
-                    )
-                else:
-                    # Ancient gap: tiny 6-bar origin highlight + short 10-bar reminder near right edge (no full-width band!)
-                    ax.add_patch(
-                        mpatches.Rectangle(
-                            (gx0 - 0.3, ga.edge_low),
-                            6.0,
-                            band_h,
-                            facecolor=gap_col,
-                            edgecolor="none",
-                            alpha=0.11,
-                            zorder=1,
-                        )
-                    )
-                    rem_x0 = max(0, n - 11)
-                    ax.add_patch(
-                        mpatches.Rectangle(
-                            (rem_x0, ga.edge_low),
-                            (n - 1 - rem_x0) + 0.7,
-                            band_h,
-                            facecolor=gap_col,
-                            edgecolor="none",
-                            alpha=0.06,
-                            zorder=1,
-                        )
-                    )
-            # Strict GAP origin: never drag a recent gap line leftward onto unrelated earlier bars!
-            g_x0 = float(gx0) if is_recent_gap else float(max(0, n - 11))
-            g_x1 = float(min(n - 1, int(g_x0) + 18)) if is_recent_gap else float(n - 1)
-            if g_x1 - g_x0 < 3.0:
-                g_x1 = float(n) + 0.4
-            inline_specs.append(
-                {
-                    "tag": "GAP" if ga.status == "OPEN" else "GAP(T)",
-                    "y": float(ga.price),
-                    "x0": g_x0,
-                    "x1": g_x1,
-                    "col": gap_col,
-                    "on_line": True,
-                    "prio": 2,
-                    "is_gap": True,
-                }
-            )
-
-    # 2) CONFIRMED Reversal Pattern Broken Neckline (`BO/NL`) + Vertex Markers (`DT1/DT2`, `DB1/DB2`, `LS/H/RS`)
-    # Per CARD-25-03 (p.117): once a DT/DB/H&S neckline breaks, that neckline IS the breakout point (`BO/NL`),
-    # and the primary Measured Move target is the full pattern height projected from the neckline.
+    # 1) CONFIRMED Reversal Pattern Broken Neckline (`BO/NL`) + Vertex Markers (`DT1/DT2`, `DB1/DB2`, `LS/H/RS`)
+    # Per CARD-25-03 (p.117): once a DT/DB/H&S neckline breaks, that neckline IS the breakout point (`BO/NL`).
+    # Its equidistant MM is already promoted into `snapshot.measured_moves` at Priority 0 inside `bpa_engine.py`.
     confirmed_pats = [
         p for p in snapshot.candidate_patterns if p.lifecycle_status == "CONFIRMED" and p.neckline_price is not None
     ]
-    confirmed_mm_spec: Optional[tuple[float, float, float, float, str]] = None  # (base_0, mid_05, target_1, raw_xc, status)
     confirmed_rev_neck_px: Optional[float] = None
     confirmed_rev_is_bull: Optional[bool] = None
+    confirmed_rev_nl_x0: Optional[float] = None
     marked_pivot_bars: set[int] = set()
     vertex_label_anchors: list[tuple[float, float]] = []
     y_mm_pad = max(y_span * 0.42, atr_ref * 4.5)
@@ -1645,6 +1642,7 @@ def _plot_context_panel(
         if neck_bar_idx is None and rev_p.key_points:
             neck_bar_idx = rev_p.key_points[-1][0]
         nl_x0 = float(max(_to_local_x(neck_bar_idx, max(0, n - 24)), max(0, n - 30)))
+        confirmed_rev_nl_x0 = nl_x0
         nl_x1 = float(n - 1)
         if nl_x1 - nl_x0 < 4.0:
             nl_x1 = float(n) + 0.4
@@ -1666,15 +1664,10 @@ def _plot_context_panel(
         pt_marker = "^" if is_bull_rev else "v"
         pt_va = "top" if is_bull_rev else "bottom"
         pt_pad = atr_ref * 0.34
-        extreme_prices: list[float] = []
-        head_price: Optional[float] = None
         for b_idx, pt_px, tag in rev_p.key_points:
             en_tag = _PT_EN.get(tag)
             if not en_tag:
                 continue
-            extreme_prices.append(float(pt_px))
-            if tag == "HEAD":
-                head_price = float(pt_px)
             lx = int(b_idx) - snap_offset
             if 0 <= lx < n:
                 marked_pivot_bars.add(lx)
@@ -1685,38 +1678,6 @@ def _plot_context_panel(
                 ax.scatter([lx], [y_mark], color=pt_col, marker=pt_marker, s=26, alpha=0.90, zorder=9)
                 ax.text(lx, y_txt, en_tag, ha="center", va=pt_va, fontsize=6.9, fontweight="bold", color=pt_col, path_effects=_LIGHT_HALO, zorder=10)
                 vertex_label_anchors.append((float(lx), float(y_txt)))
-
-        if rev_p.measured_move_target is not None and extreme_prices:
-            # H&S uses HEAD extreme (CARD-27-01); DT/DB defaults to max/min extreme
-            # (CARD-25-03 permits either HH or LH; highest top / lowest bottom is our consistent default).
-            if head_price is not None:
-                base_ext = head_price
-            else:
-                base_ext = min(extreme_prices) if is_bull_rev else max(extreme_prices)
-            mm_t = float(neck_px + (neck_px - base_ext))
-            # Check causal REACHED status strictly on bars after the neckline breakout
-            closes_vis_rev = ltf["close"].to_numpy(dtype=float)
-            highs_vis_rev = ltf["high"].to_numpy(dtype=float)
-            lows_vis_rev = ltf["low"].to_numpy(dtype=float)
-            bo_search_s = max(0, min(n - 1, int(nl_x0)))
-            post_cross = (
-                np.where(closes_vis_rev[bo_search_s:] > neck_px)[0]
-                if is_bull_rev
-                else np.where(closes_vis_rev[bo_search_s:] < neck_px)[0]
-            )
-            bo_vis_x = int(bo_search_s + post_cross[0]) if len(post_cross) > 0 else int(min(n - 1, max(0, int(nl_x0))))
-            if bo_vis_x < n:
-                reached_rev = (
-                    bool(float(np.max(highs_vis_rev[bo_vis_x:])) >= mm_t)
-                    if is_bull_rev
-                    else bool(float(np.min(lows_vis_rev[bo_vis_x:])) <= mm_t)
-                )
-            else:
-                reached_rev = False
-            mm_rev_st = "REACHED" if reached_rev else "ACTIVE"
-            if y_vis_min - y_mm_pad <= mm_t <= y_vis_max + y_mm_pad:
-                raw_rev_xc = float(max(3.5, min(n - 4.5, 0.5 * (nl_x0 + min(float(n - 1), float(bo_vis_x))))))
-                confirmed_mm_spec = (base_ext, neck_px, mm_t, raw_rev_xc, mm_rev_st)
 
     # 3) CONFIRMED Breakout / Breakout-Pullback (`BO` / `FBO`) + Prior / Frozen TR Breakout Edge (`BO`)
     # Suppress redundant BO/prior-TR lines that sit right next to an already-confirmed reversal `BO/NL`.
@@ -1916,28 +1877,17 @@ def _plot_context_panel(
 
     # ------------------------------------------------------------------
     # In-place 3-Bar Measured Move Ruler (0 / 0.5 / 1, uniform sky-blue)
-    # Priority aligned with Al Brooks notes & trader spec:
-    #   1) Confirmed DT/DB/H&S full pattern-height MM (takes precedence over speculative Measuring Gap MM!)
-    #   2) Major Gap Breakout MM (when no confirmed reversal pattern conflicts)
-    #   3) Immediately-preceding Prior TR Breakout MM
-    #   4) Strong breakout body / Give-up bar MM, then Measuring Gap MM (only if no confirmed reversal pattern)
-    # ONLY target `1` gets the `MM` label; 0 and 0.5 are pure 3-bar lines!
+    # Single-source-of-truth: consumes `snapshot.measured_moves` directly in engine priority order
+    # (already sorted ACTIVE > REACHED and CONFIRMED_PATTERN_MM > GAP_BREAKOUT_MM > PRIOR_TR > others,
+    # with pattern-vs-gap conflict resolution enforced in `bpa_engine.py`), guaranteeing Chart == AI == Scanner!
+    # ONLY target `1` gets the `MM` (or `MM✓`) label; 0 and 0.5 are pure 3-bar lines.
     # ------------------------------------------------------------------
-    has_confirmed_rev_pattern = bool(rev_pats)
-
     def _is_eligible_mm(mm_obj: Any) -> bool:
+        if mm_obj.base_price is None or mm_obj.mid_price is None:
+            return False
         if not (y_vis_min - y_mm_pad <= mm_obj.price <= y_vis_max + y_mm_pad):
             return False
-        # Never draw speculative Trading Range height projection while price is still INSIDE the TR
-        if (mm_obj.basis or "").startswith("Trading range height"):
-            if not is_active_tr_bo:
-                return False
-            if mm_obj.direction == "BULLISH" and snapshot.tr_breakout_direction != "UP":
-                return False
-            if mm_obj.direction == "BEARISH" and snapshot.tr_breakout_direction != "DOWN":
-                return False
-        # Per CARD-11-01 & trader rule: when a confirmed DT/DB/H&S exists, do NOT compete with Measuring Gap MM
-        if has_confirmed_rev_pattern and "Measuring Gap" in (mm_obj.basis or ""):
+        if abs(float(mm_obj.price) - float(mm_obj.mid_price)) < 0.35 * atr_ref:
             return False
         return True
 
@@ -1963,34 +1913,28 @@ def _plot_context_panel(
                 best_x = cand_x
         return best_x
 
-    vis_mms = [mm for mm in snapshot.measured_moves if _is_eligible_mm(mm)]
-    active_vis_mms = [mm for mm in vis_mms if mm.status == "ACTIVE"]
-    gap_bo_all = [mm for mm in vis_mms if mm.basis == MM_BASIS_GAP_BREAKOUT]
-    gap_bo_active = [mm for mm in active_vis_mms if mm.basis == MM_BASIS_GAP_BREAKOUT]
-    prior_tr_active = [mm for mm in active_vis_mms if mm.basis == MM_BASIS_PRIOR_TR_BREAKOUT]
-
-    mm_draw_spec: Optional[tuple[float, float, float, float, str]] = None  # (base_0, mid_05, target_1, x_center, status)
-
     def _spec_from_mm_obj(mm_obj: Any) -> Optional[tuple[float, float, float, float, str]]:
-        if mm_obj.base_price is None or mm_obj.mid_price is None:
-            return None
         b0 = float(mm_obj.base_price)
         m05 = float(mm_obj.mid_price)
         t1 = float(mm_obj.price)
-        if abs(t1 - m05) < 0.35 * atr_ref:
-            return None
-        if mm_obj.basis == MM_BASIS_PRIOR_TR_BREAKOUT:
-            # Anchor right at the start of the active breakout run crossing `mid_price`
+        if mm_obj.basis == MM_BASIS_CONFIRMED_PATTERN and confirmed_rev_nl_x0 is not None:
+            bo_vis_x = (
+                float(int(mm_obj.origin_bar_idx) - snap_offset)
+                if mm_obj.origin_bar_idx is not None
+                else float(n - 1)
+            )
+            raw_xc = 0.5 * (confirmed_rev_nl_x0 + min(float(n - 1), max(confirmed_rev_nl_x0, bo_vis_x)))
+        elif mm_obj.basis == MM_BASIS_PRIOR_TR_BREAKOUT:
             closes_vis = ltf["close"].to_numpy(dtype=float)
             cross_idxs = np.where(closes_vis > m05)[0] if mm_obj.direction == "BULLISH" else np.where(closes_vis < m05)[0]
             if len(cross_idxs) > 0:
-                bo_vis_x = int(cross_idxs[-1])
+                bo_vis_x_i = int(cross_idxs[-1])
                 for k_b in range(len(cross_idxs) - 2, -1, -1):
-                    if cross_idxs[k_b] >= bo_vis_x - 3:
-                        bo_vis_x = int(cross_idxs[k_b])
+                    if cross_idxs[k_b] >= bo_vis_x_i - 3:
+                        bo_vis_x_i = int(cross_idxs[k_b])
                     else:
                         break
-                raw_xc = float(bo_vis_x)
+                raw_xc = float(bo_vis_x_i)
             elif mm_obj.origin_bar_idx is not None:
                 raw_xc = float(int(mm_obj.origin_bar_idx) - snap_offset)
             else:
@@ -2002,27 +1946,9 @@ def _plot_context_panel(
         xc = _pick_clean_mm_x(raw_xc, b0, m05, t1)
         return (b0, m05, t1, xc, mm_obj.status)
 
-    # Priority 1: Confirmed Reversal Pattern full-height MM (DT / DB / HST / HSB)
-    if confirmed_mm_spec is not None:
-        b0_c, m05_c, t1_c, raw_xc_c, st_c = confirmed_mm_spec
-        xc_c = _pick_clean_mm_x(raw_xc_c, b0_c, m05_c, t1_c)
-        mm_draw_spec = (b0_c, m05_c, t1_c, xc_c, st_c)
-    # Priority 2: Major Gap Breakout MM (active first, then reached)
-    if mm_draw_spec is None and gap_bo_active:
-        mm_draw_spec = _spec_from_mm_obj(gap_bo_active[0])
-    if mm_draw_spec is None and gap_bo_all:
-        mm_draw_spec = _spec_from_mm_obj(gap_bo_all[0])
-    # Priority 3: Immediately-preceding Prior TR Breakout MM
-    if mm_draw_spec is None and prior_tr_active:
-        mm_draw_spec = _spec_from_mm_obj(prior_tr_active[0])
-    # Priority 4: Remaining active / reached MMs (breakout body, give-up, or measuring gap if no rev pattern)
-    if mm_draw_spec is None and active_vis_mms:
-        for cand_m in sorted(active_vis_mms, key=lambda item: abs(item.price - snapshot.current_price)):
-            mm_draw_spec = _spec_from_mm_obj(cand_m)
-            if mm_draw_spec is not None:
-                break
-    if mm_draw_spec is None and vis_mms:
-        for cand_m in sorted(vis_mms, key=lambda item: abs(item.price - snapshot.current_price)):
+    mm_draw_spec: Optional[tuple[float, float, float, float, str]] = None
+    for cand_m in snapshot.measured_moves:
+        if _is_eligible_mm(cand_m):
             mm_draw_spec = _spec_from_mm_obj(cand_m)
             if mm_draw_spec is not None:
                 break
@@ -2551,43 +2477,29 @@ def _plot_1h_drilldown_panel(
                 )
                 origin_x_by_kind["FACT_OR_LOW"] = or_x0
 
-        # At most 1 nearest active unfilled gap (in-place dashed red/amber GAP line matching trader sketch!)
+        # Active unfilled/partially-filled 1H gaps: PURE translucent shaded rectangles ONLY (NO horizontal lines!)
         unfilled = objective_facts.active_unfilled_gaps()
-        vis_unfilled = [
-            g for g in unfilled
-            if y_min_vis - y_pad <= (g.edge_low if g.direction == "UP" else g.edge_high) <= y_max_vis + y_pad
-        ]
-        if vis_unfilled:
-            g = min(
-                vis_unfilled,
-                key=lambda item: abs((item.edge_low if item.direction == "UP" else item.edge_high) - snapshot_1h.current_price),
-            )
-            edge = g.edge_low if g.direction == "UP" else g.edge_high
+        for g in unfilled:
+            if not (y_min_vis - y_pad <= g.edge_high and g.edge_low <= y_max_vis + y_pad):
+                continue
+            if (g.edge_high - g.edge_low) < max(0.08 * max(float(snapshot_1h.atr_20_ltf), 1e-6), 1e-6):
+                continue
             try:
-                gx0 = max(0, (m - 1) + parse_bar_offset(g.bar_id))
+                gx0 = (m - 1) + parse_bar_offset(g.bar_id)
             except ValueError:
-                gx0 = max(0, int(m * 0.65))
-            g_span_start = max(gx0, m - 18)
-            ax.add_patch(
-                mpatches.Rectangle(
-                    (g_span_start - 0.3, g.edge_low),
-                    (m - 1 - g_span_start) + 0.95,
-                    max(g.edge_high - g.edge_low, 1e-6),
-                    facecolor="#F59E0B",
-                    edgecolor="none",
-                    alpha=0.09,
-                    zorder=1,
-                )
-            )
-            g_tag = "GAP" if g.status == "OPEN" else "GAP(T)"
-            _draw_inline_dashed_line(
+                continue
+            if not (0 <= gx0 < m):
+                continue
+            x_left = max(0.0, float(gx0) - 0.55)
+            x_right = min(float(m - 1) + 0.45, float(gx0) + 1.25)
+            _draw_gap_zone_box(
                 ax,
-                x0=float(g_span_start),
-                x1=float(m - 1),
-                y=edge,
-                label=g_tag,
-                color="#E11D48" if g.direction == "DOWN" else GAP_COLOR,
-                text_on_line=True,
+                x_left=x_left,
+                x_right=x_right,
+                edge_low=float(g.edge_low),
+                edge_high=float(g.edge_high),
+                direction=g.direction,
+                status=g.status,
             )
 
     # Layer 1B 1D anchors (short right-zone stubs; pure English abbreviations, NO price numbers!)

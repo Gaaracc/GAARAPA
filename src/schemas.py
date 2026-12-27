@@ -329,10 +329,12 @@ class BarFeature(BaseModel):
     bar_count_tag: Optional[str] = None  # H1 / H2 / H3 / L1 / L2 / L3
 
 
+MM_BASIS_CONFIRMED_PATTERN = "CONFIRMED_PATTERN_MM"
 MM_BASIS_PRIOR_TR_BREAKOUT = "PRIOR_TR_BREAKOUT_MM"
 MM_BASIS_GAP_BREAKOUT = "GAP_BREAKOUT_MM"
 
 MeasuredMoveBasis = Literal[
+    "CONFIRMED_PATTERN_MM",
     "PRIOR_TR_BREAKOUT_MM",
     "GAP_BREAKOUT_MM",
     "2x breakout body projection",
