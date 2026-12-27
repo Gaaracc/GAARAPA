@@ -115,7 +115,7 @@ _ANCHOR_KIND_EN: dict[str, str] = {
     "1D_TR_HIGH": "1D TRH",
     "1D_TR_LOW": "1D TRL",
     "1D_TR_MID": "1D Mid",
-    "1D_BO_POINT": "1D BOS",
+    "1D_BO_POINT": "1D BO",
     "1D_MM_TARGET": "1D MM",
     "1D_GAP_EDGE": "1D GAP",
     "1D_MAJOR_HL": "1D MHL",
@@ -128,6 +128,7 @@ _ANCHOR_KIND_EN: dict[str, str] = {
 }
 
 _HALO = [pe.withStroke(linewidth=2.6, foreground="#FFFFFF")]
+_LIGHT_HALO = [pe.withStroke(linewidth=1.5, foreground="#FFFFFF")]
 
 
 def _cycle_en(code: str) -> str:
@@ -197,8 +198,8 @@ def _draw_mm_three_line_ruler(
     - ZERO text on `0` (`base_y`) and `0.5` (`mid_y`); ONLY target `1` (`target_y`) carries `MM` (`MM✓` if reached).
     """
     col = MM_COLOR if status == "ACTIVE" else "#94A3B8"
-    alp = 0.92 if status == "ACTIVE" else 0.65
-    lw = 1.45 if status == "ACTIVE" else 1.15
+    alp = 0.90 if status == "ACTIVE" else 0.65
+    lw = 1.25 if status == "ACTIVE" else 1.00
     x0, x1 = x_center - half_width, x_center + half_width
     for y_val in (base_y, mid_y, target_y):
         ax.plot(
@@ -218,10 +219,10 @@ def _draw_mm_three_line_ruler(
         lbl,
         ha="center",
         va="center",
-        fontsize=7.6,
-        fontweight="bold",
+        fontsize=7.2,
+        fontweight="normal",
         color=col,
-        path_effects=_HALO,
+        path_effects=_LIGHT_HALO,
         zorder=10,
     )
     return [base_y, mid_y, target_y]
@@ -237,10 +238,14 @@ def _draw_inline_dashed_line(
     color: str,
     text_on_line: bool = False,
     text_x_frac: float = 0.50,
-    linewidth: float = 1.15,
-    alpha: float = 0.86,
+    text_x: Optional[float] = None,
+    ha: str = "center",
+    va: Optional[str] = None,
+    y_offset: float = 0.0,
+    linewidth: float = 1.00,
+    alpha: float = 0.80,
 ) -> None:
-    """Draw a clean in-place dashed structural line with borderless haloed English tag (GAP / BOS / NL)."""
+    """Draw a clean in-place dashed structural line with light, non-bold English PA tag (GAP / BO / BO/NL)."""
     ax.plot(
         [x0, x1],
         [y, y],
@@ -250,17 +255,18 @@ def _draw_inline_dashed_line(
         alpha=alpha,
         zorder=6,
     )
-    x_txt = x0 + (x1 - x0) * text_x_frac
+    x_txt = float(text_x) if text_x is not None else (x0 + (x1 - x0) * text_x_frac)
+    eff_va = va if va is not None else ("center" if text_on_line else "bottom")
     ax.text(
         x_txt,
-        y,
+        y + y_offset,
         label,
-        ha="center",
-        va="center" if text_on_line else "bottom",
-        fontsize=7.4,
-        fontweight="bold",
+        ha=ha,
+        va=eff_va,
+        fontsize=6.9,
+        fontweight="normal",
         color=color,
-        path_effects=_HALO,
+        path_effects=_LIGHT_HALO,
         zorder=9,
     )
 
@@ -498,14 +504,25 @@ def _draw_current_price_tag(
     )
 
 
-def _set_clean_ylim(ax: plt.Axes, df: pd.DataFrame, ema: np.ndarray, extra_ys: Optional[list[float]] = None) -> tuple[float, float]:
-    """Set generous vertical breathing room (10% top & bottom) so candles never clip."""
+def _set_clean_ylim(
+    ax: plt.Axes,
+    df: pd.DataFrame,
+    ema: np.ndarray,
+    extra_ys: Optional[list[float]] = None,
+    mm_ys: Optional[list[float]] = None,
+) -> tuple[float, float]:
+    """Set generous vertical breathing room (10% top & bottom) so candles and MM targets never clip."""
     y_lo = float(min(df["low"].min(), float(np.nanmin(ema))))
     y_hi = float(max(df["high"].max(), float(np.nanmax(ema))))
+    base_span = max(y_hi - y_lo, 1e-6)
     if extra_ys:
-        base_span = max(y_hi - y_lo, 1e-6)
         for y in extra_ys:
             if y_lo - base_span * 0.22 <= y <= y_hi + base_span * 0.22:
+                y_lo = min(y_lo, y)
+                y_hi = max(y_hi, y)
+    if mm_ys:
+        for y in mm_ys:
+            if y_lo - base_span * 0.45 <= y <= y_hi + base_span * 0.45:
                 y_lo = min(y_lo, y)
                 y_hi = max(y_hi, y)
     span = max(y_hi - y_lo, 1e-6)
@@ -1242,10 +1259,10 @@ _REV_PATTERN_EN_META: dict[str, bool] = {
 }
 
 _BO_PATTERN_EN_META: dict[str, tuple[str, bool]] = {
-    "BREAKOUT_PULLBACK_BULL": ("BOS", True),
-    "BREAKOUT_PULLBACK_BEAR": ("BOS", False),
-    "BREAKOUT_BULL": ("BOS", True),
-    "BREAKOUT_BEAR": ("BOS", False),
+    "BREAKOUT_PULLBACK_BULL": ("BO", True),
+    "BREAKOUT_PULLBACK_BEAR": ("BO", False),
+    "BREAKOUT_BULL": ("BO", True),
+    "BREAKOUT_BEAR": ("BO", False),
     "TRADING_RANGE_FAILED_BO_BULL": ("FBO", True),
     "TRADING_RANGE_FAILED_BO_BEAR": ("FBO", False),
 }
@@ -1576,28 +1593,36 @@ def _plot_context_panel(
                             zorder=1,
                         )
                     )
-            g_x0 = gx0 if is_recent_gap else max(0, n - 11)
-            g_x1 = min(n - 1, g_x0 + 18) if is_recent_gap else (n - 1)
-            if g_x1 - g_x0 < 5:
-                g_x0 = max(0, g_x1 - 7)
+            # Strict GAP origin: never drag a recent gap line leftward onto unrelated earlier bars!
+            g_x0 = float(gx0) if is_recent_gap else float(max(0, n - 11))
+            g_x1 = float(min(n - 1, int(g_x0) + 18)) if is_recent_gap else float(n - 1)
+            if g_x1 - g_x0 < 3.0:
+                g_x1 = float(n) + 0.4
             inline_specs.append(
                 {
                     "tag": "GAP" if ga.status == "OPEN" else "GAP(T)",
                     "y": float(ga.price),
-                    "x0": float(g_x0),
-                    "x1": float(g_x1),
+                    "x0": g_x0,
+                    "x1": g_x1,
                     "col": gap_col,
                     "on_line": True,
                     "prio": 2,
+                    "is_gap": True,
                 }
             )
 
-    # 2) CONFIRMED Reversal Pattern Neckline (`NL`) + Vertex Markers (`DT1/DT2`, `DB1/DB2`, `LS/H/RS`)
+    # 2) CONFIRMED Reversal Pattern Broken Neckline (`BO/NL`) + Vertex Markers (`DT1/DT2`, `DB1/DB2`, `LS/H/RS`)
+    # Per CARD-25-03 (p.117): once a DT/DB/H&S neckline breaks, that neckline IS the breakout point (`BO/NL`),
+    # and the primary Measured Move target is the full pattern height projected from the neckline.
     confirmed_pats = [
         p for p in snapshot.candidate_patterns if p.lifecycle_status == "CONFIRMED" and p.neckline_price is not None
     ]
-    confirmed_mm_spec: Optional[tuple[float, float, float, float]] = None  # (base_0, mid_05, target_1, x_center)
+    confirmed_mm_spec: Optional[tuple[float, float, float, float, str]] = None  # (base_0, mid_05, target_1, raw_xc, status)
+    confirmed_rev_neck_px: Optional[float] = None
+    confirmed_rev_is_bull: Optional[bool] = None
     marked_pivot_bars: set[int] = set()
+    vertex_label_anchors: list[tuple[float, float]] = []
+    y_mm_pad = max(y_span * 0.42, atr_ref * 4.5)
 
     rev_pats = [
         p for p in confirmed_pats
@@ -1606,7 +1631,9 @@ def _plot_context_panel(
     if rev_pats:
         rev_p = rev_pats[0]
         is_bull_rev = _REV_PATTERN_EN_META[rev_p.pattern_type]
+        confirmed_rev_is_bull = is_bull_rev
         neck_px = float(rev_p.neckline_price)
+        confirmed_rev_neck_px = neck_px
         neck_bar_idx: Optional[int] = None
         for want_tag in ("NECK", "N2", "N1"):
             for b_idx, _, tag in rev_p.key_points:
@@ -1617,19 +1644,20 @@ def _plot_context_panel(
                 break
         if neck_bar_idx is None and rev_p.key_points:
             neck_bar_idx = rev_p.key_points[-1][0]
-        nl_x0 = max(_to_local_x(neck_bar_idx, max(0, n - 24)), max(0, n - 30))
+        nl_x0 = float(max(_to_local_x(neck_bar_idx, max(0, n - 24)), max(0, n - 30)))
         nl_x1 = float(n - 1)
-        if nl_x1 - nl_x0 < 5:
-            nl_x0 = max(0, int(nl_x1) - 8)
+        if nl_x1 - nl_x0 < 4.0:
+            nl_x1 = float(n) + 0.4
         inline_specs.append(
             {
-                "tag": "NL",
+                "tag": "BO/NL",
                 "y": neck_px,
-                "x0": float(nl_x0),
+                "x0": nl_x0,
                 "x1": nl_x1,
                 "col": NECKLINE_COLOR,
                 "on_line": False,
                 "prio": 1,
+                "is_gap": False,
             }
         )
 
@@ -1639,11 +1667,14 @@ def _plot_context_panel(
         pt_va = "top" if is_bull_rev else "bottom"
         pt_pad = atr_ref * 0.34
         extreme_prices: list[float] = []
+        head_price: Optional[float] = None
         for b_idx, pt_px, tag in rev_p.key_points:
             en_tag = _PT_EN.get(tag)
             if not en_tag:
                 continue
             extreme_prices.append(float(pt_px))
+            if tag == "HEAD":
+                head_price = float(pt_px)
             lx = int(b_idx) - snap_offset
             if 0 <= lx < n:
                 marked_pivot_bars.add(lx)
@@ -1651,18 +1682,44 @@ def _plot_context_panel(
                 y_txt = pt_px - pt_pad * 1.15 if is_bull_rev else pt_px + pt_pad * 1.15
                 if not is_bull_rev and any(abs(lx - px) < 9.0 and abs(y_txt - py) < atr_ref * 1.35 for px, py in tr_pill_anchors):
                     y_txt = max(py for px, py in tr_pill_anchors if abs(lx - px) < 9.0) + atr_ref * 1.05
-                ax.scatter([lx], [y_mark], color=pt_col, marker=pt_marker, s=28, alpha=0.92, zorder=9)
-                ax.text(lx, y_txt, en_tag, ha="center", va=pt_va, fontsize=7.0, fontweight="bold", color=pt_col, path_effects=_HALO, zorder=10)
+                ax.scatter([lx], [y_mark], color=pt_col, marker=pt_marker, s=26, alpha=0.90, zorder=9)
+                ax.text(lx, y_txt, en_tag, ha="center", va=pt_va, fontsize=6.9, fontweight="bold", color=pt_col, path_effects=_LIGHT_HALO, zorder=10)
+                vertex_label_anchors.append((float(lx), float(y_txt)))
 
         if rev_p.measured_move_target is not None and extreme_prices:
-            mm_t = float(rev_p.measured_move_target)
-            base_ext = min(extreme_prices) if is_bull_rev else max(extreme_prices)
-            still_ahead = (mm_t > snapshot.current_price) if is_bull_rev else (mm_t < snapshot.current_price)
-            if still_ahead and (y_vis_min - y_pad <= mm_t <= y_vis_max + y_pad):
-                mm_xc = float(max(3.0, min(n - 4.5, 0.5 * (nl_x0 + nl_x1))))
-                confirmed_mm_spec = (base_ext, neck_px, mm_t, mm_xc)
+            # H&S uses HEAD extreme (CARD-27-01); DT/DB defaults to max/min extreme
+            # (CARD-25-03 permits either HH or LH; highest top / lowest bottom is our consistent default).
+            if head_price is not None:
+                base_ext = head_price
+            else:
+                base_ext = min(extreme_prices) if is_bull_rev else max(extreme_prices)
+            mm_t = float(neck_px + (neck_px - base_ext))
+            # Check causal REACHED status strictly on bars after the neckline breakout
+            closes_vis_rev = ltf["close"].to_numpy(dtype=float)
+            highs_vis_rev = ltf["high"].to_numpy(dtype=float)
+            lows_vis_rev = ltf["low"].to_numpy(dtype=float)
+            bo_search_s = max(0, min(n - 1, int(nl_x0)))
+            post_cross = (
+                np.where(closes_vis_rev[bo_search_s:] > neck_px)[0]
+                if is_bull_rev
+                else np.where(closes_vis_rev[bo_search_s:] < neck_px)[0]
+            )
+            bo_vis_x = int(bo_search_s + post_cross[0]) if len(post_cross) > 0 else int(min(n - 1, max(0, int(nl_x0))))
+            if bo_vis_x < n:
+                reached_rev = (
+                    bool(float(np.max(highs_vis_rev[bo_vis_x:])) >= mm_t)
+                    if is_bull_rev
+                    else bool(float(np.min(lows_vis_rev[bo_vis_x:])) <= mm_t)
+                )
+            else:
+                reached_rev = False
+            mm_rev_st = "REACHED" if reached_rev else "ACTIVE"
+            if y_vis_min - y_mm_pad <= mm_t <= y_vis_max + y_mm_pad:
+                raw_rev_xc = float(max(3.5, min(n - 4.5, 0.5 * (nl_x0 + min(float(n - 1), float(bo_vis_x))))))
+                confirmed_mm_spec = (base_ext, neck_px, mm_t, raw_rev_xc, mm_rev_st)
 
-    # 3) CONFIRMED Breakout / Breakout-Pullback (`BOS` / `FBO`) + Prior / Frozen TR Breakout Edge (`BOS`)
+    # 3) CONFIRMED Breakout / Breakout-Pullback (`BO` / `FBO`) + Prior / Frozen TR Breakout Edge (`BO`)
+    # Suppress redundant BO/prior-TR lines that sit right next to an already-confirmed reversal `BO/NL`.
     bo_pats = [
         p for p in confirmed_pats
         if p.pattern_type in _BO_PATTERN_EN_META and (y_vis_min - y_pad <= float(p.neckline_price) <= y_vis_max + y_pad)
@@ -1671,31 +1728,38 @@ def _plot_context_panel(
         bo_p = bo_pats[0]
         bo_tag, is_bull_bo = _BO_PATTERN_EN_META[bo_p.pattern_type]
         bo_px = float(bo_p.neckline_price)
-        bo_bar_idx: Optional[int] = None
-        for want_tag in ("BO", "BO_START", "BO_REF"):
-            for b_idx, _, tag in bo_p.key_points:
-                if tag == want_tag:
-                    bo_bar_idx = b_idx
-                    break
-            if bo_bar_idx is not None:
-                break
-        bo_x0 = max(_to_local_x(bo_bar_idx, max(0, n - 16)), max(0, n - 20))
-        bo_x1 = float(n - 1)
-        if bo_x1 - bo_x0 < 5:
-            bo_x0 = max(0, int(bo_x1) - 8)
-        inline_specs.append(
-            {
-                "tag": bo_tag,
-                "y": bo_px,
-                "x0": float(bo_x0),
-                "x1": bo_x1,
-                "col": "#0D9488" if is_bull_bo else "#BE123C",
-                "on_line": False,
-                "prio": 1,
-            }
+        redundant_with_rev_nl = (
+            confirmed_rev_neck_px is not None
+            and confirmed_rev_is_bull == is_bull_bo
+            and abs(bo_px - confirmed_rev_neck_px) <= 1.2 * atr_ref
         )
+        if not redundant_with_rev_nl:
+            bo_bar_idx: Optional[int] = None
+            for want_tag in ("BO", "BO_START", "BO_REF"):
+                for b_idx, _, tag in bo_p.key_points:
+                    if tag == want_tag:
+                        bo_bar_idx = b_idx
+                        break
+                if bo_bar_idx is not None:
+                    break
+            bo_x0 = float(max(_to_local_x(bo_bar_idx, max(0, n - 16)), max(0, n - 20)))
+            bo_x1 = float(n - 1)
+            if bo_x1 - bo_x0 < 4.0:
+                bo_x1 = float(n) + 0.4
+            inline_specs.append(
+                {
+                    "tag": bo_tag,
+                    "y": bo_px,
+                    "x0": bo_x0,
+                    "x1": bo_x1,
+                    "col": "#0D9488" if is_bull_bo else "#BE123C",
+                    "on_line": False,
+                    "prio": 1,
+                    "is_gap": False,
+                }
+            )
 
-    has_bo_pat_bos = bool(bo_pats and any(sp["tag"] == "BOS" for sp in inline_specs))
+    has_bo_line = any(sp["tag"] in ("BO", "BO/NL") for sp in inline_specs)
     eff_c_ctx = snapshot.effective_market_cycle
     prior_tr_h = (
         max(snapshot.prior_tr_high - snapshot.prior_tr_low, atr_ref)
@@ -1709,22 +1773,28 @@ def _plot_context_panel(
         and snapshot.prior_tr_high is not None
         and (snapshot.current_price - snapshot.prior_tr_high) <= prior_tr_expiry_dist
         and (y_vis_min - y_pad <= snapshot.prior_tr_high <= y_vis_max + y_pad)
+        and not (
+            confirmed_rev_neck_px is not None
+            and confirmed_rev_is_bull is True
+            and abs(float(snapshot.prior_tr_high) - confirmed_rev_neck_px) <= 1.8 * atr_ref
+        )
     ):
         bo_anchor = snapshot.prior_tr_end_idx if snapshot.prior_tr_end_idx is not None else snapshot.prior_tr_start_idx
-        tr_x0 = max(_to_local_x(bo_anchor, max(0, n - 18)), max(0, n - 22))
+        tr_x0 = float(max(_to_local_x(bo_anchor, max(0, n - 18)), max(0, n - 22)))
         tr_x1 = float(n - 1)
-        if tr_x1 - tr_x0 < 5:
-            tr_x0 = max(0, int(tr_x1) - 8)
-        tr_edge_tag = "TRH" if has_bo_pat_bos else ("BOS" if is_active_tr_bo else "Prior TRH")
+        if tr_x1 - tr_x0 < 4.0:
+            tr_x1 = float(n) + 0.4
+        tr_edge_tag = "TRH" if has_bo_line else ("BO" if is_active_tr_bo else "Prior TRH")
         inline_specs.append(
             {
                 "tag": tr_edge_tag,
                 "y": float(snapshot.prior_tr_high),
-                "x0": float(tr_x0),
+                "x0": tr_x0,
                 "x1": tr_x1,
                 "col": "#0D9488" if is_active_tr_bo else "#475569",
                 "on_line": False,
                 "prio": 1,
+                "is_gap": False,
             }
         )
     elif (
@@ -1733,37 +1803,47 @@ def _plot_context_panel(
         and snapshot.prior_tr_low is not None
         and (snapshot.prior_tr_low - snapshot.current_price) <= prior_tr_expiry_dist
         and (y_vis_min - y_pad <= snapshot.prior_tr_low <= y_vis_max + y_pad)
+        and not (
+            confirmed_rev_neck_px is not None
+            and confirmed_rev_is_bull is False
+            and abs(float(snapshot.prior_tr_low) - confirmed_rev_neck_px) <= 1.8 * atr_ref
+        )
     ):
         bo_anchor = snapshot.prior_tr_end_idx if snapshot.prior_tr_end_idx is not None else snapshot.prior_tr_start_idx
-        tr_x0 = max(_to_local_x(bo_anchor, max(0, n - 18)), max(0, n - 22))
+        tr_x0 = float(max(_to_local_x(bo_anchor, max(0, n - 18)), max(0, n - 22)))
         tr_x1 = float(n - 1)
-        if tr_x1 - tr_x0 < 5:
-            tr_x0 = max(0, int(tr_x1) - 8)
-        tr_edge_tag = "TRL" if has_bo_pat_bos else ("BOS" if is_active_tr_bo else "Prior TRL")
+        if tr_x1 - tr_x0 < 4.0:
+            tr_x1 = float(n) + 0.4
+        tr_edge_tag = "TRL" if has_bo_line else ("BO" if is_active_tr_bo else "Prior TRL")
         inline_specs.append(
             {
                 "tag": tr_edge_tag,
                 "y": float(snapshot.prior_tr_low),
-                "x0": float(tr_x0),
+                "x0": tr_x0,
                 "x1": tr_x1,
                 "col": "#BE123C" if is_active_tr_bo else "#475569",
                 "on_line": False,
                 "prio": 1,
+                "is_gap": False,
             }
         )
 
-    # Merge co-located inline lines (<= 0.18 ATR) into concise combined labels like `BOS/NL` or `GAP/BOS`!
+    # Merge co-located inline lines ONLY if both price (<=0.16 ATR) AND time-origin overlap closely
+    # (never drag a fresh 3-bar GAP leftward onto an earlier bar!).
     merged_inline: list[dict[str, Any]] = []
     for sp in sorted(inline_specs, key=lambda d: (d["prio"], -abs(d["x1"] - d["x0"]))):
         merged_hit = False
         for ex in merged_inline:
-            if abs(sp["y"] - ex["y"]) <= 0.18 * atr_ref:
+            same_price = abs(sp["y"] - ex["y"]) <= 0.16 * atr_ref
+            x_overlaps = max(sp["x0"], ex["x0"]) <= min(sp["x1"], ex["x1"]) + 1.0
+            close_origin = abs(sp["x0"] - ex["x0"]) <= 6.0
+            if same_price and x_overlaps and close_origin:
                 if sp["tag"] not in ex["tag"].split("/"):
                     tags_set = set(ex["tag"].split("/") + [sp["tag"]])
-                    if tags_set == {"BOS", "NL"}:
-                        ex["tag"] = "BOS/NL"
-                    elif tags_set in ({"BOS", "TRH"}, {"BOS", "TRL"}):
-                        ex["tag"] = "BOS"
+                    if tags_set in ({"BO", "NL"}, {"BO", "BO/NL"}):
+                        ex["tag"] = "BO/NL"
+                    elif tags_set in ({"BO", "TRH"}, {"BO", "TRL"}):
+                        ex["tag"] = "BO"
                     else:
                         ex["tag"] = f"{ex['tag']}/{sp['tag']}"
                 ex["x0"] = min(ex["x0"], sp["x0"])
@@ -1773,34 +1853,80 @@ def _plot_context_panel(
         if not merged_hit:
             merged_inline.append(dict(sp))
 
-    # Draw merged inline dashed lines (stagger text X horizontally to clear channel/TR pills & neighbor lines)
-    placed_inline_labels: list[tuple[float, float]] = list(ch_pill_anchors) + list(tr_pill_anchors)
+    # Candle-dodging placement helper for inline dashed line labels & 3-bar MM ruler
+    ltf_lows_arr = ltf["low"].to_numpy(dtype=float)
+    ltf_highs_arr = ltf["high"].to_numpy(dtype=float)
+
+    def _candle_overlap_count(cx: float, cy: float, half_x: float = 2.4, half_y_lo: float = 0.25, half_y_hi: float = 0.55) -> int:
+        i0 = max(0, int(np.floor(cx - half_x)))
+        i1 = min(n - 1, int(np.ceil(cx + half_x)))
+        if i1 < i0:
+            return 0
+        y_bot = cy - half_y_lo * atr_ref
+        y_top = cy + half_y_hi * atr_ref
+        return int(np.sum((ltf_highs_arr[i0 : i1 + 1] >= y_bot) & (ltf_lows_arr[i0 : i1 + 1] <= y_top)))
+
+    # Draw merged inline dashed lines with non-bold, candle-dodging text placement
+    placed_inline_labels: list[tuple[float, float]] = list(ch_pill_anchors) + list(tr_pill_anchors) + list(vertex_label_anchors)
     for sp in merged_inline[:4]:
-        x_frac = 0.50
-        for cand_f in (0.50, 0.26, 0.74, 0.14, 0.86):
-            cx = sp["x0"] + (sp["x1"] - sp["x0"]) * cand_f
-            if not any(abs(cx - px) < 9.5 and abs(sp["y"] - py) < 0.068 * y_span for px, py in placed_inline_labels):
-                x_frac = cand_f
-                break
+        line_len = sp["x1"] - sp["x0"]
+        y_v = sp["y"]
+        base_va = "center" if sp["on_line"] else "bottom"
+        # Candidate placements: (text_x, ha, va, y_off, pref_bias)
+        cands: list[tuple[float, str, str, float, float]] = []
+        for idx_f, frac in enumerate((0.50, 0.28, 0.72, 0.16, 0.84)):
+            cx = sp["x0"] + line_len * frac
+            if sp["on_line"]:
+                cands.append((cx, "center", "center", 0.0, 0.15 * idx_f))
+                cands.append((cx, "center", "bottom", 0.10 * atr_ref, 0.40 + 0.15 * idx_f))
+            else:
+                cands.append((cx, "center", "bottom", 0.08 * atr_ref, 0.15 * idx_f))
+                cands.append((cx, "center", "top", -0.10 * atr_ref, 0.35 + 0.15 * idx_f))
+        # For short lines near the right side (e.g. a fresh 3-bar GAP or short BO/NL), allow clean right-tip label
+        if sp["x1"] >= n - 2.0:
+            cands.append((sp["x1"] + 0.45, "left", "center", 0.0, 0.60 if line_len > 8.0 else 0.10))
+
+        best_cand = (sp["x0"] + line_len * 0.50, "center", base_va, 0.0)
+        best_score = 1e9
+        for cx, ha_c, va_c, y_off_c, pref_b in cands:
+            cy_eval = y_v + y_off_c + (0.22 * atr_ref if va_c == "bottom" else (-0.22 * atr_ref if va_c == "top" else 0.0))
+            c_hit = _candle_overlap_count(cx if ha_c == "center" else cx + 1.8, cy_eval, half_x=2.2, half_y_lo=0.22, half_y_hi=0.32)
+            lbl_hit = sum(1 for px, py in placed_inline_labels if abs(cx - px) < 7.5 and abs(cy_eval - py) < 0.055 * y_span)
+            score = c_hit * 10.0 + lbl_hit * 25.0 + pref_b
+            if score < best_score:
+                best_score = score
+                best_cand = (cx, ha_c, va_c, y_off_c)
+
+        tx_b, ha_b, va_b, yoff_b = best_cand
         _draw_inline_dashed_line(
             ax,
             x0=sp["x0"],
             x1=sp["x1"],
-            y=sp["y"],
+            y=y_v,
             label=sp["tag"],
             color=sp["col"],
             text_on_line=sp["on_line"],
-            text_x_frac=x_frac,
+            text_x=tx_b,
+            ha=ha_b,
+            va=va_b,
+            y_offset=yoff_b,
         )
-        placed_inline_labels.append((sp["x0"] + (sp["x1"] - sp["x0"]) * x_frac, sp["y"]))
-        ch_extra_ys.append(sp["y"])
+        placed_inline_labels.append((tx_b, y_v + yoff_b))
+        ch_extra_ys.append(y_v)
 
     # ------------------------------------------------------------------
     # In-place 3-Bar Measured Move Ruler (0 / 0.5 / 1, uniform sky-blue)
+    # Priority aligned with Al Brooks notes & trader spec:
+    #   1) Confirmed DT/DB/H&S full pattern-height MM (takes precedence over speculative Measuring Gap MM!)
+    #   2) Major Gap Breakout MM (when no confirmed reversal pattern conflicts)
+    #   3) Immediately-preceding Prior TR Breakout MM
+    #   4) Strong breakout body / Give-up bar MM, then Measuring Gap MM (only if no confirmed reversal pattern)
     # ONLY target `1` gets the `MM` label; 0 and 0.5 are pure 3-bar lines!
     # ------------------------------------------------------------------
+    has_confirmed_rev_pattern = bool(rev_pats)
+
     def _is_eligible_mm(mm_obj: Any) -> bool:
-        if not (y_vis_min - y_pad <= mm_obj.price <= y_vis_max + y_pad):
+        if not (y_vis_min - y_mm_pad <= mm_obj.price <= y_vis_max + y_mm_pad):
             return False
         # Never draw speculative Trading Range height projection while price is still INSIDE the TR
         if (mm_obj.basis or "").startswith("Trading range height"):
@@ -1810,10 +1936,36 @@ def _plot_context_panel(
                 return False
             if mm_obj.direction == "BEARISH" and snapshot.tr_breakout_direction != "DOWN":
                 return False
+        # Per CARD-11-01 & trader rule: when a confirmed DT/DB/H&S exists, do NOT compete with Measuring Gap MM
+        if has_confirmed_rev_pattern and "Measuring Gap" in (mm_obj.basis or ""):
+            return False
         return True
+
+    def _pick_clean_mm_x(raw_xc: float, b0: float, m05: float, t1: float) -> float:
+        base_x = max(3.5, min(float(n - 4.0), raw_xc))
+        best_x = base_x
+        best_sc = 1e9
+        for idx_s, shift in enumerate((0.0, -4.5, -8.5, -12.5, 3.5, -16.5)):
+            cand_x = max(3.5, min(float(n - 4.0), base_x + shift))
+            c_pen = (
+                _candle_overlap_count(cand_x, t1, half_x=2.0, half_y_lo=0.25, half_y_hi=0.25) * 8.0
+                + _candle_overlap_count(cand_x, m05, half_x=1.8, half_y_lo=0.18, half_y_hi=0.18) * 2.5
+                + _candle_overlap_count(cand_x, b0, half_x=1.8, half_y_lo=0.18, half_y_hi=0.18) * 2.5
+            )
+            l_pen = sum(
+                20.0
+                for px, py in placed_inline_labels
+                if abs(cand_x - px) < 6.5 and (abs(t1 - py) < 0.055 * y_span or abs(b0 - py) < 0.045 * y_span)
+            )
+            sc = c_pen + l_pen + 0.35 * idx_s
+            if sc < best_sc:
+                best_sc = sc
+                best_x = cand_x
+        return best_x
 
     vis_mms = [mm for mm in snapshot.measured_moves if _is_eligible_mm(mm)]
     active_vis_mms = [mm for mm in vis_mms if mm.status == "ACTIVE"]
+    gap_bo_all = [mm for mm in vis_mms if mm.basis == MM_BASIS_GAP_BREAKOUT]
     gap_bo_active = [mm for mm in active_vis_mms if mm.basis == MM_BASIS_GAP_BREAKOUT]
     prior_tr_active = [mm for mm in active_vis_mms if mm.basis == MM_BASIS_PRIOR_TR_BREAKOUT]
 
@@ -1828,7 +1980,7 @@ def _plot_context_panel(
         if abs(t1 - m05) < 0.35 * atr_ref:
             return None
         if mm_obj.basis == MM_BASIS_PRIOR_TR_BREAKOUT:
-            # Anchor right at the start of the active breakout run crossing `mid_price` (not an ancient TR end)
+            # Anchor right at the start of the active breakout run crossing `mid_price`
             closes_vis = ltf["close"].to_numpy(dtype=float)
             cross_idxs = np.where(closes_vis > m05)[0] if mm_obj.direction == "BULLISH" else np.where(closes_vis < m05)[0]
             if len(cross_idxs) > 0:
@@ -1847,23 +1999,23 @@ def _plot_context_panel(
             raw_xc = float(int(mm_obj.origin_bar_idx) - snap_offset)
         else:
             raw_xc = float(n - 10)
-        # Keep in-place near structure, strictly inside candles (never pushed into right margin!)
-        xc = max(3.5, min(float(n - 5.5), raw_xc))
-        # Nudge ruler slightly horizontally if `MM` target `1` sits right on top of an inline label (e.g. GAP(T))
-        for shift in (0.0, -5.0, -9.0, 4.5):
-            cand_xc = max(3.5, min(float(n - 5.5), xc + shift))
-            if not any(abs(cand_xc - px) < 6.5 and abs(t1 - py) < 0.055 * y_span for px, py in placed_inline_labels):
-                xc = cand_xc
-                break
+        xc = _pick_clean_mm_x(raw_xc, b0, m05, t1)
         return (b0, m05, t1, xc, mm_obj.status)
 
-    if gap_bo_active:
+    # Priority 1: Confirmed Reversal Pattern full-height MM (DT / DB / HST / HSB)
+    if confirmed_mm_spec is not None:
+        b0_c, m05_c, t1_c, raw_xc_c, st_c = confirmed_mm_spec
+        xc_c = _pick_clean_mm_x(raw_xc_c, b0_c, m05_c, t1_c)
+        mm_draw_spec = (b0_c, m05_c, t1_c, xc_c, st_c)
+    # Priority 2: Major Gap Breakout MM (active first, then reached)
+    if mm_draw_spec is None and gap_bo_active:
         mm_draw_spec = _spec_from_mm_obj(gap_bo_active[0])
+    if mm_draw_spec is None and gap_bo_all:
+        mm_draw_spec = _spec_from_mm_obj(gap_bo_all[0])
+    # Priority 3: Immediately-preceding Prior TR Breakout MM
     if mm_draw_spec is None and prior_tr_active:
         mm_draw_spec = _spec_from_mm_obj(prior_tr_active[0])
-    if mm_draw_spec is None and confirmed_mm_spec is not None:
-        b0, m05, t1, xc = confirmed_mm_spec
-        mm_draw_spec = (b0, m05, t1, xc, "ACTIVE")
+    # Priority 4: Remaining active / reached MMs (breakout body, give-up, or measuring gap if no rev pattern)
     if mm_draw_spec is None and active_vis_mms:
         for cand_m in sorted(active_vis_mms, key=lambda item: abs(item.price - snapshot.current_price)):
             mm_draw_spec = _spec_from_mm_obj(cand_m)
@@ -1875,9 +2027,10 @@ def _plot_context_panel(
             if mm_draw_spec is not None:
                 break
 
+    drawn_mm_ys: list[float] = []
     if mm_draw_spec is not None:
         b0, m05, t1, xc, mm_st = mm_draw_spec
-        mm_ys = _draw_mm_three_line_ruler(
+        drawn_mm_ys = _draw_mm_three_line_ruler(
             ax,
             x_center=xc,
             base_y=b0,
@@ -1886,7 +2039,6 @@ def _plot_context_panel(
             status=mm_st,
             half_width=1.5,  # Strictly 3 bars wide!
         )
-        ch_extra_ys.extend(mm_ys)
 
     # ------------------------------------------------------------------
     # Compact Right-Edge Reference Levels (MHL, MLH, 50%, 61.8% — NO prices!)
@@ -1972,7 +2124,7 @@ def _plot_context_panel(
         )
 
     extra_ys = [item[0] for item in ray_levels] + ch_extra_ys
-    y_lo_f, y_hi_f = _set_clean_ylim(ax, ltf, ema, extra_ys=extra_ys)
+    y_lo_f, y_hi_f = _set_clean_ylim(ax, ltf, ema, extra_ys=extra_ys, mm_ys=drawn_mm_ys)
     min_gap = max((y_hi_f - y_lo_f) * 0.056, 1e-6)
     x_ray_end = n + 0.5
     # Compact right margin (pure short English abbreviations -> larger candlesticks!)

@@ -688,10 +688,17 @@ def test_chart_renderer_english_abbr_no_prices_mm_ruler_and_no_key_levels(tmp_pa
     assert not any(ln.get_color() == "#6D28D9" for ln in ax.lines), "Purple horizontal key level line should not be drawn"
 
     if aapl_path.exists():
-        # 3) Verify pure English PA tags & NO price digits on structural line labels
+        # 3) Verify pure Al Brooks English PA tags (BO/NL, GAP, zero non-Brooks 'BOS') & NO price digits on structural lines
         assert "BO Dn" in texts
+        assert "BO/NL" in texts, f"Expected broken DT neckline labeled 'BO/NL', got {texts}"
+        assert "GAP" in texts, f"Expected separate GAP label at actual gap bars, got {texts}"
+        assert not any("BOS" in s for s in texts), f"Non-Al-Brooks term 'BOS' should not appear: {texts}"
         assert "MM" in texts
         assert texts.count("MM") == 1, f"Expected ONLY target 1 labeled 'MM' (zero labels on 0/0.5), got {texts}"
+        # Inline BO/NL and GAP tags must be non-bold (regular weight) so they never look chunky or occlude candles
+        for t_obj in ax.texts:
+            if t_obj.get_text() in {"BO/NL", "GAP", "MM"}:
+                assert t_obj.get_fontweight() in ("normal", 400), f"Expected non-bold tag {t_obj.get_text()!r}, got {t_obj.get_fontweight()}"
         structural_tags = [
             s for s in texts
             if s != title
@@ -704,7 +711,7 @@ def test_chart_renderer_english_abbr_no_prices_mm_ruler_and_no_key_levels(tmp_pa
                 continue
             assert not re.search(r"\d+\.\d+", s), f"Price number leaked onto structural label: {s!r}"
 
-        # Verify exactly 3 sky-blue 3-bar horizontal MM lines (0 / 0.5 / 1), placed in-place (not pushed to right edge!)
+        # Verify exactly 3 sky-blue 3-bar horizontal MM lines matching FULL Double Top height (178.67 -> 167.11 -> 155.55)!
         mm_lines = [
             ln for ln in ax.lines
             if ln.get_color() == "#0284C7"
@@ -714,6 +721,9 @@ def test_chart_renderer_english_abbr_no_prices_mm_ruler_and_no_key_levels(tmp_pa
         ]
         assert len(mm_lines) == 3, f"Expected 3 horizontal 3-bar sky-blue MM ruler lines (0/0.5/1), found {len(mm_lines)}"
         ys_mm = sorted(float(ln.get_ydata()[0]) for ln in mm_lines)
+        assert abs(ys_mm[2] - 178.67) < 0.05, f"Expected AAPL DT MM 0.0 at 178.67, got {ys_mm}"
+        assert abs(ys_mm[1] - 167.11) < 0.05, f"Expected AAPL DT MM 0.5 at BO/NL 167.11, got {ys_mm}"
+        assert abs(ys_mm[0] - 155.55) < 0.05, f"Expected AAPL DT MM 1.0 at 155.55, got {ys_mm}"
         assert abs((ys_mm[2] - ys_mm[1]) - (ys_mm[1] - ys_mm[0])) < 1e-2, f"MM ruler lines not equidistant: {ys_mm}"
         n_vis = min(100, len(df_1d))
         assert all(float(ln.get_xdata()[1]) < n_vis - 2.5 for ln in mm_lines), "MM ruler should sit in-place, not in right margin"
@@ -748,7 +758,7 @@ def test_chart_renderer_english_abbr_no_prices_mm_ruler_and_no_key_levels(tmp_pa
         _plot_1h_drilldown_panel(ax3, df_1h, snap_1h, htf_anchors=htf_anc)
         texts_1h = [t.get_text() for t in ax3.texts]
         assert not any(re.search(r"[\u4e00-\u9fff]", s) for s in texts_1h + [ax3.get_title()]), f"CJK found on 1H drilldown: {texts_1h}"
-        assert "1D BOS" in texts_1h and "1D MHL" in texts_1h
+        assert "1D BO" in texts_1h and "1D MHL" in texts_1h
         plt.close(fig3)
 
     # 5) 3-scale composite smoke check

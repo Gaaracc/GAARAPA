@@ -1840,3 +1840,44 @@ def test_nested_tr_overlay_stays_causally_frozen_on_trailing_breakout() -> None:
         assert min(ap_trs[0].lower_start, ap_trs[0].lower_end) >= 166.0, (
             f"AAPL A17 nested TR bottom should stay frozen near ~166.55, not stretched to 164.08: {ap_trs[0]}"
         )
+
+
+def test_stale_tr_retires_after_full_mm_excursion_and_cannot_resurrect() -> None:
+    """A long-expired horizontal TR must retire once price travels >= 1.0x TR height away (1 full MM)
+    or exceeds 2*tr_freeze_max_bars elapsed, so it can never resurrect 60+ bars later like a ghost box."""
+    import numpy as np
+    from src.bpa_engine import compute_atr, compute_ema, track_causal_tr_freeze
+
+    # Bars 0..29: horizontal TR around 345..370 (height ~25)
+    xs_tr = np.arange(30, dtype=float)
+    c_tr = 357.5 + 9.5 * np.sin(xs_tr * 0.72)
+    o_tr = np.concatenate([[357.5], c_tr[:-1]])
+    h_tr = np.maximum(o_tr, c_tr) + 2.5
+    l_tr = np.minimum(o_tr, c_tr) - 2.5
+
+    # Bars 30..44: crash down by 65 points (~2.6x TR height!) to 280
+    c_dn = np.linspace(340.0, 280.0, 15)
+    o_dn = np.concatenate([[348.0], c_dn[:-1]])
+    h_dn = np.maximum(o_dn, c_dn) + 3.0
+    l_dn = np.minimum(o_dn, c_dn) - 3.0
+
+    # Bars 45..74: rally back up through 350 and break above 380 (45 bars after old TR ended!)
+    c_up = np.linspace(285.0, 390.0, 30)
+    o_up = np.concatenate([[280.0], c_up[:-1]])
+    h_up = np.maximum(o_up, c_up) + 3.0
+    l_up = np.minimum(o_up, c_up) - 3.0
+
+    df = pd.DataFrame(
+        {
+            "open": np.concatenate([o_tr, o_dn, o_up]),
+            "high": np.concatenate([h_tr, h_dn, h_up]),
+            "low": np.concatenate([l_tr, l_dn, l_up]),
+            "close": np.concatenate([c_tr, c_dn, c_up]),
+            "volume": 1000.0,
+        }
+    )
+    res = track_causal_tr_freeze(df, compute_atr(df, 20), compute_ema(df["close"], 20))
+    if res is not None:
+        f_s, f_e, _, _, _, _ = res
+        assert f_e > 35, f"Stale TR [0..29] should have retired after 2.6x crash + 45 bars, got {res}"
+

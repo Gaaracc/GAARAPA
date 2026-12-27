@@ -1666,6 +1666,8 @@ def classify_gaps_and_climax(
     open_bear_gaps = 0
     last_bull_gap_idx: Optional[int] = None
     last_bear_gap_idx: Optional[int] = None
+    last_bull_gap_mid: Optional[float] = None
+    last_bear_gap_mid: Optional[float] = None
     scan_start = max(2, n - 18)
     for i in range(scan_start, n):
         # Bull micro-gap: bar[i].low > bar[i-2].high and remains unclosed by subsequent lows
@@ -1674,12 +1676,14 @@ def classify_gaps_and_climax(
             if min_after > h[i - 2]:
                 open_bull_gaps += 1
                 last_bull_gap_idx = i - 1
+                last_bull_gap_mid = 0.5 * (float(h[i - 2]) + float(min_after))
                 open_gap_edges.append(round(float(h[i - 2]), 4))
         if h[i] < l[i - 2]:
             max_after = float(np.max(h[i:]))
             if max_after < l[i - 2]:
                 open_bear_gaps += 1
                 last_bear_gap_idx = i - 1
+                last_bear_gap_mid = 0.5 * (float(l[i - 2]) + float(max_after))
                 open_gap_edges.append(round(float(l[i - 2]), 4))
 
     has_continuous_open_gaps = (open_bull_gaps >= 2) or (open_bear_gaps >= 2)
@@ -1690,13 +1694,17 @@ def classify_gaps_and_climax(
             gap_class = "MEASURING"
 
     # 3. Breakout-Pullback positive gap & Measuring Gap MM projection (CODE-10-03, CODE-11-02)
-    if open_bull_gaps >= 1 and cycle in ("SPIKE_BULL", "TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL"):
+    # Per CARD-11-01 (p.15, CASE-p015-fig2): default uses true gap midpoint as 0.5 and pre-gap swing extreme as 0
+    # (note: CARD-11-01 also notes pre-breakout low to gap high as an alternative method).
+    if open_bull_gaps >= 1 and last_bull_gap_idx is not None and last_bull_gap_mid is not None and cycle in ("SPIKE_BULL", "TIGHT_BULL_CHANNEL", "BROAD_BULL_CHANNEL"):
         flags.append("BO_PB_GAP_OPEN")
         flags.append("POSITIVE_GAP")
-        gap_mid = float(open_gap_edges[-1])
-        leg_origin = float(np.min(l[max(0, n - 25) :]))
+        gap_mid = float(last_bull_gap_mid)
+        pre_end = max(1, last_bull_gap_idx)
+        pre_start = max(0, pre_end - 25)
+        leg_origin = float(np.min(l[pre_start:pre_end]))
         mm_price = round(2.0 * gap_mid - leg_origin, 4)
-        if mm_price > c[-1]:
+        if mm_price > c[-1] and gap_mid > leg_origin:
             extra_mms.append(
                 MeasuredMoveLevel(
                     name="MM_BULL_MEASURING_GAP",
@@ -1708,13 +1716,15 @@ def classify_gaps_and_climax(
                     origin_bar_idx=last_bull_gap_idx,
                 )
             )
-    elif open_bear_gaps >= 1 and cycle in ("SPIKE_BEAR", "TIGHT_BEAR_CHANNEL", "BROAD_BEAR_CHANNEL"):
+    elif open_bear_gaps >= 1 and last_bear_gap_idx is not None and last_bear_gap_mid is not None and cycle in ("SPIKE_BEAR", "TIGHT_BEAR_CHANNEL", "BROAD_BEAR_CHANNEL"):
         flags.append("BO_PB_GAP_OPEN")
         flags.append("POSITIVE_GAP")
-        gap_mid = float(open_gap_edges[-1])
-        leg_origin = float(np.max(h[max(0, n - 25) :]))
+        gap_mid = float(last_bear_gap_mid)
+        pre_end = max(1, last_bear_gap_idx)
+        pre_start = max(0, pre_end - 25)
+        leg_origin = float(np.max(h[pre_start:pre_end]))
         mm_price = round(2.0 * gap_mid - leg_origin, 4)
-        if mm_price < c[-1]:
+        if mm_price < c[-1] and leg_origin > gap_mid:
             extra_mms.append(
                 MeasuredMoveLevel(
                     name="MM_BEAR_MEASURING_GAP",
@@ -2678,6 +2688,7 @@ def track_causal_tr_freeze(
     frozen_dir: Literal["NONE", "UP", "DOWN"] = "NONE"
     consec_out = 0
     bo_start_idx = -1
+    max_excursion = 0.0
     # (tr_start, tr_end, lo, hi, return_bar_idx) when a failed breakout snapped back inside original TR
     reclaimed_tr: Optional[tuple[int, int, float, float, int]] = None
     # Prevents re-freezing on bars from an already-expired breakout's stale TR
@@ -2693,26 +2704,38 @@ def track_causal_tr_freeze(
             out_up = c_t > frozen_hi + buf
             out_dn = c_t < frozen_lo - buf
             if not out_up and not out_dn:
-                # Failed breakout snapped back inside: release breakout freeze, keep original TR bounds!
-                reclaimed_tr = (frozen_tr_start, frozen_tr_end, frozen_lo, frozen_hi, t)
+                # Failed breakout snapped back inside: keep original TR ONLY if it didn't already travel >= 1.0x TR height
+                # away (1 full MM) and hasn't aged past 2*max_freeze_bars since the original TR ended.
+                tr_h_old = max(frozen_hi - frozen_lo, atr_prev)
+                stale_tr = (max_excursion >= 1.0 * tr_h_old) or ((t - frozen_tr_end) > 2 * max_freeze_bars)
+                if stale_tr:
+                    reclaimed_tr = None
+                    min_fresh_tr_start = max(min_fresh_tr_start, frozen_tr_end + 1)
+                else:
+                    reclaimed_tr = (frozen_tr_start, frozen_tr_end, frozen_lo, frozen_hi, t)
                 frozen_dir = "NONE"
                 consec_out = 0
                 bo_start_idx = -1
+                max_excursion = 0.0
             elif (frozen_dir == "UP" and out_dn) or (frozen_dir == "DOWN" and out_up):
                 # Direct opposite-side piercing: immediately flip breakout direction (never stuck in old side)
                 frozen_dir = "DOWN" if out_dn else "UP"
                 consec_out = 1
                 bo_start_idx = t
+                max_excursion = max(0.0, (frozen_lo - float(lows[t])) if out_dn else (float(highs[t]) - frozen_hi))
                 reclaimed_tr = None
             else:
                 # Continued same-side breakout
                 consec_out += 1
+                cur_exc = (float(highs[t]) - frozen_hi) if frozen_dir == "UP" else (frozen_lo - float(lows[t]))
+                max_excursion = max(max_excursion, max(0.0, cur_exc))
                 bars_out = t - bo_start_idx + 1
                 if consec_out > max_freeze_bars:
                     # Mature trend transition: breakout freeze & TR exemption expire after tr_freeze_max_bars
                     frozen_dir = "NONE"
                     consec_out = 0
                     bo_start_idx = -1
+                    max_excursion = 0.0
                     reclaimed_tr = None
                     min_fresh_tr_start = max(min_fresh_tr_start, t - 1)
                 elif bars_out >= 15 and ((bars_out % 3 == 0) or t == n - 1):
@@ -2742,24 +2765,27 @@ def track_causal_tr_freeze(
                             frozen_dir = "NONE"
                             consec_out = 0
                             bo_start_idx = -1
+                            max_excursion = 0.0
                             reclaimed_tr = None
                             min_fresh_tr_start = max(min_fresh_tr_start, t - w_new + 1)
                             break
         elif reclaimed_tr is not None:
             r_s, r_e, r_lo, r_hi, r_ret = reclaimed_tr
-            if c_t > r_hi + buf:
+            if (t - r_e) > 2 * max_freeze_bars or (t - r_ret) > max_freeze_bars:
+                reclaimed_tr = None
+            elif c_t > r_hi + buf:
                 frozen_tr_start, frozen_tr_end, frozen_lo, frozen_hi = r_s, r_e, r_lo, r_hi
                 frozen_dir = "UP"
                 consec_out = 1
                 bo_start_idx = t
+                max_excursion = max(0.0, float(highs[t]) - r_hi)
                 reclaimed_tr = None
             elif c_t < r_lo - buf:
                 frozen_tr_start, frozen_tr_end, frozen_lo, frozen_hi = r_s, r_e, r_lo, r_hi
                 frozen_dir = "DOWN"
                 consec_out = 1
                 bo_start_idx = t
-                reclaimed_tr = None
-            elif (t - r_ret) > max_freeze_bars:
+                max_excursion = max(0.0, r_lo - float(lows[t]))
                 reclaimed_tr = None
         else:
             # Cheap O(1) pre-check: bar t must clear trailing 15-bar closes AND 90/10th bar extremes
@@ -2811,6 +2837,7 @@ def track_causal_tr_freeze(
                             frozen_dir = "UP"
                             consec_out = 1
                             bo_start_idx = t
+                            max_excursion = max(0.0, float(highs[t]) - c_hi)
                             break
                         if c_t < c_lo - buf:
                             frozen_tr_start = c_s
@@ -2820,6 +2847,7 @@ def track_causal_tr_freeze(
                             frozen_dir = "DOWN"
                             consec_out = 1
                             bo_start_idx = t
+                            max_excursion = max(0.0, c_lo - float(lows[t]))
                             break
 
     if frozen_dir != "NONE":
@@ -5383,14 +5411,28 @@ def analyze_bpa_structure(
                     origin_bar_idx=prior_tr_end_idx,
                 ),
             )
-    # Prepend Brooks Measuring Gap Measured Move for major sustained gap breakouts (gap midpoint = 50% of move)
+    # Prepend Brooks Measuring Gap Measured Move for major sustained gap breakouts (CARD-11-01 p.15, CASE-p015-fig2).
+    # Default choice: 0 = causal pre-gap swing leg extreme, 0.5 = true gap midpoint, 1 = equidistant MM
+    # (note: CARD-11-01 also permits measuring pre-breakout low to gap high; midpoint method is our default).
     if is_gap_bo_seg and segments:
         g_idx = segments[-1].start_idx
         if 1 <= g_idx < len(ltf):
-            pre_start = max(0, g_idx - 25)
+            prev_seg_start = segments[-2].start_idx if len(segments) >= 2 else 0
+            pre_start = max(prev_seg_start, g_idx - 40, 0)
             if segments[-1].local_regime == "GAP_BREAKOUT_BULL":
                 gap_mid = 0.5 * (float(ltf["high"].iloc[g_idx - 1]) + float(ltf["low"].iloc[g_idx]))
-                pre_base = float(ltf["low"].iloc[pre_start:g_idx].min())
+                gap_bar_hi = float(ltf["high"].iloc[g_idx])
+                cand_lows = [
+                    s for s in meso_swings if s.kind == "LOW" and pre_start <= s.bar_idx < g_idx and s.price < gap_mid
+                ]
+                # Prefer the most recent genuine pre-gap swing low whose equidistant target is still above gap_bar_hi
+                chosen_lows = [s for s in cand_lows if (2.0 * gap_mid - s.price) > gap_bar_hi]
+                if chosen_lows:
+                    pre_base = float(min(chosen_lows[-2:], key=lambda s: s.price).price)
+                elif cand_lows:
+                    pre_base = float(min(cand_lows, key=lambda s: s.price).price)
+                else:
+                    pre_base = float(ltf["low"].iloc[max(0, g_idx - 25) : g_idx].min())
                 if gap_mid > pre_base:
                     measured_moves.insert(
                         0,
@@ -5406,7 +5448,17 @@ def analyze_bpa_structure(
                     )
             elif segments[-1].local_regime == "GAP_BREAKOUT_BEAR":
                 gap_mid = 0.5 * (float(ltf["low"].iloc[g_idx - 1]) + float(ltf["high"].iloc[g_idx]))
-                pre_top = float(ltf["high"].iloc[pre_start:g_idx].max())
+                gap_bar_lo = float(ltf["low"].iloc[g_idx])
+                cand_highs = [
+                    s for s in meso_swings if s.kind == "HIGH" and pre_start <= s.bar_idx < g_idx and s.price > gap_mid
+                ]
+                chosen_highs = [s for s in cand_highs if (2.0 * gap_mid - s.price) < gap_bar_lo]
+                if chosen_highs:
+                    pre_top = float(max(chosen_highs[-2:], key=lambda s: s.price).price)
+                elif cand_highs:
+                    pre_top = float(max(cand_highs, key=lambda s: s.price).price)
+                else:
+                    pre_top = float(ltf["high"].iloc[max(0, g_idx - 25) : g_idx].max())
                 if pre_top > gap_mid:
                     measured_moves.insert(
                         0,
