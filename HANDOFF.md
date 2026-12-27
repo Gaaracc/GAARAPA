@@ -4,13 +4,13 @@
 
 ---
 
-## 零、当前活跃任务交接（2026-12-24 · PA V3.1 Layer-1 确定性底座定版上线 `main` · `Set A 20/20` + Stage 1/2/3 完结）
+## 零、当前活跃任务交接（2026-12-27 · 图表全英文精简、半透明 GAP、因果 TR 修复与头肩双目标 `MM1/MM2` 合入 `main` 上线）
 
 ### 0.1 仓库与分支状态（新会话第一时间核对）
 - **GitHub 仓库已更名并转公开**：`Gaaracc/GAARAPA`（`PUBLIC`，`https://github.com/Gaaracc/GAARAPA`，原名 `Gaaracc/PriceAction`）。
 - **当前分支与上线状态**：
-  - `fix/pa-v31-layer1-hardening` 的全部 PA V3.1 Layer-1 升级（`A11 ~ A20` 冻结盲标、因果逐根冻结 TR 边界 + `has_valid_tr_range`、单边 `SWING_TRENDLINE`、独立嵌套叠加层 AI 隔离、Stage 2 反应验真关键位五态机 [纯图面参考/AI 永久隔离] 与 Stage 3 100 股 × 13 年回测报告）已获用户明确确认并 **Fast-Forward 合入 `main` 推送至 `origin/main` 上线**。
-  - 本机 Windows `scripts/auto_run_windows.ps1` 每 60 秒自动拉取 `origin/main` 并重启 Telegram Bot，本轮改动零新增依赖、零触动 `config/watchlist.yaml`，可平滑热更新。
+  - `feat/chart-en-mm-ruler` 的全部图表与 Layer-1 MM/TR 升级（纯英文无价格标签、3 根 K 线宽 `0/0.5/1` MM 标尺、头肩双目标天蓝 `MM1 (RS→NL)` + 梅紫 `MM2 (H→NL)`、同向活跃形态优先压制缺口 MM、纯半透明 GAP 阴影块、因果冻结 TR 二次访问裁剪根因修复、Engine/AI/Scanner/Chart 四端 `measured_moves` 统一、`RENDERER_VERSION=renderer_v3.2.0` 缓存刷新）已获用户明确确认，通过 `192/192` 全量测试与 POC-1 `GO`，**Fast-Forward 合入 `main` 并推送 `origin/main` 上线**。
+  - 本机 Windows `scripts/auto_run_windows.ps1` 每 60 秒自动拉取 `origin/main` 并重启 Telegram Bot，本轮改动零新增依赖、零触动 `config/watchlist.yaml`，可平滑热更新（Pass-2 缓存因 `RENDERER_VERSION` 升至 `v3.2.0` 自动刷新）。
   - **后续新改动仍严格在独立特性分支开发，未经用户明确指令禁止直接推送 `main`**。
 - **基准行情关注**：`SPY/QQQ` 已按用户要求改为期货 `ES=F / NQ=F`。
 - **暂缓事项（已记下勿主动改）**：Gemini `503` 高负载触发 `ERR-F01-005` 告警降噪问题用户已明确暂缓；公开仓 `Set B` 按用户决定保留不删（仍严禁代码接触）。

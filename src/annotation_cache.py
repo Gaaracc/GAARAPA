@@ -31,7 +31,7 @@ StageName = Literal["pass1", "verifier", "pass2"]
 PASS1_PROMPT_VERSION = "pa_pass1_v3.1.0"
 PASS2_PROMPT_VERSION = "pa_pass2_v3.1.0"
 ROUTER_VERSION = "f04_router_v3.1.0"
-RENDERER_VERSION = "renderer_v3.1.0"
+RENDERER_VERSION = "renderer_v3.2.0"
 
 
 def _sha256_canonical(obj: dict[str, Any]) -> str:
