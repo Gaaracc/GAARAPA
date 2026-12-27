@@ -1984,3 +1984,131 @@ def test_pattern_vs_gap_mm_suppression_requires_active_same_direction() -> None:
     assert len(res3) == 1 and res3[0].basis == MM_BASIS_CONFIRMED_PATTERN and res3[0].price == 80.0
 
 
+def test_hs_dual_measured_moves_tp1_tp2_and_atr_gate() -> None:
+    """Confirmed H&S emits BOTH TP1 (RS->NL, 保守第一目标) and TP2 (H->NL, 形态目标)
+    when |TP2 - TP1| >= 1.0 ATR; collapses to a single target when |TP2 - TP1| < 1.0 ATR
+    or on Double Top / Double Bottom; and keeps Engine == AI prompt consistent."""
+    from pathlib import Path
+    import numpy as np
+    import pandas as pd
+    from src.bpa_engine import _build_confirmed_pattern_measured_moves, analyze_bpa_structure
+    from src.schemas import (
+        CandidatePattern,
+        MM_BASIS_CONFIRMED_PATTERN,
+        MM_BASIS_CONFIRMED_PATTERN_FULL,
+    )
+
+    closes = np.full(60, 185.0, dtype=float)
+    closes[45:] = 178.0
+
+    # 1) Synthetic H&S Top with |TP2 - TP1| = 6.89 >= 1.0 * ATR (2.5) -> BOTH TP1 and TP2 emitted
+    hs_wide = CandidatePattern(
+        pattern_type="HEAD_AND_SHOULDERS_TOP",
+        scale="MACRO",
+        direction_hint="BEARISH",
+        lifecycle_status="CONFIRMED",
+        span_bars=30,
+        confidence_geom=0.85,
+        neckline_price=181.165,
+        measured_move_target=163.58,
+        description="Synthetic H&S Top (wide H vs RS)",
+        key_points=[
+            (10, 188.84, "LS"),
+            (15, 180.72, "N1"),
+            (25, 198.75, "HEAD"),
+            (35, 181.61, "N2"),
+            (40, 191.86, "RS"),
+        ],
+    )
+    mms_wide = _build_confirmed_pattern_measured_moves([hs_wide], closes=closes, atr_val=2.5)
+    assert len(mms_wide) == 2
+    assert mms_wide[0].basis == MM_BASIS_CONFIRMED_PATTERN
+    assert "保守第一目标" in mms_wide[0].name
+    assert abs(mms_wide[0].price - 170.47) < 0.05
+    assert abs((mms_wide[0].base_price or 0.0) - 191.86) < 0.05
+    assert mms_wide[1].basis == MM_BASIS_CONFIRMED_PATTERN_FULL
+    assert "形态目标" in mms_wide[1].name
+    assert abs(mms_wide[1].price - 163.58) < 0.05
+    assert abs((mms_wide[1].base_price or 0.0) - 198.75) < 0.05
+
+    # 2) Synthetic H&S Top with |TP2 - TP1| = 1.5 < 1.0 * ATR (2.5) -> SINGLE target only
+    hs_narrow = CandidatePattern(
+        pattern_type="HEAD_AND_SHOULDERS_TOP",
+        scale="MACRO",
+        direction_hint="BEARISH",
+        lifecycle_status="CONFIRMED",
+        span_bars=30,
+        confidence_geom=0.85,
+        neckline_price=181.0,
+        measured_move_target=168.0,
+        description="Synthetic H&S Top (narrow H vs RS < 1 ATR)",
+        key_points=[
+            (10, 191.0, "LS"),
+            (15, 181.0, "N1"),
+            (25, 194.0, "HEAD"),
+            (35, 181.0, "N2"),
+            (40, 192.5, "RS"),
+        ],
+    )
+    mms_narrow = _build_confirmed_pattern_measured_moves([hs_narrow], closes=closes, atr_val=2.5)
+    assert len(mms_narrow) == 1
+    assert mms_narrow[0].basis == MM_BASIS_CONFIRMED_PATTERN
+    assert abs(mms_narrow[0].price - 168.0) < 0.05
+
+    # 3) Synthetic Double Top -> SINGLE target only even if DT1/DT2 differ by > 1 ATR
+    dt_pat = CandidatePattern(
+        pattern_type="DOUBLE_TOP",
+        scale="MESO",
+        direction_hint="BEARISH",
+        lifecycle_status="CONFIRMED",
+        span_bars=20,
+        confidence_geom=0.85,
+        neckline_price=167.11,
+        measured_move_target=155.55,
+        description="Synthetic Double Top",
+        key_points=[(15, 178.67, "DT1"), (25, 167.11, "NECK"), (35, 175.00, "DT2")],
+    )
+    mms_dt = _build_confirmed_pattern_measured_moves([dt_pat], closes=closes, atr_val=2.5)
+    assert len(mms_dt) == 1
+    assert mms_dt[0].basis == MM_BASIS_CONFIRMED_PATTERN
+    assert abs(mms_dt[0].price - 155.55) < 0.05
+
+    # 4) Real IWM A19 (HST): BOTH TP1=170.47 and TP2=163.58 active in Engine + AI prompt
+    root = Path(__file__).resolve().parents[1]
+    iwm_path = root / "data/holdout_v2/set_a_data/A19_IWM_1D_2023-09-29.parquet"
+    if iwm_path.exists():
+        df_iwm = pd.read_parquet(iwm_path)
+        df_iwm.columns = [c.lower() for c in df_iwm.columns]
+        snap_iwm = analyze_bpa_structure(df_iwm, df_iwm, "IWM", htf_timeframe="1W", ltf_timeframe="1D")
+        assert len(snap_iwm.measured_moves) >= 2
+        assert snap_iwm.measured_moves[0].basis == MM_BASIS_CONFIRMED_PATTERN
+        assert snap_iwm.measured_moves[0].status == "ACTIVE"
+        assert "保守第一目标" in snap_iwm.measured_moves[0].name
+        assert abs(snap_iwm.measured_moves[0].price - 170.47) < 0.05
+        assert snap_iwm.measured_moves[1].basis == MM_BASIS_CONFIRMED_PATTERN_FULL
+        assert snap_iwm.measured_moves[1].status == "ACTIVE"
+        assert "形态目标" in snap_iwm.measured_moves[1].name
+        assert abs(snap_iwm.measured_moves[1].price - 163.58) < 0.05
+        ai_mms = snap_iwm.to_compact_prompt_dict()["measured_moves"]
+        assert len(ai_mms) >= 2
+        assert ai_mms[0]["basis"] == MM_BASIS_CONFIRMED_PATTERN and abs(ai_mms[0]["price"] - 170.47) < 0.05
+        assert ai_mms[1]["basis"] == MM_BASIS_CONFIRMED_PATTERN_FULL and abs(ai_mms[1]["price"] - 163.58) < 0.05
+        assert "base_price" not in ai_mms[0] and "mid_price" not in ai_mms[0]
+        assert "base_price" not in ai_mms[1] and "mid_price" not in ai_mms[1]
+
+    # 5) Real AMD A16 (HST): TP1=146.57 already REACHED, TP2=106.51 promoted to ACTIVE[0]
+    amd_path = root / "data/holdout_v2/set_a_data/A16_AMD_1D_2024-04-26.parquet"
+    if amd_path.exists():
+        df_amd = pd.read_parquet(amd_path)
+        df_amd.columns = [c.lower() for c in df_amd.columns]
+        snap_amd = analyze_bpa_structure(df_amd, df_amd, "AMD", htf_timeframe="1W", ltf_timeframe="1D")
+        assert snap_amd.measured_moves[0].basis == MM_BASIS_CONFIRMED_PATTERN_FULL
+        assert snap_amd.measured_moves[0].status == "ACTIVE"
+        assert abs(snap_amd.measured_moves[0].price - 106.51) < 0.1
+        tp1_amd = next((m for m in snap_amd.measured_moves if m.basis == MM_BASIS_CONFIRMED_PATTERN), None)
+        assert tp1_amd is not None and tp1_amd.status == "REACHED" and abs(tp1_amd.price - 146.57) < 0.1
+        ai_amd = snap_amd.to_compact_prompt_dict()["measured_moves"]
+        assert ai_amd and ai_amd[0]["basis"] == MM_BASIS_CONFIRMED_PATTERN_FULL
+
+
+

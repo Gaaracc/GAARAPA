@@ -778,5 +778,73 @@ def test_chart_renderer_english_abbr_no_prices_mm_ruler_and_no_key_levels(tmp_pa
     assert paths["combined"].exists() and paths["combined"].stat().st_size > 10_000
 
 
+def test_hs_dual_mm1_mm2_distinct_color_rulers() -> None:
+    """Confirmed H&S charts MUST render TWO distinct-color 3-bar rulers (0 / 0.5 / 1):
+    - MM1 (RS -> NL, Sky Blue `#0284C7`, muted `#94A3B8` when REACHED as `MM1✓`), anchored near RS
+    - MM2 (H -> NL, Plum-Magenta `#A21CAF`), anchored near H, horizontally separated >= 5 bars."""
+    import re
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import pandas as pd
+    from src.bpa_engine import analyze_bpa_structure
+    from src.chart_renderer import MM2_COLOR, MM_COLOR, _plot_context_panel
+
+    root = Path(__file__).resolve().parents[1]
+    iwm_path = root / "data/holdout_v2/set_a_data/A19_IWM_1D_2023-09-29.parquet"
+    if iwm_path.exists():
+        df_iwm = pd.read_parquet(iwm_path)
+        df_iwm.columns = [c.lower() for c in df_iwm.columns]
+        snap_iwm = analyze_bpa_structure(df_iwm, df_iwm, "IWM", htf_timeframe="1W", ltf_timeframe="1D")
+        fig, ax = plt.subplots(figsize=(14.2, 7.6), dpi=120)
+        _plot_context_panel(ax, df_iwm, snap_iwm)
+        texts = [t.get_text() for t in ax.texts]
+        assert not any(re.search(r"[\u4e00-\u9fff]", s) for s in texts + [ax.get_title()])
+        assert texts.count("MM1") == 1, f"Expected single MM1 label, got {texts}"
+        assert texts.count("MM2") == 1, f"Expected single MM2 label, got {texts}"
+        assert "MM" not in texts, f"Dual H&S should label MM1 & MM2 (not bare MM): {texts}"
+        for t_obj in ax.texts:
+            if t_obj.get_text() in {"MM1", "MM2"}:
+                assert t_obj.get_fontweight() in ("normal", 400)
+
+        def _rulers_by_color(hex_col: str) -> list[tuple[float, float]]:
+            out = []
+            for ln in ax.lines:
+                if ln.get_color() == hex_col and len(ln.get_xdata()) == 2:
+                    x0, x1 = float(ln.get_xdata()[0]), float(ln.get_xdata()[1])
+                    y0, y1 = float(ln.get_ydata()[0]), float(ln.get_ydata()[1])
+                    if abs(y0 - y1) < 1e-6 and abs((x1 - x0) - 3.0) < 1e-3:
+                        out.append((0.5 * (x0 + x1), y0))
+            return out
+
+        r1 = _rulers_by_color(MM_COLOR)
+        r2 = _rulers_by_color(MM2_COLOR)
+        assert len(r1) == 3, f"Expected 3 sky-blue 3-bar lines for MM1, found {r1}"
+        assert len(r2) == 3, f"Expected 3 plum-magenta 3-bar lines for MM2, found {r2}"
+        ys1 = sorted(y for _, y in r1)
+        ys2 = sorted(y for _, y in r2)
+        xc1, xc2 = r1[0][0], r2[0][0]
+        assert abs(xc1 - xc2) >= 5.0, f"MM1 ({xc1}) and MM2 ({xc2}) must be horizontally separated"
+        assert xc1 > xc2, f"MM1 ({xc1}, near RS) should sit to the right of MM2 ({xc2}, near H)"
+        assert abs(ys1[2] - 191.86) < 0.05 and abs(ys1[1] - 181.165) < 0.05 and abs(ys1[0] - 170.47) < 0.05
+        assert abs(ys2[2] - 198.75) < 0.05 and abs(ys2[1] - 181.165) < 0.05 and abs(ys2[0] - 163.58) < 0.05
+        ai_mms = snap_iwm.to_compact_prompt_dict()["measured_moves"]
+        assert abs(ys1[0] - ai_mms[0]["price"]) < 1e-3
+        assert abs(ys2[0] - ai_mms[1]["price"]) < 1e-3
+        plt.close(fig)
+
+    amd_path = root / "data/holdout_v2/set_a_data/A16_AMD_1D_2024-04-26.parquet"
+    if amd_path.exists():
+        df_amd = pd.read_parquet(amd_path)
+        df_amd.columns = [c.lower() for c in df_amd.columns]
+        snap_amd = analyze_bpa_structure(df_amd, df_amd, "AMD", htf_timeframe="1W", ltf_timeframe="1D")
+        fig2, ax2 = plt.subplots(figsize=(14.2, 7.6), dpi=120)
+        _plot_context_panel(ax2, df_amd, snap_amd)
+        texts2 = [t.get_text() for t in ax2.texts]
+        assert "MM1✓" in texts2 and "MM2" in texts2, f"Expected reached MM1✓ + active MM2 on AMD A16, got {texts2}"
+        plt.close(fig2)
+
+
+
 
 

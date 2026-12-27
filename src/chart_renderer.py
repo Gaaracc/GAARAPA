@@ -38,6 +38,7 @@ from src.chart_protocol import VerifiedAnnotation, parse_bar_offset
 from src.objective_facts import ObjectiveFactsBundle, PriceLevelItem, merge_same_price_levels
 from src.schemas import (
     MM_BASIS_CONFIRMED_PATTERN,
+    MM_BASIS_CONFIRMED_PATTERN_FULL,
     MM_BASIS_PRIOR_TR_BREAKOUT,
     AnchorLine,
     BPAStructureSnapshot,
@@ -84,6 +85,7 @@ BREAKOUT_COLOR = "#0D9488"
 NECKLINE_COLOR = "#D97706"
 HTF_ANCHOR_COLOR = "#64748B"
 MM_COLOR = "#0284C7"
+MM2_COLOR = "#A21CAF"       # Distinct Plum-Magenta for H&S TP2 full-pattern MM (zero conflict with EMA/channels/NL/50%PB)
 GAP_COLOR = "#D97706"
 TEXT_COLOR = "#131722"
 MUTED_TEXT = "#64748B"
@@ -188,16 +190,20 @@ def _draw_mm_three_line_ruler(
     target_y: float,
     status: str = "ACTIVE",
     half_width: float = 1.5,
+    label_text: str = "MM",
+    active_color: str = MM_COLOR,
+    reached_color: str = "#94A3B8",
 ) -> list[float]:
     """Draw Al Brooks in-place 3-bar Measured Move ruler (0 / 0.5 / 1) in uniform color.
 
     Strictly matches trader spec:
     - Width = 3 bars (`[x_center - 1.5, x_center + 1.5]`), placed in-place at the pattern/breakout
       (never squeezed into the right-edge margin).
-    - Identical color for all 3 levels (`#0284C7` active / `#94A3B8` reached).
-    - ZERO text on `0` (`base_y`) and `0.5` (`mid_y`); ONLY target `1` (`target_y`) carries `MM` (`MM✓` if reached).
+    - Identical color for all 3 levels (`active_color` active / `reached_color` reached), with distinct
+      colors for `MM1` (`#0284C7` sky-blue) vs `MM2` (`#A21CAF` plum-magenta).
+    - ZERO text on `0` (`base_y`) and `0.5` (`mid_y`); ONLY target `1` (`target_y`) carries `label_text` (+`✓` if reached).
     """
-    col = MM_COLOR if status == "ACTIVE" else "#94A3B8"
+    col = active_color if status == "ACTIVE" else reached_color
     alp = 0.90 if status == "ACTIVE" else 0.65
     lw = 1.25 if status == "ACTIVE" else 1.00
     x0, x1 = x_center - half_width, x_center + half_width
@@ -212,7 +218,7 @@ def _draw_mm_three_line_ruler(
             solid_capstyle="round",
             zorder=7,
         )
-    lbl = "MM" if status == "ACTIVE" else "MM✓"
+    lbl = label_text if status == "ACTIVE" else f"{label_text}✓"
     ax.text(
         x_center,
         target_y,
@@ -1617,6 +1623,8 @@ def _plot_context_panel(
     confirmed_rev_neck_px: Optional[float] = None
     confirmed_rev_is_bull: Optional[bool] = None
     confirmed_rev_nl_x0: Optional[float] = None
+    confirmed_rev_rs_x: Optional[float] = None
+    confirmed_rev_head_x: Optional[float] = None
     marked_pivot_bars: set[int] = set()
     vertex_label_anchors: list[tuple[float, float]] = []
     y_mm_pad = max(y_span * 0.42, atr_ref * 4.5)
@@ -1665,10 +1673,14 @@ def _plot_context_panel(
         pt_va = "top" if is_bull_rev else "bottom"
         pt_pad = atr_ref * 0.34
         for b_idx, pt_px, tag in rev_p.key_points:
+            lx = int(b_idx) - snap_offset
+            if tag == "RS":
+                confirmed_rev_rs_x = float(lx)
+            elif tag == "HEAD":
+                confirmed_rev_head_x = float(lx)
             en_tag = _PT_EN.get(tag)
             if not en_tag:
                 continue
-            lx = int(b_idx) - snap_offset
             if 0 <= lx < n:
                 marked_pivot_bars.add(lx)
                 y_mark = pt_px - pt_pad * 0.45 if is_bull_rev else pt_px + pt_pad * 0.45
@@ -1876,11 +1888,17 @@ def _plot_context_panel(
         ch_extra_ys.append(y_v)
 
     # ------------------------------------------------------------------
-    # In-place 3-Bar Measured Move Ruler (0 / 0.5 / 1, uniform sky-blue)
+    # In-place 3-Bar Measured Move Ruler(s) (0 / 0.5 / 1)
     # Single-source-of-truth: consumes `snapshot.measured_moves` directly in engine priority order
-    # (already sorted ACTIVE > REACHED and CONFIRMED_PATTERN_MM > GAP_BREAKOUT_MM > PRIOR_TR > others,
-    # with pattern-vs-gap conflict resolution enforced in `bpa_engine.py`), guaranteeing Chart == AI == Scanner!
-    # ONLY target `1` gets the `MM` (or `MM✓`) label; 0 and 0.5 are pure 3-bar lines.
+    # (already sorted ACTIVE > REACHED and CONFIRMED_PATTERN_MM > CONFIRMED_PATTERN_FULL_MM >
+    # GAP_BREAKOUT_MM > PRIOR_TR > others, with same-direction ACTIVE pattern-vs-gap conflict
+    # resolution enforced in `bpa_engine.py`), guaranteeing Chart == AI == Scanner!
+    # - Dual H&S targets (|TP2 - TP1| >= 1 ATR):
+    #     MM1 (RS -> NL, Sky Blue `#0284C7`, anchored near RS) +
+    #     MM2 (H -> NL, Plum-Magenta `#A21CAF`, anchored near H, separated >= 5.5 bars).
+    # - Single targets (DT/DB, H&S with < 1 ATR gap, Gap MM, Prior TR MM):
+    #     Single MM ruler (Sky Blue `#0284C7`, label `MM` / `MM✓`).
+    # ONLY target `1` gets the label; 0 and 0.5 are pure 3-bar lines.
     # ------------------------------------------------------------------
     def _is_eligible_mm(mm_obj: Any) -> bool:
         if mm_obj.base_price is None or mm_obj.mid_price is None:
@@ -1891,11 +1909,19 @@ def _plot_context_panel(
             return False
         return True
 
-    def _pick_clean_mm_x(raw_xc: float, b0: float, m05: float, t1: float) -> float:
+    def _pick_clean_mm_x(
+        raw_xc: float,
+        b0: float,
+        m05: float,
+        t1: float,
+        *,
+        avoid_xs: tuple[float, ...] = (),
+        shifts: tuple[float, ...] = (0.0, -4.5, -8.5, -12.5, 3.5, -16.5),
+    ) -> float:
         base_x = max(3.5, min(float(n - 4.0), raw_xc))
         best_x = base_x
         best_sc = 1e9
-        for idx_s, shift in enumerate((0.0, -4.5, -8.5, -12.5, 3.5, -16.5)):
+        for idx_s, shift in enumerate(shifts):
             cand_x = max(3.5, min(float(n - 4.0), base_x + shift))
             c_pen = (
                 _candle_overlap_count(cand_x, t1, half_x=2.0, half_y_lo=0.25, half_y_hi=0.25) * 8.0
@@ -1905,26 +1931,43 @@ def _plot_context_panel(
             l_pen = sum(
                 20.0
                 for px, py in placed_inline_labels
-                if abs(cand_x - px) < 6.5 and (abs(t1 - py) < 0.055 * y_span or abs(b0 - py) < 0.045 * y_span)
+                if (abs(cand_x - px) < 6.0 and abs(t1 - py) < 0.055 * y_span)
+                or (abs(cand_x - px) < 3.2 and abs(b0 - py) < 0.028 * y_span)
             )
-            sc = c_pen + l_pen + 0.35 * idx_s
+            r_pen = sum(250.0 for ax_i in avoid_xs if abs(cand_x - ax_i) < 5.5)
+            sc = c_pen + l_pen + r_pen + 0.35 * idx_s
             if sc < best_sc:
                 best_sc = sc
                 best_x = cand_x
         return best_x
 
-    def _spec_from_mm_obj(mm_obj: Any) -> Optional[tuple[float, float, float, float, str]]:
-        b0 = float(mm_obj.base_price)
+    def _raw_xc_for_mm_obj(mm_obj: Any, *, is_dual_tp1: bool = False, is_dual_tp2: bool = False, partner_x: Optional[float] = None) -> float:
         m05 = float(mm_obj.mid_price)
-        t1 = float(mm_obj.price)
-        if mm_obj.basis == MM_BASIS_CONFIRMED_PATTERN and confirmed_rev_nl_x0 is not None:
+        if is_dual_tp1:
+            if confirmed_rev_rs_x is not None and confirmed_rev_rs_x >= 1.5:
+                return min(float(n - 4.0), confirmed_rev_rs_x + 2.0)
+            if confirmed_rev_nl_x0 is not None:
+                bo_vis_x = (
+                    float(int(mm_obj.origin_bar_idx) - snap_offset)
+                    if mm_obj.origin_bar_idx is not None
+                    else float(n - 1)
+                )
+                return 0.5 * (confirmed_rev_nl_x0 + min(float(n - 1), max(confirmed_rev_nl_x0, bo_vis_x)))
+        if is_dual_tp2:
+            if confirmed_rev_head_x is not None and confirmed_rev_head_x >= 1.5:
+                return min(float(n - 4.0), confirmed_rev_head_x + 2.0)
+            if partner_x is not None:
+                return max(4.0, partner_x - 8.0)
+            if confirmed_rev_nl_x0 is not None:
+                return max(4.0, confirmed_rev_nl_x0 - 4.0)
+        if mm_obj.basis in (MM_BASIS_CONFIRMED_PATTERN, MM_BASIS_CONFIRMED_PATTERN_FULL) and confirmed_rev_nl_x0 is not None:
             bo_vis_x = (
                 float(int(mm_obj.origin_bar_idx) - snap_offset)
                 if mm_obj.origin_bar_idx is not None
                 else float(n - 1)
             )
-            raw_xc = 0.5 * (confirmed_rev_nl_x0 + min(float(n - 1), max(confirmed_rev_nl_x0, bo_vis_x)))
-        elif mm_obj.basis == MM_BASIS_PRIOR_TR_BREAKOUT:
+            return 0.5 * (confirmed_rev_nl_x0 + min(float(n - 1), max(confirmed_rev_nl_x0, bo_vis_x)))
+        if mm_obj.basis == MM_BASIS_PRIOR_TR_BREAKOUT:
             closes_vis = ltf["close"].to_numpy(dtype=float)
             cross_idxs = np.where(closes_vis > m05)[0] if mm_obj.direction == "BULLISH" else np.where(closes_vis < m05)[0]
             if len(cross_idxs) > 0:
@@ -1934,37 +1977,106 @@ def _plot_context_panel(
                         bo_vis_x_i = int(cross_idxs[k_b])
                     else:
                         break
-                raw_xc = float(bo_vis_x_i)
-            elif mm_obj.origin_bar_idx is not None:
-                raw_xc = float(int(mm_obj.origin_bar_idx) - snap_offset)
-            else:
-                raw_xc = float(n - 10)
-        elif mm_obj.origin_bar_idx is not None:
-            raw_xc = float(int(mm_obj.origin_bar_idx) - snap_offset)
-        else:
-            raw_xc = float(n - 10)
-        xc = _pick_clean_mm_x(raw_xc, b0, m05, t1)
-        return (b0, m05, t1, xc, mm_obj.status)
+                return float(bo_vis_x_i)
+            if mm_obj.origin_bar_idx is not None:
+                return float(int(mm_obj.origin_bar_idx) - snap_offset)
+            return float(n - 10)
+        if mm_obj.origin_bar_idx is not None:
+            return float(int(mm_obj.origin_bar_idx) - snap_offset)
+        return float(n - 10)
 
-    mm_draw_spec: Optional[tuple[float, float, float, float, str]] = None
-    for cand_m in snapshot.measured_moves:
-        if _is_eligible_mm(cand_m):
-            mm_draw_spec = _spec_from_mm_obj(cand_m)
-            if mm_draw_spec is not None:
-                break
-
+    primary_mm = next((m for m in snapshot.measured_moves if _is_eligible_mm(m)), None)
     drawn_mm_ys: list[float] = []
-    if mm_draw_spec is not None:
-        b0, m05, t1, xc, mm_st = mm_draw_spec
-        drawn_mm_ys = _draw_mm_three_line_ruler(
-            ax,
-            x_center=xc,
-            base_y=b0,
-            mid_y=m05,
-            target_y=t1,
-            status=mm_st,
-            half_width=1.5,  # Strictly 3 bars wide!
-        )
+
+    if primary_mm is not None:
+        # Check if primary_mm belongs to an H&S dual-target pair (MM1 = RS->NL, MM2 = H->NL)
+        partner_mm: Optional[Any] = None
+        if primary_mm.basis in (MM_BASIS_CONFIRMED_PATTERN, MM_BASIS_CONFIRMED_PATTERN_FULL):
+            want_basis = (
+                MM_BASIS_CONFIRMED_PATTERN_FULL
+                if primary_mm.basis == MM_BASIS_CONFIRMED_PATTERN
+                else MM_BASIS_CONFIRMED_PATTERN
+            )
+            mid_tol = max(0.02, 0.05 * atr_ref)
+            for cand_m in snapshot.measured_moves:
+                if (
+                    cand_m.basis == want_basis
+                    and cand_m.direction == primary_mm.direction
+                    and cand_m.mid_price is not None
+                    and abs(float(cand_m.mid_price) - float(primary_mm.mid_price)) <= mid_tol
+                ):
+                    partner_mm = cand_m
+                    break
+
+        if partner_mm is not None:
+            mm1_obj = primary_mm if primary_mm.basis == MM_BASIS_CONFIRMED_PATTERN else partner_mm
+            mm2_obj = partner_mm if primary_mm.basis == MM_BASIS_CONFIRMED_PATTERN else primary_mm
+            xc1: Optional[float] = None
+            if _is_eligible_mm(mm1_obj):
+                b0_1, m05_1, t1_1 = float(mm1_obj.base_price), float(mm1_obj.mid_price), float(mm1_obj.price)
+                raw_xc1 = _raw_xc_for_mm_obj(mm1_obj, is_dual_tp1=True)
+                xc1 = _pick_clean_mm_x(
+                    raw_xc1,
+                    b0_1,
+                    m05_1,
+                    t1_1,
+                    shifts=(0.0, 3.5, 7.0, -3.5, 10.5, -7.0, -10.5),
+                )
+                drawn_mm_ys.extend(
+                    _draw_mm_three_line_ruler(
+                        ax,
+                        x_center=xc1,
+                        base_y=b0_1,
+                        mid_y=m05_1,
+                        target_y=t1_1,
+                        status=mm1_obj.status,
+                        half_width=1.5,
+                        label_text="MM1",
+                        active_color=MM_COLOR,
+                        reached_color="#94A3B8",
+                    )
+                )
+            if _is_eligible_mm(mm2_obj):
+                b0_2, m05_2, t1_2 = float(mm2_obj.base_price), float(mm2_obj.mid_price), float(mm2_obj.price)
+                raw_xc2 = _raw_xc_for_mm_obj(mm2_obj, is_dual_tp2=True, partner_x=xc1)
+                xc2 = _pick_clean_mm_x(
+                    raw_xc2,
+                    b0_2,
+                    m05_2,
+                    t1_2,
+                    avoid_xs=(xc1,) if xc1 is not None else (),
+                    shifts=(0.0, 3.5, -3.5, 7.5, -7.5, 11.5, -11.5, 16.0, -16.0, 22.0, -22.0),
+                )
+                drawn_mm_ys.extend(
+                    _draw_mm_three_line_ruler(
+                        ax,
+                        x_center=xc2,
+                        base_y=b0_2,
+                        mid_y=m05_2,
+                        target_y=t1_2,
+                        status=mm2_obj.status,
+                        half_width=1.5,
+                        label_text="MM2",
+                        active_color=MM2_COLOR,
+                        reached_color="#B48EB8",
+                    )
+                )
+        else:
+            b0, m05, t1 = float(primary_mm.base_price), float(primary_mm.mid_price), float(primary_mm.price)
+            raw_xc = _raw_xc_for_mm_obj(primary_mm)
+            xc = _pick_clean_mm_x(raw_xc, b0, m05, t1)
+            drawn_mm_ys = _draw_mm_three_line_ruler(
+                ax,
+                x_center=xc,
+                base_y=b0,
+                mid_y=m05,
+                target_y=t1,
+                status=primary_mm.status,
+                half_width=1.5,  # Strictly 3 bars wide!
+                label_text="MM",
+                active_color=MM_COLOR,
+                reached_color="#94A3B8",
+            )
 
     # ------------------------------------------------------------------
     # Compact Right-Edge Reference Levels (MHL, MLH, 50%, 61.8% — NO prices!)

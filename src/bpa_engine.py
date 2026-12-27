@@ -17,6 +17,7 @@ import pandas as pd
 
 from src.schemas import (
     MM_BASIS_CONFIRMED_PATTERN,
+    MM_BASIS_CONFIRMED_PATTERN_FULL,
     MM_BASIS_GAP_BREAKOUT,
     MM_BASIS_PRIOR_TR_BREAKOUT,
     AlwaysInBias,
@@ -5195,7 +5196,7 @@ def _finalize_measured_moves(
     active_pattern_dirs = {
         m.direction
         for m in normalized
-        if m.basis == MM_BASIS_CONFIRMED_PATTERN and m.status == "ACTIVE"
+        if m.basis in (MM_BASIS_CONFIRMED_PATTERN, MM_BASIS_CONFIRMED_PATTERN_FULL) and m.status == "ACTIVE"
     }
     _gap_mm_bases = {MM_BASIS_GAP_BREAKOUT, "CODE-11-02 Measuring Gap midpoint projection"}
     filtered = [
@@ -5206,14 +5207,15 @@ def _finalize_measured_moves(
 
     _mm_basis_prio: dict[str, int] = {
         MM_BASIS_CONFIRMED_PATTERN: 0,
-        MM_BASIS_GAP_BREAKOUT: 1,
-        MM_BASIS_PRIOR_TR_BREAKOUT: 2,
-        "2x breakout body projection": 3,
-        "CODE-15-03 3-bar bull give-up leg projection": 3,
-        "CODE-15-03 3-bar bear give-up leg projection": 3,
-        "Trading range height upward projection": 4,
-        "Trading range height downward projection": 4,
-        "CODE-11-02 Measuring Gap midpoint projection": 5,
+        MM_BASIS_CONFIRMED_PATTERN_FULL: 1,
+        MM_BASIS_GAP_BREAKOUT: 2,
+        MM_BASIS_PRIOR_TR_BREAKOUT: 3,
+        "2x breakout body projection": 4,
+        "CODE-15-03 3-bar bull give-up leg projection": 4,
+        "CODE-15-03 3-bar bear give-up leg projection": 4,
+        "Trading range height upward projection": 5,
+        "Trading range height downward projection": 5,
+        "CODE-11-02 Measuring Gap midpoint projection": 6,
     }
     filtered.sort(key=lambda m: (0 if m.status == "ACTIVE" else 1, _mm_basis_prio.get(m.basis, 9)))
 
@@ -5231,6 +5233,147 @@ def _finalize_measured_moves(
         if not is_dup:
             deduped.append(mm)
     return deduped
+
+
+def _build_confirmed_pattern_measured_moves(
+    candidates: list[CandidatePattern],
+    *,
+    closes: np.ndarray,
+    atr_val: float,
+) -> list[MeasuredMoveLevel]:
+    """Promote CONFIRMED reversal patterns into measured_moves so Engine == AI == Scanner == Chart.
+
+    Rules:
+    - Head & Shoulders Top/Bottom (`CARD-27-01` for full H->NL + practical conservative RS->NL):
+      * When `|TP2 - TP1| >= 1.0 * ATR`, emit BOTH:
+        1) TP1 (`RS -> NL`, `CONFIRMED_PATTERN_MM`, `"保守第一目标(...: RS->NL)"`)
+        2) TP2 (`H -> NL`, `CONFIRMED_PATTERN_FULL_MM`, `"形态目标(...: H->NL)"`)
+      * When `|TP2 - TP1| < 1.0 * ATR` (or RS missing), emit ONLY ONE target (`H -> NL`, `CONFIRMED_PATTERN_MM`).
+    - Double Top / Double Bottom: two peaks/troughs are normally close -> emit ONLY ONE target (`CONFIRMED_PATTERN_MM`).
+    """
+    _rev_pattern_bull_map: dict[str, bool] = {
+        "DOUBLE_BOTTOM": True,
+        "HEAD_AND_SHOULDERS_BOTTOM": True,
+        "DOUBLE_TOP": False,
+        "HEAD_AND_SHOULDERS_TOP": False,
+    }
+    _extreme_tags = {"DT1", "DT2", "DB1", "DB2", "LS", "HEAD", "RS"}
+    n_bars = len(closes)
+    pattern_mms: list[MeasuredMoveLevel] = []
+
+    for pat in candidates:
+        if (
+            pat.lifecycle_status != "CONFIRMED"
+            or pat.pattern_type not in _rev_pattern_bull_map
+            or pat.neckline_price is None
+            or pat.measured_move_target is None
+        ):
+            continue
+        is_bull_pat = _rev_pattern_bull_map[pat.pattern_type]
+        is_hs_pat = pat.pattern_type in ("HEAD_AND_SHOULDERS_TOP", "HEAD_AND_SHOULDERS_BOTTOM")
+        neck_px = float(pat.neckline_price)
+        head_px: Optional[float] = None
+        rs_px: Optional[float] = None
+        ext_prices: list[float] = []
+        vtx_bars: list[int] = []
+        neck_bar_idx: Optional[int] = None
+        for b_i, p_px, p_tag in pat.key_points:
+            if p_tag in _extreme_tags:
+                ext_prices.append(float(p_px))
+                vtx_bars.append(int(b_i))
+                if p_tag == "HEAD":
+                    head_px = float(p_px)
+                elif p_tag == "RS":
+                    rs_px = float(p_px)
+            if p_tag in ("NECK", "N2", "N1") and neck_bar_idx is None:
+                neck_bar_idx = int(b_i)
+        if not ext_prices or n_bars == 0:
+            continue
+        search_s = max(0, min(n_bars - 1, max(vtx_bars) if vtx_bars else (neck_bar_idx or 0)))
+        cross_rel = (
+            np.flatnonzero(closes[search_s:] > neck_px)
+            if is_bull_pat
+            else np.flatnonzero(closes[search_s:] < neck_px)
+        )
+        bo_origin_idx = int(search_s + cross_rel[0]) if len(cross_rel) > 0 else int(n_bars - 1)
+        mm_dir: Literal["BULLISH", "BEARISH"] = "BULLISH" if is_bull_pat else "BEARISH"
+
+        if is_hs_pat and head_px is not None:
+            tp2_px = float(neck_px + (neck_px - head_px))
+            rs_valid = rs_px is not None and ((rs_px < neck_px) if is_bull_pat else (rs_px > neck_px))
+            tp1_px = float(neck_px + (neck_px - rs_px)) if (rs_valid and rs_px is not None) else None
+            has_dual_targets = (
+                tp1_px is not None
+                and tp1_px > 0.0
+                and tp2_px > 0.0
+                and abs(tp1_px - neck_px) >= 0.25 * atr_val
+                and abs(tp2_px - neck_px) >= 0.25 * atr_val
+                and abs(tp2_px - tp1_px) >= 1.0 * atr_val
+            )
+            if has_dual_targets and tp1_px is not None and rs_px is not None:
+                pattern_mms.append(
+                    MeasuredMoveLevel(
+                        name=f"保守第一目标({pat.pattern_type}: RS->NL)",
+                        direction=mm_dir,
+                        price=round(tp1_px, 4),
+                        basis=MM_BASIS_CONFIRMED_PATTERN,
+                        base_price=round(rs_px, 4),
+                        mid_price=round(neck_px, 4),
+                        origin_bar_idx=bo_origin_idx,
+                    )
+                )
+                pattern_mms.append(
+                    MeasuredMoveLevel(
+                        name=f"形态目标({pat.pattern_type}: H->NL)",
+                        direction=mm_dir,
+                        price=round(tp2_px, 4),
+                        basis=MM_BASIS_CONFIRMED_PATTERN_FULL,
+                        base_price=round(head_px, 4),
+                        mid_price=round(neck_px, 4),
+                        origin_bar_idx=bo_origin_idx,
+                    )
+                )
+            elif tp2_px > 0.0 and abs(tp2_px - neck_px) >= 0.25 * atr_val:
+                pattern_mms.append(
+                    MeasuredMoveLevel(
+                        name=f"形态目标({pat.pattern_type})",
+                        direction=mm_dir,
+                        price=round(tp2_px, 4),
+                        basis=MM_BASIS_CONFIRMED_PATTERN,
+                        base_price=round(head_px, 4),
+                        mid_price=round(neck_px, 4),
+                        origin_bar_idx=bo_origin_idx,
+                    )
+                )
+            elif tp1_px is not None and rs_px is not None and tp1_px > 0.0 and abs(tp1_px - neck_px) >= 0.25 * atr_val:
+                pattern_mms.append(
+                    MeasuredMoveLevel(
+                        name=f"保守第一目标({pat.pattern_type}: RS->NL)",
+                        direction=mm_dir,
+                        price=round(tp1_px, 4),
+                        basis=MM_BASIS_CONFIRMED_PATTERN,
+                        base_price=round(rs_px, 4),
+                        mid_price=round(neck_px, 4),
+                        origin_bar_idx=bo_origin_idx,
+                    )
+                )
+        else:
+            base_ext = min(ext_prices) if is_bull_pat else max(ext_prices)
+            mm_px = float(neck_px + (neck_px - base_ext))
+            if mm_px <= 0.0 or abs(mm_px - neck_px) < 0.25 * atr_val:
+                continue
+            pattern_mms.append(
+                MeasuredMoveLevel(
+                    name=f"形态目标({pat.pattern_type})",
+                    direction=mm_dir,
+                    price=round(mm_px, 4),
+                    basis=MM_BASIS_CONFIRMED_PATTERN,
+                    base_price=round(base_ext, 4),
+                    mid_price=round(neck_px, 4),
+                    origin_bar_idx=bo_origin_idx,
+                )
+            )
+    return pattern_mms
 
 
 def analyze_bpa_structure(
@@ -5794,69 +5937,14 @@ def analyze_bpa_structure(
     # Single-source-of-truth Measured Move promotion & conflict resolution (aligned with Al Brooks notes
     # CARD-11-01, CARD-25-03, CARD-27-01): Chart, AI (`to_compact_prompt_dict()`), and `scanner.py`
     # MUST read the exact same prioritized `measured_moves` list!
-    # 1) Promote CONFIRMED reversal patterns (DT / DB / HST / HSB) into `measured_moves` at Priority 0.
-    _rev_pattern_bull_map: dict[str, bool] = {
-        "DOUBLE_BOTTOM": True,
-        "HEAD_AND_SHOULDERS_BOTTOM": True,
-        "DOUBLE_TOP": False,
-        "HEAD_AND_SHOULDERS_TOP": False,
-    }
-    _extreme_tags = {"DT1", "DT2", "DB1", "DB2", "LS", "HEAD", "RS"}
     ltf_closes_arr = ltf["close"].to_numpy(dtype=float)
     ltf_highs_arr = ltf["high"].to_numpy(dtype=float)
     ltf_lows_arr = ltf["low"].to_numpy(dtype=float)
-
-    pattern_mms: list[MeasuredMoveLevel] = []
-    for pat in final_candidates:
-        if (
-            pat.lifecycle_status != "CONFIRMED"
-            or pat.pattern_type not in _rev_pattern_bull_map
-            or pat.neckline_price is None
-            or pat.measured_move_target is None
-        ):
-            continue
-        is_bull_pat = _rev_pattern_bull_map[pat.pattern_type]
-        neck_px = float(pat.neckline_price)
-        head_px: Optional[float] = None
-        ext_prices: list[float] = []
-        vtx_bars: list[int] = []
-        neck_bar_idx: Optional[int] = None
-        for b_i, p_px, p_tag in pat.key_points:
-            if p_tag in _extreme_tags:
-                ext_prices.append(float(p_px))
-                vtx_bars.append(int(b_i))
-                if p_tag == "HEAD":
-                    head_px = float(p_px)
-            if p_tag in ("NECK", "N2", "N1") and neck_bar_idx is None:
-                neck_bar_idx = int(b_i)
-        if not ext_prices:
-            continue
-        # H&S uses HEAD extreme (CARD-27-01); DT/DB defaults to max/min extreme (CARD-25-03)
-        if head_px is not None:
-            base_ext = head_px
-        else:
-            base_ext = min(ext_prices) if is_bull_pat else max(ext_prices)
-        mm_px = float(neck_px + (neck_px - base_ext))
-        if mm_px <= 0.0 or abs(mm_px - neck_px) < 0.25 * atr_val:
-            continue
-        search_s = max(0, min(len(ltf) - 1, max(vtx_bars) if vtx_bars else (neck_bar_idx or 0)))
-        cross_rel = (
-            np.flatnonzero(ltf_closes_arr[search_s:] > neck_px)
-            if is_bull_pat
-            else np.flatnonzero(ltf_closes_arr[search_s:] < neck_px)
-        )
-        bo_origin_idx = int(search_s + cross_rel[0]) if len(cross_rel) > 0 else int(len(ltf) - 1)
-        pattern_mms.append(
-            MeasuredMoveLevel(
-                name=f"形态等距目标({pat.pattern_type})",
-                direction="BULLISH" if is_bull_pat else "BEARISH",
-                price=round(mm_px, 4),
-                basis=MM_BASIS_CONFIRMED_PATTERN,
-                base_price=round(base_ext, 4),
-                mid_price=round(neck_px, 4),
-                origin_bar_idx=bo_origin_idx,
-            )
-        )
+    pattern_mms = _build_confirmed_pattern_measured_moves(
+        final_candidates,
+        closes=ltf_closes_arr,
+        atr_val=atr_val,
+    )
 
     # 2) Prepend promoted pattern MMs, then normalize ACTIVE vs REACHED BEFORE conflict resolution
     #    so that pattern-vs-gap suppression ONLY applies when an ACTIVE (unreached) confirmed reversal
