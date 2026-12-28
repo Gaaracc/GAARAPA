@@ -82,6 +82,10 @@ class EngineThresholds:
     tr_flat_max_width_atr: float = 4.6
     tr_flat_max_slope: float = 0.025
     nested_tr_max_width_atr: float = 5.8
+    nested_tr_max_seed_spike_atr: float = 1.50
+    nested_tr_max_touch_zone_atr: float = 0.80
+    nested_tr_min_fill_ratio: float = 0.85
+    pre_gap_tr_max_trailing_bo_bars: int = 10
     # Stage 2 Key Level 5-state machine & 3-step polarity-flip thresholds (Spec Section 1.5)
     key_level_zone_atr: float = 0.45
     key_level_reaction_min_atr: float = 1.0
@@ -4021,25 +4025,50 @@ def detect_independent_structural_overlays(
                 continue
             if _has_interior_giant_gap(s_cand, end_i, mult=2.0):
                 continue
+            cs, clo, chi, bo_bars, bo_st, _ = compute_causal_frozen_tr_bounds(
+                df, atr, s_cand, end_i, thresholds=thresholds
+            )
+            is_active_bo = bo_st in ("BO_ATTEMPT", "BREAKOUT_CONFIRMED")
             if require_near_close:
-                cs, clo, chi, bo_bars, bo_st, _ = compute_causal_frozen_tr_bounds(
-                    df, atr, s_cand, end_i, thresholds=thresholds
+                core_end = (
+                    min(end_i, bo_bars[0] - 1)
+                    if (is_active_bo and bo_bars and bo_bars[0] > cs + 14)
+                    else end_i
                 )
             else:
-                cs, clo, chi, bo_bars = compute_core_tr_bounds(df, atr, s_cand, end_i, thresholds=thresholds)
-                bo_st = "INSIDE"
-            is_active_bo = bo_st in ("BO_ATTEMPT", "BREAKOUT_CONFIRMED")
-            core_end = (
-                min(end_i, bo_bars[0] - 1)
-                if (is_active_bo and bo_bars and bo_bars[0] > cs + 14)
-                else end_i
-            )
+                # For Pre-Gap TR: keep frozen bounds and separate ONLY a recent trailing pre-gap breakout run
+                trail_bo_start: Optional[int] = None
+                if is_active_bo and bo_bars and bo_bars[-1] >= end_i - 2:
+                    trail_bo_start = bo_bars[-1]
+                    for b_i in reversed(bo_bars[:-1]):
+                        if trail_bo_start - b_i <= 2:
+                            trail_bo_start = b_i
+                        else:
+                            break
+                if trail_bo_start is not None:
+                    if (end_i - trail_bo_start + 1) > thresholds.pre_gap_tr_max_trailing_bo_bars:
+                        continue
+                    core_end = (trail_bo_start - 1) if (trail_bo_start > cs + 14) else end_i
+                else:
+                    core_end = end_i
+
             span = core_end - cs + 1
             if span < 15 or (end_i - cs + 1) < 18 or chi <= clo:
                 continue
             tr_h = chi - clo
             if tr_h < 1.4 * atr_ref or tr_h > thresholds.nested_tr_max_width_atr * atr_ref:
                 continue
+
+            # Reject candidates whose initial 15-bar seed window swallows a leading >1.5 ATR climax leg
+            seed_end = min(core_end, cs + 14)
+            seed_over_atr = max(
+                float(np.max(highs[cs : seed_end + 1])) - chi,
+                clo - float(np.min(lows[cs : seed_end + 1])),
+                0.0,
+            ) / atr_ref
+            if seed_over_atr > thresholds.nested_tr_max_seed_spike_atr:
+                continue
+
             near_tol = 1.80 * atr_ref if is_active_bo else 0.50 * atr_ref
             if require_near_close and not (clo - near_tol <= closes[end_i] <= chi + near_tol):
                 continue
@@ -4057,8 +4086,9 @@ def detect_independent_structural_overlays(
             if mean_ov < 0.42:
                 continue
 
-            # Independent top & bottom boundary tests (>= 2 each) + >= 3 alternating swings
-            zone_band = max(0.45 * atr_ref, 0.24 * tr_h)
+            # Independent top & bottom boundary tests (>= 2 each) + >= 3 alternating swings;
+            # cap touch zone at nested_tr_max_touch_zone_atr so bloated hollow walls cannot borrow distant bars
+            zone_band = min(max(0.45 * atr_ref, 0.24 * tr_h), thresholds.nested_tr_max_touch_zone_atr * atr_ref)
             u_vis = _count_visits_1d((sub_h >= chi - zone_band) & (sub_h <= chi + 0.9 * atr_ref), min_gap=4, min_away=2)
             l_vis = _count_visits_1d((sub_l <= clo + zone_band) & (sub_l >= clo - 0.9 * atr_ref), min_gap=4, min_away=2)
             if u_vis < 2 or l_vis < 2:
@@ -4092,11 +4122,29 @@ def detect_independent_structural_overlays(
             if norm_s > max_slope or (require_near_close and drift_atr > thresholds.tr_total_drift_atr * 1.15):
                 continue
 
-            score = (span * 0.06) + ((u_vis + l_vis) * 0.55) + (contain * 2.0) + (mean_ov * 1.2) - (norm_s * 18.0)
+            # Clipped interior vertical utilization: penalize hollow boxes with >15% empty vertical air
+            in_h = np.minimum(sub_h, chi)
+            in_l = np.maximum(sub_l, clo)
+            fill_in = max(
+                0.0,
+                min(1.0, (float(np.percentile(in_h, 95)) - float(np.percentile(in_l, 5))) / max(tr_h, 1e-6)),
+            )
+            hollow_pen = max(0.0, thresholds.nested_tr_min_fill_ratio - fill_in) * 14.0
+            span_term = (min(span, 44) * 0.05) if not require_near_close else (span * 0.06)
+
+            score = (
+                span_term
+                + ((u_vis + l_vis) * 0.55)
+                + (contain * 2.0)
+                + (mean_ov * 1.2)
+                - hollow_pen
+                - (norm_s * 18.0)
+            )
+            out_end = core_end if (not require_near_close and is_active_bo) else end_i
             cand_tr = StructuralOverlay(
                 kind="TRADING_RANGE",
                 start_idx=cs,
-                end_idx=end_i,
+                end_idx=out_end,
                 upper_start=round(float(chi), 4),
                 upper_end=round(float(chi), 4),
                 lower_start=round(float(clo), 4),

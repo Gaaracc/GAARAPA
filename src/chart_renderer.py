@@ -1020,6 +1020,7 @@ def _draw_structural_overlays(
     *,
     main_tr_drawn: bool,
     suppress_tr_mid: bool = False,
+    avoid_pill_anchors: Optional[list[tuple[float, float]]] = None,
 ) -> list[float]:
     """Draw independent, nestable overlays (Tri, Exp Tri, TR, TL, TL?) with pure English PA abbreviations."""
     extra_ys: list[float] = []
@@ -1154,8 +1155,17 @@ def _draw_structural_overlays(
                     bbox=dict(boxstyle="round,pad=0.14", facecolor="#FEF3C7", edgecolor="none", alpha=0.70),
                     zorder=6,
                 )
+            pill_x = 0.5 * (x0_loc + x1_loc)
+            if avoid_pill_anchors:
+                near_y_xs = [
+                    apx for apx, apy in avoid_pill_anchors
+                    if abs(tr_hi - apy) < max(0.22 * tr_h, 1e-6)
+                ]
+                if near_y_xs and min(abs(pill_x - apx) for apx in near_y_xs) < 10.5:
+                    cand_xs = [x0_loc + (x1_loc - x0_loc) * frac for frac in (0.16, 0.84, 0.06, 0.94, 0.50)]
+                    pill_x = max(cand_xs, key=lambda cx: min(abs(cx - apx) for apx in near_y_xs))
             ax.text(
-                0.5 * (x0_loc + x1_loc),
+                pill_x,
                 tr_hi,
                 ov_lbl_en,
                 fontsize=7.0,
@@ -1393,7 +1403,11 @@ def _plot_context_panel(
                 continue
             if is_fresh_spike_post_tr and idx_p == len(snapshot.segments) - 2:
                 continue
-            if any(ov.start_idx <= prior_seg.start_idx and ov.end_idx >= prior_seg.end_idx for ov in pre_tr_overlays):
+            prior_span = max(prior_seg.end_idx - prior_seg.start_idx + 1, 1)
+            if any(
+                (min(ov.end_idx, prior_seg.end_idx) - max(ov.start_idx, prior_seg.start_idx) + 1) / prior_span >= 0.65
+                for ov in pre_tr_overlays
+            ):
                 continue
             s_cl = max(0, min(prior_seg.start_idx, len(df_snap) - 1))
             e_cl = max(s_cl, min(prior_seg.end_idx, len(df_snap) - 1))
@@ -1513,6 +1527,7 @@ def _plot_context_panel(
         origin_x_by_kind["1D_TR_LOW"] = max(tr_start, n - 12)
 
     overlays_to_draw = [ov for ov in snapshot.structural_overlays if ov is not merged_active_tr_ov]
+    pre_existing_pill_anchors = list(ch_pill_anchors) + list(tr_pill_anchors)
     for ov in overlays_to_draw:
         if ov.kind == "TRADING_RANGE" and ov.end_idx > ov.start_idx:
             vs = max(ov.start_idx, snap_offset)
@@ -1526,6 +1541,7 @@ def _plot_context_panel(
         n,
         main_tr_drawn=main_tr_drawn,
         suppress_tr_mid=is_active_tr_bo,
+        avoid_pill_anchors=pre_existing_pill_anchors,
     )
     ch_extra_ys.extend(ov_extra_ys)
 

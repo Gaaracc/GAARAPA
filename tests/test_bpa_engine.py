@@ -2111,4 +2111,97 @@ def test_hs_dual_measured_moves_tp1_tp2_and_atr_gate() -> None:
         assert ai_amd and ai_amd[0]["basis"] == MM_BASIS_CONFIRMED_PATTERN_FULL
 
 
+def test_pre_gap_tr_uses_causal_frozen_bounds_and_rejects_leading_climax() -> None:
+    """Pre-Gap TR overlays MUST use causal frozen bounds so neither a leading climax spike
+    nor a trailing pre-gap breakdown leg stretches the horizontal TR walls into empty air."""
+    from pathlib import Path
+    import numpy as np
+    import pandas as pd
+    from src.bpa_engine import analyze_bpa_structure
+
+    # 1) Synthetic stress test:
+    #    - bars 0..34: prior low/rally climax spiking to 136 then dropping into 100..112
+    #    - bars 35..84: tight dense horizontal TR strictly in [100.0, 112.0] (multiple visits to 100 & 112)
+    #    - bars 85..89: 5-bar bear breakdown down to 92.0 right BEFORE a giant gap down
+    #    - bars 90..139: post-gap lower TR in [72.0, 84.0]
+    rng = np.random.default_rng(20261228)
+    rows: list[tuple[float, float, float, float]] = []
+    # Pre-climax & climax (bars 0..34)
+    for i in range(35):
+        if i < 24:
+            base = 96.0 + 0.3 * i
+        elif i < 31:
+            base = 104.0 + 4.0 * (i - 23)  # shoots up to ~132
+        elif i == 31:
+            base = 135.0
+        else:
+            base = 132.0 - 7.5 * (i - 31)  # crashes back toward 110
+        o = base + (0.6 if i == 31 else -0.4)
+        c = base - (3.0 if i >= 31 else -0.6)
+        h = max(o, c) + (2.5 if i == 31 else 0.9)
+        l = min(o, c) - 0.9
+        rows.append((o, h, l, c))
+
+    # Tight dense horizontal TR (bars 35..84): clean swings between 100.0 and 112.0 with realistic TR bar overlap
+    wave_anchors = [108, 104, 100.5, 105, 111.5, 107, 102, 100.2, 106, 111.8, 107, 101, 100.5, 107, 111.6, 106, 101.2]
+    for j in range(50):
+        pos = j / 49.0 * (len(wave_anchors) - 1)
+        idx0 = int(pos)
+        idx1 = min(idx0 + 1, len(wave_anchors) - 1)
+        frac = pos - idx0
+        mid = wave_anchors[idx0] * (1.0 - frac) + wave_anchors[idx1] * frac
+        o = mid + float(rng.uniform(-1.0, 1.0))
+        c = mid + float(rng.uniform(-1.0, 1.0))
+        h = min(112.0, max(o, c) + 1.8)
+        l = max(100.0, min(o, c) - 1.8)
+        rows.append((o, h, l, c))
+
+    # 5-bar bear breakdown below 100.0 down to 91.5 right before gap down (bars 85..89)
+    for target_c in [98.0, 96.0, 94.0, 92.2, 93.0]:
+        o = target_c + 1.2
+        c = target_c
+        rows.append((o, o + 0.6, target_c - 0.8, c))
+
+    # Giant earnings gap down at bar 90 -> post-gap TR in [72.0, 84.0] (bars 90..139)
+    post_anchors = [78, 73, 79, 83.5, 76, 72.5, 80, 83.8, 75, 73, 81, 78]
+    for j in range(50):
+        pos = j / 49.0 * (len(post_anchors) - 1)
+        idx0 = int(pos)
+        idx1 = min(idx0 + 1, len(post_anchors) - 1)
+        frac = pos - idx0
+        mid = post_anchors[idx0] * (1.0 - frac) + post_anchors[idx1] * frac
+        o = mid + float(rng.uniform(-0.9, 0.9))
+        c = mid + float(rng.uniform(-0.9, 0.9))
+        h = min(84.0, max(o, c) + 1.6)
+        l = max(72.0, min(o, c) - 1.6)
+        rows.append((o, h, l, c))
+
+    idx_dt = pd.date_range("2025-06-01", periods=len(rows), freq="B", tz="UTC")
+    df_syn = pd.DataFrame(rows, columns=["open", "high", "low", "close"], index=idx_dt)
+    df_syn["volume"] = 1_000_000.0
+    snap = analyze_bpa_structure(df_syn, df_syn, "SYN", htf_timeframe="1W", ltf_timeframe="1D")
+    pre_trs = [o for o in snap.structural_overlays if o.kind == "TRADING_RANGE" and "跳空前" in o.label_zh]
+    assert pre_trs, f"Expected a Pre-Gap TR overlay on synthetic fixture, got {snap.structural_overlays}"
+    pre_ov = pre_trs[0]
+    assert pre_ov.start_idx >= 33, f"Pre-Gap TR must not start before leading climax bar 31: {pre_ov}"
+    assert pre_ov.end_idx <= 86, f"Pre-Gap TR must terminate before the 5-bar breakdown leg (85..89): {pre_ov}"
+    assert pre_ov.lower_start >= 99.0, f"Pre-Gap TR floor was dragged into breakdown leg (91.5): {pre_ov.lower_start}"
+    assert pre_ov.upper_start <= 114.0, f"Pre-Gap TR ceiling was stretched into leading climax (135): {pre_ov.upper_start}"
+
+    # 2) Real cached GOOGL fixture (if present): Pre-Gap TR must stay tight (>=326, <=361) and end before breakdown
+    root = Path(__file__).resolve().parents[1]
+    googl_path = root / "data/kl_backtest_cache/ohlcv/GOOGL.parquet"
+    if googl_path.exists():
+        df_g = pd.read_parquet(googl_path)
+        df_g.columns = [c.lower() for c in df_g.columns]
+        d220 = df_g.tail(220).reset_index(drop=True)
+        snap_g = analyze_bpa_structure(d220, d220, "GOOGL", htf_timeframe="1W", ltf_timeframe="1D")
+        g_pre = [o for o in snap_g.structural_overlays if o.kind == "TRADING_RANGE" and "跳空前" in o.label_zh]
+        assert g_pre, "Expected Pre-Gap TR on cached GOOGL"
+        assert g_pre[0].lower_start >= 326.0, f"GOOGL Pre-Gap TR floor stretched into breakdown: {g_pre[0]}"
+        assert g_pre[0].upper_start <= 361.0, f"GOOGL Pre-Gap TR ceiling stretched into climax: {g_pre[0]}"
+        assert g_pre[0].end_idx <= 96, f"GOOGL Pre-Gap TR must stop before breakdown bars 96..100: {g_pre[0]}"
+
+
+
 
