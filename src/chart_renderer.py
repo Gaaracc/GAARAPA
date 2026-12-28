@@ -33,7 +33,13 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from src.bpa_engine import compute_atr, compute_core_tr_bounds, compute_ema, fit_channel_window
+from src.bpa_engine import (
+    compute_atr,
+    compute_core_tr_bounds,
+    compute_ema,
+    fit_channel_window,
+    is_valid_horizontal_tr_box,
+)
 from src.chart_protocol import VerifiedAnnotation, parse_bar_offset
 from src.objective_facts import ObjectiveFactsBundle, PriceLevelItem, merge_same_price_levels
 from src.schemas import (
@@ -1417,6 +1423,8 @@ def _plot_context_panel(
             vis_s = max(c_s, snap_offset)
             vis_e = min(e_cl, snap_offset + n - 1)
             if vis_e - vis_s + 1 < 8 or seg_hi <= seg_lo:
+                continue
+            if not is_valid_horizontal_tr_box(df_snap, atr_snap_full, c_s, e_cl, seg_lo, seg_hi):
                 continue
             x0_loc = float(vis_s - snap_offset)
             x1_loc = float(vis_e - snap_offset)

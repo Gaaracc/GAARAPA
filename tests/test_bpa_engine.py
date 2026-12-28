@@ -2203,5 +2203,44 @@ def test_pre_gap_tr_uses_causal_frozen_bounds_and_rejects_leading_climax() -> No
         assert g_pre[0].end_idx <= 96, f"GOOGL Pre-Gap TR must stop before breakdown bars 96..100: {g_pre[0]}"
 
 
+def test_is_valid_horizontal_tr_box_enforces_card_47_01() -> None:
+    """Al Brooks CARD-47-01 (p.199): a horizontal TR box requires >=2 upper touches, >=2 lower touches,
+    >=3 alternating top-bottom swings, and horizontal flatness; 1-touch drifts & single-peak arches must fail."""
+    import pandas as pd
+    from src.bpa_engine import compute_atr, is_valid_horizontal_tr_box
 
+    def _make_df(mids: list[float], half_rng: float = 1.4) -> tuple[pd.DataFrame, pd.Series]:
+        rows = [(m - 0.3, m + half_rng, m - half_rng, m + 0.3) for m in mids]
+        idx = pd.date_range("2025-01-01", periods=len(rows), freq="B", tz="UTC")
+        df = pd.DataFrame(rows, columns=["open", "high", "low", "close"], index=idx)
+        df["volume"] = 1_000_000.0
+        return df, compute_atr(df, 20)
 
+    # 1) Genuine horizontal TR: >=2 up legs & >=2 down legs across [100, 112]
+    tr_mids = [
+        102.0, 105.0, 108.5, 110.8, 108.0, 104.5, 101.4, 103.5, 107.0, 110.9,
+        108.0, 104.0, 101.5, 105.0, 109.5, 110.7, 107.0, 103.0, 101.6, 106.0,
+    ]
+    df_tr, atr_tr = _make_df(tr_mids)
+    assert is_valid_horizontal_tr_box(df_tr, atr_tr, 0, len(df_tr) - 1, 100.0, 112.2)
+
+    # 2) 1-touch downward drift (like GOOGL seg[1]): starts high, drifts down, 1 top touch & 1 bottom touch
+    drift_mids = [110.5 - 0.55 * i for i in range(22)]
+    df_dr, atr_dr = _make_df(drift_mids)
+    assert not is_valid_horizontal_tr_box(
+        df_dr, atr_dr, 0, len(df_dr) - 1, float(df_dr["low"].min()), float(df_dr["high"].max())
+    )
+
+    # 3) Single-peak arch (like A12 META seg[1]): bottom -> single top peak -> bottom (only 1 top visit)
+    arch_mids = [
+        101.5, 103.0, 105.0, 107.0, 109.0, 111.0, 110.8, 109.0, 107.0, 105.0,
+        103.0, 101.5, 102.0, 103.5, 104.5, 103.0, 102.0, 101.4,
+    ]
+    df_ar, atr_ar = _make_df(arch_mids)
+    assert not is_valid_horizontal_tr_box(
+        df_ar, atr_ar, 0, len(df_ar) - 1, float(df_ar["low"].min()), float(df_ar["high"].max())
+    )
+
+    # 4) Window too short (< 12 bars) must fail even with oscillation
+    df_short, atr_short = _make_df(tr_mids[:10])
+    assert not is_valid_horizontal_tr_box(df_short, atr_short, 0, len(df_short) - 1, 100.0, 112.2)

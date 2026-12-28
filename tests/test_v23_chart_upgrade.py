@@ -845,6 +845,49 @@ def test_hs_dual_mm1_mm2_distinct_color_rulers() -> None:
         plt.close(fig2)
 
 
+def test_prior_tr_box_requires_card_47_01_multi_touch_validation() -> None:
+    """Prior TR dashed box MUST reject 1-touch downward drifts (GOOGL) and single-peak arches (A12 META)
+    while preserving genuine multi-touch horizontal Prior TRs (A02 ES=F 1D, A07 ES=F 1H)."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import pandas as pd
+    from src.bpa_engine import analyze_bpa_structure
+    from src.chart_renderer import _plot_context_panel
 
+    root = Path(__file__).resolve().parents[1]
 
+    def _rendered_texts(df_in: pd.DataFrame, sym: str, tf: str) -> list[str]:
+        df_c = df_in.tail(220).reset_index(drop=True) if len(df_in) > 220 else df_in.reset_index(drop=True)
+        df_c.columns = [c.lower() for c in df_c.columns]
+        snap = analyze_bpa_structure(df_c, df_c, sym, htf_timeframe="1W" if tf == "1D" else "1D", ltf_timeframe=tf)
+        fig, ax = plt.subplots(figsize=(14.0, 7.6), dpi=120)
+        _plot_context_panel(ax, df_c, snap, show_bars=100)
+        texts = [t.get_text() for t in ax.texts]
+        plt.close(fig)
+        return texts
 
+    # 1) GOOGL cached yfinance: fake 1-touch drift Prior TR must NOT render; Pre-Gap TR stays intact
+    googl_path = root / "data/kl_backtest_cache/ohlcv/GOOGL.parquet"
+    if googl_path.exists():
+        tx_g = _rendered_texts(pd.read_parquet(googl_path), "GOOGL", "1D")
+        assert "Prior TR" not in tx_g, f"Fake 1-touch Prior TR should be filtered on GOOGL: {tx_g}"
+        assert "Pre-Gap TR" in tx_g, f"Genuine Pre-Gap TR should remain on GOOGL: {tx_g}"
+
+    # 2) A12 META: fake single-peak arch Prior TR must NOT render; Pre-Gap TR stays intact
+    meta_path = root / "data/holdout_v2/set_a_data/A12_META_1D_2022-11-18.parquet"
+    if meta_path.exists():
+        tx_m = _rendered_texts(pd.read_parquet(meta_path), "META", "1D")
+        assert "Prior TR" not in tx_m, f"Fake single-peak Prior TR should be filtered on A12 META: {tx_m}"
+        assert "Pre-Gap TR" in tx_m, f"Genuine Pre-Gap TR should remain on A12 META: {tx_m}"
+
+    # 3) A02 ES=F 1D & A07 ES=F 1H: genuine multi-touch horizontal Prior TRs MUST stay rendered
+    a02_path = root / "data/holdout_v2/set_a_data/A02_ES_F_1D_2023-06-30.parquet"
+    if a02_path.exists():
+        tx_a02 = _rendered_texts(pd.read_parquet(a02_path), "ES=F", "1D")
+        assert "Prior TR" in tx_a02, f"Genuine horizontal Prior TR must remain on A02 ES=F: {tx_a02}"
+
+    a07_path = root / "data/holdout_v2/set_a_data/A07_ES_F_1H_2024-11-15.parquet"
+    if a07_path.exists():
+        tx_a07 = _rendered_texts(pd.read_parquet(a07_path), "ES=F", "1H")
+        assert "Prior TR" in tx_a07, f"Genuine horizontal Prior TR must remain on A07 ES=F: {tx_a07}"

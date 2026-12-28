@@ -86,6 +86,9 @@ class EngineThresholds:
     nested_tr_max_touch_zone_atr: float = 0.80
     nested_tr_min_fill_ratio: float = 0.85
     pre_gap_tr_max_trailing_bo_bars: int = 10
+    prior_tr_touch_zone_max_atr: float = 0.65
+    prior_tr_max_slope_atr: float = 0.055
+    prior_tr_max_drift_atr: float = 1.65
     # Stage 2 Key Level 5-state machine & 3-step polarity-flip thresholds (Spec Section 1.5)
     key_level_zone_atr: float = 0.45
     key_level_reaction_min_atr: float = 1.0
@@ -2419,6 +2422,90 @@ def compute_core_tr_bounds(
     closes = sub["close"].to_numpy(dtype=float)[trim_k:]
     core_lo, core_hi, bo_local = _core_bounds_from_arrays(highs, lows, closes, atr_med, thresholds=thresholds)
     return core_start, core_lo, core_hi, [int(core_start + i) for i in bo_local]
+
+
+def is_valid_horizontal_tr_box(
+    df: pd.DataFrame,
+    atr: pd.Series,
+    start_idx: int,
+    end_idx: int,
+    lower: float,
+    upper: float,
+    thresholds: EngineThresholds = DEFAULT_THRESHOLDS,
+) -> bool:
+    """Validate whether `[start_idx..end_idx]` with horizontal bounds `[lower, upper]` meets Al Brooks'
+    Trading Range definition (`CARD-47-01`, p.199):
+    1. At least 2 independent touches near the horizontal upper edge AND >= 2 near the lower edge
+       (within `min(prior_tr_touch_zone_max_atr * ATR, max(0.35 * ATR, 0.22 * height))`, separated by >=4 bars / >=2 away);
+    2. At least 3 alternating top-bottom swings (>= 2 up legs and >= 2 down legs; rejects 1-touch diagonal drifts or single-peak arches);
+    3. Horizontal flatness (`|slope_ols| / ATR <= prior_tr_max_slope_atr` and total drift `<= prior_tr_max_drift_atr`).
+    """
+    n = len(df)
+    s0 = max(0, min(start_idx, n - 1))
+    e0 = max(s0, min(end_idx, n - 1))
+    span = e0 - s0 + 1
+    if span < 12 or upper <= lower:
+        return False
+
+    hs = df["high"].to_numpy(dtype=float)[s0 : e0 + 1]
+    ls = df["low"].to_numpy(dtype=float)[s0 : e0 + 1]
+    cs = df["close"].to_numpy(dtype=float)[s0 : e0 + 1]
+    aa = atr.to_numpy(dtype=float)[s0 : e0 + 1]
+    fin = aa[np.isfinite(aa) & (aa > 0.0)]
+    atr_loc = float(np.median(fin)) if len(fin) > 0 else max(float(np.median(hs - ls)), 1e-6)
+    tr_h = upper - lower
+    if tr_h < 1.2 * atr_loc:
+        return False
+
+    zb = min(thresholds.prior_tr_touch_zone_max_atr * atr_loc, max(0.35 * atr_loc, 0.22 * tr_h))
+
+    def _distinct_visits(mask: np.ndarray, min_gap: int = 4, min_away: int = 2) -> int:
+        hits = 0
+        last_hit = -999
+        away = min_away
+        for idx_m, val in enumerate(mask):
+            if bool(val):
+                if away >= min_away and (idx_m - last_hit) >= min_gap:
+                    hits += 1
+                    last_hit = idx_m
+                away = 0
+            else:
+                away += 1
+        return hits
+
+    u_vis = _distinct_visits((hs >= upper - zb) & (hs <= upper + 0.9 * atr_loc))
+    l_vis = _distinct_visits((ls <= lower + zb) & (ls >= lower - 0.9 * atr_loc))
+    if u_vis < 2 or l_vis < 2:
+        return False
+
+    alt_state: Optional[str] = None
+    t_v = 0
+    b_v = 0
+    for k in range(span):
+        in_t = hs[k] >= upper - zb
+        in_b = ls[k] <= lower + zb
+        if in_t and not in_b:
+            if alt_state != "T":
+                alt_state = "T"
+                t_v += 1
+        elif in_b and not in_t:
+            if alt_state != "B":
+                alt_state = "B"
+                b_v += 1
+    if (t_v + b_v - 1) < 3:
+        return False
+
+    xs = np.arange(span, dtype=float)
+    xm = float(np.mean(xs))
+    cm = float(np.mean(cs))
+    denom = float(np.sum((xs - xm) ** 2))
+    slope_ols = float(np.sum((xs - xm) * (cs - cm)) / max(denom, 1e-9))
+    norm_s = abs(slope_ols) / atr_loc
+    drift_atr = norm_s * float(span)
+    if norm_s > thresholds.prior_tr_max_slope_atr or drift_atr > thresholds.prior_tr_max_drift_atr:
+        return False
+
+    return True
 
 
 def compute_causal_frozen_tr_bounds(
